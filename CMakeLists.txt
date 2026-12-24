@@ -19,7 +19,7 @@ else()
   add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-Wall> $<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>)
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core)
+find_package(Qt6 6.5 CONFIG REQUIRED COMPONENTS Core)
 
 add_library(gf_engine STATIC
   src/core/Quadtree.cpp src/core/Synthetic.cpp
@@ -69,7 +69,7 @@ if(GF_ENABLE_CUDA)
 endif()
 
 if(GF_BUILD_APP)
-  find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets OpenGLWidgets Network)
+  find_package(Qt6 6.5 CONFIG REQUIRED COMPONENTS Widgets OpenGLWidgets Network)
   qt_standard_project_setup()
   qt_add_executable(GlobeFusion WIN32
     src/app/main.cpp

@@ -21,6 +21,10 @@ out\build\release\GlobeFusion.exe --offline
 out\build\release\GlobeFusion.exe
 ```
 
+Dans VS Code, adaptez `CMAKE_PREFIX_PATH` dans `.vscode/settings.json` si Qt est installé ailleurs.
+
+- VS Code utilise le preset `debug` par défaut pour le débogage. En ligne de commande, lancez
+  `cmake --preset debug` puis `cmake --build --preset debug` ; l'exécutable sera dans `out\build\debug`.
 - GDAL 3 ou plus récent est facultatif : s'il est trouvé par CMake, il ajoute JPEG 2000, VRT, HGT et
   toutes les projections. Il lui faut sa base `proj.db` à l'exécution (variable `PROJ_DATA`).
 - `--offline` affiche une planète procédurale : utile pour valider le GPU avant le réseau.

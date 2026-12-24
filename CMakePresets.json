@@ -3,11 +3,14 @@
   "configurePresets": [
     { "name": "release", "displayName": "Release (Ninja)", "generator": "Ninja", "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
+    { "name": "debug", "displayName": "Debug (Ninja)", "inherits": "release", "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
     { "name": "sans-cuda", "displayName": "Release sans CUDA", "inherits": "release", "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": { "GF_ENABLE_CUDA": "OFF" } }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release" },
+    { "name": "debug", "configurePreset": "debug" },
     { "name": "sans-cuda", "configurePreset": "sans-cuda" }
   ]
 }

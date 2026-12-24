@@ -1,8 +1,8 @@
 {
   "cmake.useCMakePresets": "always",
   "cmake.configureOnOpen": true,
-  "cmake.configurePreset": "release",
-  "cmake.buildPreset": "release",
+  "cmake.configurePreset": "debug",
+  "cmake.buildPreset": "debug",
   "cmake.buildBeforeRun": true,
   "cmake.environment": {
     "CMAKE_PREFIX_PATH": "C:\\Qt\\6.12.1\\msvc2022_64",
