@@ -46,6 +46,27 @@ public:
      */
     void setOpacity(int layer, float opacity);
     /**
+     * @brief Affiche ou masque une couche.
+     *
+     * @param layer indice de la couche
+     * @param visible vrai pour l'afficher
+     */
+    void setLayerVisible(int layer, bool visible);
+    /**
+     * @brief Change l'ordre de dessin des couches d'imagerie.
+     *
+     * @param order indices des couches, de celle du dessous à celle du dessus
+     */
+    void setOrder(const QList<int>& order);
+    /**
+     * @brief Ordre de dessin courant.
+     *
+     * @details Rend la liste conservée par setOrder(), sans copie.
+     *
+     * @return les indices des couches d'imagerie, de celle du dessous à celle du dessus
+     */
+    const QList<int>& order() const { return m_order; }
+    /**
      * @brief Fixe la date du Soleil réel.
      *
      * @param utc date et heure UTC
@@ -53,6 +74,8 @@ public:
     void setSunTime(const QDateTime& utc);
     /**
      * @brief Sources actives.
+     *
+     * @details Rend la liste conservée par setSources(), sans copie.
      *
      * @return la liste des couches
      */
@@ -68,11 +91,15 @@ public:
     /**
      * @brief Réglages du rendu.
      *
+     * @details Rend la structure lue par le moteur à chaque image.
+     *
      * @return une référence modifiable ; appeler update() ensuite
      */
     gf::RenderSettings& settings() { return m_renderer.settings; }
     /**
      * @brief Moteur de calcul du relief.
+     *
+     * @details Rend l'objet partagé avec le chargeur de tuiles.
      *
      * @return une référence modifiable
      */
@@ -80,11 +107,15 @@ public:
     /**
      * @brief Réglages de la lumière.
      *
+     * @details Rend la structure lue par currentLight() à chaque image.
+     *
      * @return une référence modifiable ; appeler update() ensuite
      */
     LightSettings& light() { return m_light; }
     /**
      * @brief Enregistreur vidéo.
+     *
+     * @details Rend l'objet membre ; il vit aussi longtemps que la vue.
      *
      * @return une référence, pour connaître son état et ses signaux
      */
@@ -103,6 +134,8 @@ public:
     void stopRecording();
     /**
      * @brief Durée de l'enregistrement en cours.
+     *
+     * @details Convertit en secondes l'horloge lancée par startRecording().
      *
      * @return la durée (s), ou 0 si rien n'est enregistré
      */
@@ -132,6 +165,13 @@ signals:
      * @param device carte graphique et version d'OpenGL
      */
     void initialized(const QString& device);
+    /**
+     * @brief Émis quand une source devient injoignable ou répond de nouveau.
+     *
+     * @param layer indice de la couche
+     * @param available vrai si la source répond
+     */
+    void sourceStatus(int layer, bool available);
     /**
      * @brief Émis en cas d'erreur de rendu.
      *
@@ -192,6 +232,7 @@ private:
     gf::ReliefProcessor m_relief;   ///< Calcul du relief
     QScopedPointer<TileFetcher> m_fetcher;   ///< Détruit avant le moteur
     gf::Camera m_camera;   ///< Caméra
+    QList<int> m_order;   ///< Ordre de dessin des couches d'imagerie
     QList<LayerSource> m_sources;   ///< Sources actives
     gf::Vec3d m_sun;   ///< Direction du Soleil réel
     LightSettings m_light;   ///< Réglages de la lumière

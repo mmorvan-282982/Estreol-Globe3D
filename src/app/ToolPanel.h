@@ -1,19 +1,17 @@
 /**
  * @file
- * @brief Panneau d'outils semi-transparent, posé sur la vue 3D.
+ * @brief Panneau d'outils : lumière, ombrage et capture vidéo.
  */
 #pragma once
+#include "OverlayPanel.h"
 #include <QWidget>
 
-class GlobeWidget;
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
-class QScrollArea;
 class QSlider;
-class QVBoxLayout;
 
 /**
  * @brief Cadran de lumière : dôme du ciel vu de dessus.
@@ -38,6 +36,8 @@ public:
     void setAngles(double azimuth, double elevation);   ///< Degrés
     /**
      * @brief Taille conseillée.
+     *
+     * @details Rend une taille fixe, utilisée par la mise en page de Qt.
      *
      * @return 150 × 150 pixels
      */
@@ -80,61 +80,20 @@ private:
 };
 
 /** @brief Panneau regroupant la lumière, l'ombrage et la capture vidéo. */
-class ToolPanel : public QWidget {
+class ToolPanel : public OverlayPanel {
     Q_OBJECT
 public:
     /**
      * @brief Construit le panneau au-dessus de la vue.
      *
      * @param globe vue pilotée, qui devient le parent
+     * @param above panneau situé juste au-dessus, ou nullptr
      */
-    explicit ToolPanel(GlobeWidget* globe);
-    /**
-     * @brief Déplie ou replie le panneau.
-     *
-     * @param on vrai pour le déplier
-     */
-    void setExpanded(bool on);
-    /**
-     * @brief Indique si le panneau est déplié.
-     *
-     * @return vrai s'il est déplié
-     */
-    bool isExpanded() const { return m_expanded; }
+    ToolPanel(GlobeWidget* globe, OverlayPanel* above);
 
 public slots:
     /** @brief Démarre ou arrête l'enregistrement vidéo. */
     void toggleRecording();
-
-protected:
-    /** @brief Dessine le fond semi-transparent. */
-    void paintEvent(QPaintEvent*) override;
-    /**
-     * @brief Suit les changements de taille de la vue.
-     *
-     * @param o objet surveillé
-     * @param e évènement reçu
-     * @return faux : l'évènement suit son cours
-     */
-    bool eventFilter(QObject* o, QEvent* e) override;
-    /**
-     * @brief Retient le clic : un geste sur le panneau ne doit pas bouger le globe.
-     *
-     * @param e évènement de souris
-     */
-    void mousePressEvent(QMouseEvent* e) override;
-    /**
-     * @brief Retient le déplacement de la souris.
-     *
-     * @param e évènement de souris
-     */
-    void mouseMoveEvent(QMouseEvent* e) override;
-    /**
-     * @brief Retient la molette.
-     *
-     * @param e évènement de molette
-     */
-    void wheelEvent(QWheelEvent* e) override;
 
 private:
     /**
@@ -169,15 +128,10 @@ private:
      * @param elevation hauteur (degrés)
      */
     void showLight(double azimuth, double elevation);   ///< Simple affichage
-    /** @brief Ajuste la position et la taille du panneau. */
-    void place();
     /** @brief Met à jour les boutons de capture selon l'état de l'enregistreur. */
     void updateCapture();
 
-    GlobeWidget* m_globe;   ///< Vue pilotée
-    QScrollArea* m_scroll = nullptr;   ///< Contenu défilant
-    /** @brief Boutons : replier, enregistrer, choisir le dossier. */
-    QPushButton *m_fold = nullptr, *m_record = nullptr, *m_browse = nullptr;
+    QPushButton *m_record = nullptr, *m_browse = nullptr;   ///< Boutons : enregistrer, choisir le dossier
     LightDial* m_dial = nullptr;   ///< Cadran de lumière
     QSlider *m_azimuth = nullptr, *m_elevation = nullptr;   ///< Curseurs d'orientation et d'inclinaison
     /** @brief Valeurs des angles et état de la capture. */
@@ -186,7 +140,4 @@ private:
     QWidget* m_dateRow = nullptr;   ///< Réglage de la date, visible en mode Soleil réel
     QLineEdit* m_directory = nullptr;   ///< Dossier d'enregistrement
     QComboBox *m_format = nullptr, *m_fps = nullptr;   ///< Format et cadence de la vidéo
-    /** @brief Opacité du fond, de 0 à 255. */
-    int m_alpha = 165;
-    bool m_expanded = true;   ///< Vrai si le panneau est déplié
 };

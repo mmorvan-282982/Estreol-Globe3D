@@ -28,12 +28,22 @@ struct LayerDesc {
     LayerType type = LayerType::Imagery;   ///< Relief ou imagerie
     BlendMode blend = BlendMode::Normal;   ///< Mode de fusion
     int minLevel = 0, maxLevel = 8;       ///< MinLevel : la couche n'apparaît qu'à partir de ce niveau
+    bool visible = true;   ///< Affichée ou non ; une couche masquée ne télécharge rien
     /** @brief Opacité, de 0 à 1. */
     float opacity = 1.f;
     bool world = true;                    ///< Source mondiale, aux niveaux minLevel..maxLevel
+    Coverage area = {};   ///< Zone couverte par la source mondiale
     QList<Coverage> local = {};     ///< Fichiers locaux : emprises et niveaux
     float heightMin = -20000.f, heightMax = 20000.f;   ///< Masque par altitude
 
+    /**
+     * @brief Indique si la couche doit être dessinée.
+     *
+     * @details Une couche totalement transparente est traitée comme une couche masquée.
+     *
+     * @return vrai si la couche est visible et pas entièrement transparente
+     */
+    bool active() const { return visible && opacity > 0; }
     /**
      * @brief Niveau le plus fin à charger pour une tuile.
      *
@@ -65,6 +75,7 @@ struct RenderSettings {
     bool shadows = true;             ///< Ombres portées du relief
     float shadowStrength = 1.0f;     ///< 0 = sans effet, 1 = la lumière directe disparaît
     float shadowSoftness = 1.5f;     ///< Rayon du flou, en texels
+    bool stars = true;   ///< Étoiles, hors de l'atmosphère
     /** @brief Diffusion atmosphérique et ciel. */
     bool atmosphere = true;
     /** @brief Reflets et vagues de l'océan. */
@@ -85,12 +96,16 @@ struct RenderStats { int shadowTiles = 0, tiles = 0, wanted = 0, textures = 0, d
  */
 class GlobeRenderer {
 public:
-    /** @brief Crée un moteur inactif ; appeler init() ensuite. */
+    /**
+     * @brief Crée un moteur inactif ; appeler init() ensuite.
+     *
+     * @details Ne crée aucune ressource, car le contexte OpenGL peut ne pas exister encore.
+     */
     GlobeRenderer() = default;
     Q_DISABLE_COPY(GlobeRenderer)
 
     /** @brief Nombre maximal de couches d'imagerie. */
-    static constexpr int kMaxImagery = 6;
+    static constexpr int kMaxImagery = 12;
 
     /**
      * @brief Charge OpenGL, les shaders et les ressources communes.
@@ -124,7 +139,16 @@ public:
      */
     void setLayers(QList<LayerDesc> layers);      ///< Vide le cache ; contexte courant requis
     /**
+     * @brief Change l'ordre de dessin des couches d'imagerie, sans vider le cache.
+     *
+     * @param order indices des couches, de la première dessinée (dessous) à la dernière (dessus)
+     */
+    void setOrder(const QList<int>& order);
+    /**
      * @brief Couches actives, par exemple pour changer une opacité.
+     *
+     * @details Donne un accès direct à la liste lue par render() : une opacité modifiée est prise en compte à
+     * l'image suivante, sans vider le cache.
      *
      * @return une référence modifiable ; ne pas y ajouter de couche, utiliser setLayers()
      */
@@ -172,6 +196,9 @@ public:
     void submit(TilePayload&& p);                       ///< Appelable depuis tout thread
     /**
      * @brief Tuiles manquantes après la dernière image.
+     *
+     * @details Rend la liste remplie par request() pendant render(). Les niveaux grossiers viennent en premier
+     * pour un affichage progressif.
      *
      * @return les clés, par ordre de priorité
      */
@@ -231,6 +258,14 @@ private:
      */
     bool buildPrograms(Program* out, QString& error);
     /**
+     * @brief Couche de relief à utiliser.
+     *
+     * @details Tient compte de la visibilité : un relief masqué donne un globe lisse.
+     *
+     * @return l'indice de la couche, ou -1 s'il n'y a pas de relief visible
+     */
+    int reliefLayer() const { return m_elevation >= 0 && m_layers[m_elevation].active() ? m_elevation : -1; }
+    /**
      * @brief Attache les textures de relief d'une tuile, ou un relief plat à défaut.
      *
      * @param p programme actif
@@ -256,6 +291,8 @@ private:
     /**
      * @brief Affecte une variable uniforme entière.
      *
+     * @details Cherche l'emplacement avec loc(), puis écrit directement dans le programme, sans avoir à l'activer.
+     *
      * @param p programme
      * @param n nom de la variable
      * @param v valeur
@@ -264,6 +301,8 @@ private:
     /**
      * @brief Affecte une variable uniforme flottante.
      *
+     * @details Même principe que la version entière.
+     *
      * @param p programme
      * @param n nom de la variable
      * @param v valeur
@@ -271,6 +310,9 @@ private:
     void set(Program& p, const char* n, float v) { gl.ProgramUniform1f(p.id, loc(p, n), v); }
     /**
      * @brief Affecte une variable uniforme vectorielle.
+     *
+     * @details Même principe ; la conversion en simple précision est sans danger, car les positions passées sont
+     * relatives à la caméra ou aux cascades.
      *
      * @param p programme
      * @param n nom de la variable
@@ -371,6 +413,8 @@ private:
     QList<LayerDesc> m_layers;   ///< Couches actives
     /** @brief Indice de la couche de relief, ou -1. */
     int m_elevation = -1;
+    QList<int> m_order;   ///< Ordre de dessin des couches d'imagerie
+    QList<QByteArray> m_layerNames;   ///< Noms des variables uniformes, trois par couche
     QHash<TileKey, Texture> m_textures;   ///< Tuiles en cache GPU
     QHash<TileId, Mesh> m_meshes;   ///< Maillages en cache GPU
     QList<TileKey> m_wanted;   ///< Tuiles manquantes, par priorité

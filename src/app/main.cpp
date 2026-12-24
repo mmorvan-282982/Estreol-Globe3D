@@ -18,6 +18,9 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 /**
  * @brief Lance l'application.
  *
+ * @details Demande un contexte OpenGL 4.6 avant de créer l'application, comme l'exige Qt. Lit les options, choisit
+ * le catalogue à charger, puis ouvre la fenêtre et lance la boucle d'évènements.
+ *
  * @param argc nombre d'arguments
  * @param argv arguments : @c --offline ou @c --catalog
  * @return le code de sortie
@@ -35,7 +38,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QApplication::setOrganizationName(QStringLiteral("GlobeFusion"));
     QApplication::setApplicationName(QStringLiteral("GlobeFusion"));
-    QApplication::setApplicationVersion(QStringLiteral("0.4.0"));
+    QApplication::setApplicationVersion(QStringLiteral("0.5.1"));
 
     QCommandLineParser parser;
     parser.addHelpOption();
@@ -46,7 +49,7 @@ int main(int argc, char** argv) {
     parser.process(app);
 
     const QString data = QCoreApplication::applicationDirPath() + QStringLiteral("/data/");
-    QString path = data + (parser.isSet(offline) ? QStringLiteral("offline.json") : QStringLiteral("layers.json"));
+    QString path = data + (parser.isSet(offline) ? QStringLiteral("offline.json") : QStringLiteral("worldwind.json"));
     if (parser.isSet(catalog)) path = parser.value(catalog);
     MainWindow window(path);
     window.show();

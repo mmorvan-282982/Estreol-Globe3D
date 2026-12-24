@@ -6,12 +6,15 @@
 #include "core/Quadtree.h"
 #include "core/Synthetic.h"
 #include "Check.h"
+#include "app/ColumnLayout.h"
 #include <QSet>
 
 using namespace gf;
 
 /**
  * @brief Fabrique une grille à partir d'une fonction.
+ *
+ * @details Appelle la fonction pour chaque pixel, ligne par ligne.
  *
  * @param n pixels par côté
  * @param f valeur en fonction de la colonne et de la ligne
@@ -25,6 +28,10 @@ static QList<float> grid(int n, float (*f)(int, int)) {
 
 /**
  * @brief Exécute les tests.
+ *
+ * @details Contrôle à la suite les conversions géodésiques, les tuiles, le Soleil, la lumière, les rayons,
+ * l'analyse et la fusion du relief, puis la sélection des tuiles. Avec CUDA, compare aussi ses résultats à ceux du
+ * C.
  *
  * @return 0 si tout est correct
  */
@@ -57,6 +64,13 @@ int main() {
         CHECK(qFabs(a - az * kDeg) < 1e-9 && qFabs(e - el * kDeg) < 1e-9);
     }
     CHECK(lightDirection(0, 0, 0, 0).z > 0.999999 && lightDirection(0, 0, kPi / 2, 0).y > 0.999999);
+
+    // Colonne de panneaux : place suffisante, partage, petit panneau préservé, panneau replié, vue minuscule.
+    CHECK(shareHeight(1000, {400, 300}) == QList<int>({400, 300}));
+    CHECK(shareHeight(800, {600, 900}) == QList<int>({400, 400}));
+    CHECK(shareHeight(800, {900, 300}) == QList<int>({500, 300}));
+    CHECK(shareHeight(800, {48, 900}) == QList<int>({48, 752}));
+    CHECK(shareHeight(-5, {48, 48}) == QList<int>({0, 0}));
 
     // Rayon / ellipsoïde.
     double t = 0;

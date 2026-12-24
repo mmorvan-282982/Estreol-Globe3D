@@ -4,6 +4,7 @@
  */
 #include "MainWindow.h"
 #include "Controls.h"
+#include "DataPanel.h"
 #include "ToolPanel.h"
 #include <QAction>
 #include <QApplication>
@@ -24,6 +25,15 @@
 #include <QVBoxLayout>
 #include <functional>
 
+/**
+ * @brief Construit la fenêtre et charge un catalogue.
+ *
+ * @details Crée la vue au centre, le volet des réglages à droite et les attributions en bas. Ajoute ensuite les
+ * menus, relie les signaux de la vue à la barre d'état et aux messages d'erreur, pose le panneau d'outils sur la
+ * vue, puis charge le catalogue.
+ *
+ * @param catalogPath chemin du catalogue
+ */
 MainWindow::MainWindow(const QString& catalogPath) {
     setWindowTitle(QStringLiteral("GlobeFusion"));
     resize(1500, 900);
@@ -32,9 +42,6 @@ MainWindow::MainWindow(const QString& catalogPath) {
 
     auto* panel = new QWidget;
     auto* column = new QVBoxLayout(panel);
-    auto* layers = new QGroupBox(tr("Couches (opacité)"));
-    m_layerBox = new QVBoxLayout(layers);
-    column->addWidget(layers);
     column->addWidget(buildSettingsPanel());
     column->addStretch(1);
     auto* scroll = new QScrollArea;
@@ -76,14 +83,27 @@ MainWindow::MainWindow(const QString& catalogPath) {
     connect(m_globe, &GlobeWidget::statusChanged, this, [this](const QString& t) { statusBar()->showMessage(t); });
     connect(m_globe, &GlobeWidget::initialized, this, [this](const QString& d) { setWindowTitle(QStringLiteral("GlobeFusion - ") + d); });
     connect(m_globe, &GlobeWidget::errorOccurred, this, [this](const QString& m) { QMessageBox::warning(this, tr("Rendu"), m); });
-    auto* tools = new ToolPanel(m_globe);
+    m_data = new DataPanel(m_globe);
+    auto* tools = new ToolPanel(m_globe, m_data);
     QAction* fold = view->addAction(tr("Panneau d'outils"), this, [tools] { tools->setExpanded(!tools->isExpanded()); });
     fold->setShortcut(QKeySequence(Qt::Key_P));
     QAction* record = view->addAction(tr("Démarrer ou arrêter la capture vidéo"), tools, &ToolPanel::toggleRecording);
     record->setShortcut(QKeySequence(Qt::Key_F9));
+    connect(m_data, &DataPanel::addRequested, this, &MainWindow::addLocal);
+    connect(m_data, &DataPanel::visibilityChanged, this, &MainWindow::updateCredits);
+    QAction* data = view->addAction(tr("Panneau des données"), this, [this] { m_data->setExpanded(!m_data->isExpanded()); });
+    data->setShortcut(QKeySequence(Qt::Key_D));
     openCatalog(catalogPath);
 }
 
+/**
+ * @brief Charge un catalogue et affiche les erreurs éventuelles.
+ *
+ * @details Lit le catalogue, affiche les fichiers ignorés, puis reconstruit la liste des couches et transmet les
+ * sources à la vue. En cas d'échec, le catalogue précédent reste affiché.
+ *
+ * @param path chemin du catalogue
+ */
 void MainWindow::openCatalog(const QString& path) {
     QString error;
     QStringList warnings;
@@ -93,10 +113,20 @@ void MainWindow::openCatalog(const QString& path) {
         QMessageBox::warning(this, tr("Catalogue"), error);
         return;
     }
-    buildLayerPanel(sources);
     m_globe->setSources(sources);
+    m_data->rebuild();
+    updateCredits();
 }
 
+/**
+ * @brief Demande des fichiers à l'utilisateur, les ajoute et cadre la vue dessus.
+ *
+ * @details Ouvre un sélecteur de fichiers, puis tente d'ouvrir le premier. S'il lui manque un système de
+ * coordonnées, demande un code EPSG, appliqué à tous. Ajoute ensuite les fichiers, met à jour la liste et la vue,
+ * et centre la caméra sur leur emprise.
+ *
+ * @param type relief ou imagerie
+ */
 void MainWindow::addLocal(gf::LayerType type) {
     const bool relief = type == gf::LayerType::Elevation;
 #ifdef GF_WITH_GDAL
@@ -122,35 +152,34 @@ void MainWindow::addLocal(gf::LayerType type) {
     QApplication::restoreOverrideCursor();
     if (!warnings.isEmpty()) QMessageBox::warning(this, tr("Fichiers locaux ignorés"), warnings.mid(0, 10).join(QStringLiteral("\n")));
     if (index < 0) return;
-    buildLayerPanel(sources);
+    QList<int> order = m_globe->order();   // l'ordre choisi est conservé, la nouvelle image passe au-dessus
+    if (!relief) order.append(index);
     m_globe->setSources(sources);
+    m_globe->setOrder(order);
+    m_data->rebuild();
+    updateCredits();
     double lat = 0, lon = 0, size = 0;
     sources.at(index).local->extent(lat, lon, size);
     m_globe->flyTo(lat / gf::kDeg, lon / gf::kDeg, qBound(200.0, size * 1.4, 1.7e7));
 }
 
-void MainWindow::buildLayerPanel(const QList<LayerSource>& sources) {
-    delete m_layerRows;
-    m_layerRows = new QWidget;
-    auto* rows = new QVBoxLayout(m_layerRows);
-    rows->setContentsMargins(0, 0, 0, 0);
-    QStringList credits;
-    for (int i = 0; i < sources.size(); ++i) {
-        const LayerSource& s = sources.at(i);
-        if (!s.attribution.isEmpty()) credits << s.attribution;
-        auto* title = new QLabel(s.desc.name);
-        if (s.local) {
-            title->setText(title->text() + QStringLiteral(" (+ local)"));
-            title->setToolTip(s.local->describe());
-        }
-        rows->addWidget(title);
-        if (s.desc.type == gf::LayerType::Imagery)
-            rows->addWidget(realSlider(0, 1, double(s.desc.opacity), [this, i](float v) { m_globe->setOpacity(i, v); }));
-    }
-    m_layerBox->addWidget(m_layerRows);
-    m_attribution->setText(credits.join(QStringLiteral("  |  ")));
-}
+/**
+ * @brief Affiche les mentions des sources visibles.
+ *
+ * @details Demande la liste au panneau des données et la réunit dans le bandeau du bas. Appelée à chaque changement de
+ * visibilité, car les licences l'imposent pour toute donnée affichée.
+ */
+void MainWindow::updateCredits() { m_attribution->setText(m_data->credits().join(QStringLiteral("  |  "))); }
 
+/**
+ * @brief Construit les réglages du relief et de la fusion.
+ *
+ * @details Relie chaque contrôle à un champ des réglages du moteur grâce à deux petites fonctions locales, l'une
+ * pour les curseurs, l'autre pour les cases. Chaque changement est écrit directement dans la structure et demande
+ * un affichage.
+ *
+ * @return le panneau créé
+ */
 QWidget* MainWindow::buildSettingsPanel() {
     auto* box = new QWidget;
     auto* column = new QVBoxLayout(box);

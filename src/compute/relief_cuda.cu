@@ -9,6 +9,9 @@
 /**
  * @brief Noyau de fusion des reliefs.
  *
+ * @details Exécuté par un thread GPU par pixel. L'indice du pixel se déduit des numéros de bloc et de thread ; les
+ * threads en trop du dernier bloc ne font rien. Appelle la même fonction que la version CPU.
+ *
  * @param layers count grilles de n altitudes
  * @param weights poids correspondants
  * @param count nombre de couches
@@ -22,6 +25,9 @@ __global__ void fuseKernel(const float* layers, const float* weights, int count,
 
 /**
  * @brief Noyau de calcul des grandeurs dérivées.
+ *
+ * @details Exécuté par un thread GPU par pixel, par blocs de 16 × 16. Lit les altitudes déjà fusionnées et appelle
+ * la même fonction que la version CPU.
  *
  * @param height altitudes fusionnées
  * @param w largeur (pixels)
@@ -51,7 +57,12 @@ struct Buffers {
     GfSample* samples = nullptr;
     int w = 0, h = 0, count = 0;
 
-    /** @brief Libère tous les tampons. */
+    /**
+     * @brief Libère tous les tampons.
+     *
+     * @details cudaFree accepte un pointeur nul : la fonction peut donc être appelée après une allocation
+     * incomplète. Remet ensuite tous les champs à zéro.
+     */
     void release() {
         cudaFree(layers); cudaFree(weights); cudaFree(mpp); cudaFree(height); cudaFree(derived); cudaFree(samples);
         layers = weights = mpp = height = derived = nullptr;
@@ -60,6 +71,9 @@ struct Buffers {
     }
     /**
      * @brief Garantit des tampons assez grands.
+     *
+     * @details Conserve les tampons si les dimensions sont identiques et le nombre de couches suffisant. Sinon,
+     * libère tout et alloue de nouveau ; un échec partiel libère ce qui a été obtenu.
      *
      * @param nw largeur (pixels)
      * @param nh hauteur (pixels)
@@ -87,6 +101,8 @@ struct Buffers {
 /**
  * @brief Copie vers le GPU.
  *
+ * @details Appelle cudaMemcpy dans le sens CPU vers GPU et compare le code de retour.
+ *
  * @param dst adresse GPU
  * @param src adresse CPU
  * @param size taille (octets)
@@ -95,6 +111,9 @@ struct Buffers {
 bool toGpu(void* dst, const void* src, size_t size) { return cudaMemcpy(dst, src, size, cudaMemcpyHostToDevice) == cudaSuccess; }
 /**
  * @brief Copie vers le CPU ; attend la fin des noyaux en cours.
+ *
+ * @details Appelle cudaMemcpy dans le sens GPU vers CPU. L'appel est bloquant : il attend la fin des noyaux déjà
+ * lancés.
  *
  * @param dst adresse CPU
  * @param src adresse GPU
@@ -105,6 +124,16 @@ bool toHost(void* dst, const void* src, size_t size) { return cudaMemcpy(dst, sr
 
 } // namespace
 
+/**
+ * @brief Cherche une carte CUDA.
+ *
+ * @details Demande le nombre de cartes, puis les propriétés de la première, dont le nom est copié avec un zéro
+ * final garanti.
+ *
+ * @param[out] name nom de la carte, tronqué si nécessaire
+ * @param name_size taille du tampon @p name
+ * @return 0 si une carte est utilisable
+ */
 extern "C" int gf_cuda_init(char* name, int name_size) {
     int count = 0;
     if (cudaGetDeviceCount(&count) != cudaSuccess || count == 0) return 1;
@@ -117,6 +146,25 @@ extern "C" int gf_cuda_init(char* name, int name_size) {
     return 0;
 }
 
+/**
+ * @brief Équivalent de gf_relief_cpu() sur le GPU.
+ *
+ * @details Prépare la table des points sondés sur le CPU, garantit les tampons, envoie les données, lance la
+ * fusion puis l'analyse, et relit les deux résultats. Les noyaux s'exécutent dans l'ordre de leur lancement.
+ * Chaque étape a son propre code d'erreur.
+ *
+ * @param layers count grilles de w × h altitudes (m), de la plus grossière à la plus fine
+ * @param weights poids de 0 à 1 de chaque valeur ; la couche 0 sert de fond
+ * @param count nombre de couches
+ * @param w largeur (pixels)
+ * @param h hauteur (pixels)
+ * @param mpp_row mètres par pixel de chaque ligne, h valeurs
+ * @param params réglages du sondage d'horizon
+ * @param[out] height w × h altitudes fusionnées (m)
+ * @param[out] derived w × h × 4 grandeurs dérivées
+ * @return 0 en cas de succès, sinon l'étape en échec : 1 arguments, 2 mémoire, 3 envoi, 4 calcul, 5 lecture
+ * @warning Les tampons GPU sont partagés : l'appelant garantit un seul appel à la fois.
+ */
 extern "C" int gf_relief_cuda(const float* layers, const float* weights, int count, int w, int h, const float* mpp_row,
                               const GfReliefParams* params, float* height, float* derived) {
     if (!layers || !weights || !mpp_row || !params || !height || !derived || count < 1 || w < 2 || h < 2) return 1;

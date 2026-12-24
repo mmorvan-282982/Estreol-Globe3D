@@ -25,6 +25,10 @@ using offscreen::load;
 /**
  * @brief Rend le film.
  *
+ * @details Lit les images clés, crée un contexte hors écran et interpole la caméra par des courbes sans à-coups. À
+ * chaque image, dessine la vue, charge les tuiles manquantes avec deux threads, puis récupère les pixels par le
+ * même chemin asynchrone que l'application. Vérifie que les images reviennent dans l'ordre.
+ *
  * @param argc nombre d'arguments
  * @param argv arguments
  * @return 0 en cas de succès, 77 si OpenGL n'est pas disponible

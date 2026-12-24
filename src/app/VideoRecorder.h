@@ -25,6 +25,8 @@ public:
     /**
      * @brief Construit un enregistreur inactif.
      *
+     * @details Ne crée ni fichier ni thread ; start() s'en charge.
+     *
      * @param parent objet parent
      */
     explicit VideoRecorder(QObject* parent = nullptr) : QObject(parent) {}
@@ -73,17 +75,23 @@ public:
     /**
      * @brief Indique si un enregistrement est en cours.
      *
+     * @details Rend un indicateur modifié uniquement par start() et stop(), dans le thread de l'interface.
+     *
      * @return vrai entre start() et stop()
      */
     bool isRecording() const { return m_recording; }
     /**
      * @brief Indique si le thread d'écriture est actif.
      *
+     * @details Le pointeur du thread n'est remis à zéro qu'après la fin de l'écriture : il sert donc d'indicateur.
+     *
      * @return vrai aussi pendant la finalisation du fichier
      */
     bool isBusy() const { return m_thread != nullptr; }   // vrai aussi pendant la finalisation
     /**
      * @brief Cadence de la vidéo.
+     *
+     * @details Rend la valeur donnée à start().
      *
      * @return les images par seconde
      */

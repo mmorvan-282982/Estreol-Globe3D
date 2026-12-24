@@ -34,6 +34,11 @@ public:
     /**
      * @brief Calcule le repère de vue courant.
      *
+     * @details Construit le repère local est, nord et verticale au point visé, le tourne du cap pour obtenir
+     * l'avant horizontal, puis bascule cet avant vers le sol selon l'inclinaison. La position s'obtient en
+     * reculant depuis le point visé, le long de la direction de visée, de la distance @c range. Tout est en double
+     * précision pour rester exact près du sol.
+     *
      * @param aspect rapport largeur / hauteur de la vue
      * @return la position et les axes de la caméra
      */
@@ -54,6 +59,11 @@ public:
     /**
      * @brief Déplace le point visé en suivant un glissement de la souris.
      *
+     * @details Convertit les pixels en angle au centre de la Terre, à partir de la taille d'un pixel à la distance
+     * du point visé. Le déplacement est tourné selon le cap pour suivre l'écran, puis allongé quand la vue est
+     * inclinée. L'écart en longitude est divisé par le cosinus de la latitude, car les méridiens se resserrent
+     * vers les pôles. Loin du globe, la vitesse est plafonnée.
+     *
      * @param dxPx déplacement horizontal (pixels), positif vers la droite
      * @param dyPx déplacement vertical (pixels), positif vers le bas
      * @param viewportH hauteur de la vue (pixels)
@@ -71,11 +81,17 @@ public:
     /**
      * @brief Rapproche ou éloigne la caméra.
      *
+     * @details Multiplie la distance par 0,85 à chaque cran. Une progression géométrique donne la même sensation
+     * près du sol et en orbite. Le résultat reste entre @c kMinRange et @c kMaxRange.
+     *
      * @param steps nombre de crans ; positif pour se rapprocher
      */
     void zoom(double steps) { range = qBound(kMinRange, range * qPow(0.85, steps), kMaxRange); }
     /**
      * @brief Tourne la caméra autour du point visé.
+     *
+     * @details Ajoute les variations aux angles courants. Le cap est ramené entre -180° et 180° ; l'inclinaison
+     * est bornée pour ne jamais passer sous l'horizon.
      *
      * @param dHeading variation de cap (rad)
      * @param dTilt variation d'inclinaison (rad), bornée entre 0 et 85°

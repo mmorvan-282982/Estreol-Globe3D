@@ -19,13 +19,22 @@ namespace {
  */
 class GdalFile final : public RasterFile {
 public:
-    /** @brief Ferme les descripteurs et les transformations. */
+    /**
+     * @brief Ferme les descripteurs et les transformations.
+     *
+     * @details Ferme tous les descripteurs revenus dans la réserve, puis détruit les deux transformations. Aucune
+     * lecture ne doit être en cours.
+     */
     ~GdalFile() override {
         for (GDALDatasetH d : m_idle) GDALClose(d);
         for (auto t : {m_fwd, m_inv}) if (t) OCTDestroyCoordinateTransformation(t);
     }
     /**
      * @brief Ouvre le fichier et prépare les changements de coordonnées.
+     *
+     * @details Enregistre les pilotes GDAL une seule fois, ouvre le fichier et relève ses canaux, ses aperçus, son
+     * géoréférencement et sa valeur « pas de donnée ». Crée ensuite les transformations entre WGS84 et le système
+     * du fichier, avec l'ordre longitude puis latitude imposé.
      *
      * @param o informations complémentaires
      * @param[out] error raison de l'échec
@@ -83,7 +92,20 @@ public:
         OSRDestroySpatialReference(src);
         return ok;
     }
-    /** @copydoc RasterFile::read */
+    /**
+     * @brief Lit une fenêtre d'un niveau de résolution.
+     *
+     * @details Emprunte un descripteur, lit chaque canal, ou son aperçu, directement à sa place dans le tableau
+     * entrelacé, puis rend le descripteur à la réserve.
+     *
+     * @param level niveau, 0 pour la pleine résolution
+     * @param x première colonne
+     * @param y première ligne
+     * @param w largeur (pixels)
+     * @param h hauteur (pixels)
+     * @param[out] out valeurs, canaux entrelacés
+     * @return faux si la fenêtre dépasse du niveau ou si la lecture échoue
+     */
     bool read(int level, int x, int y, int w, int h, float* out) override {
         if (level < 0 || level >= int(levels.size())) return false;
         GDALDatasetH ds = take();   // un descripteur GDAL ne se partage pas entre threads
@@ -99,13 +121,34 @@ public:
         m_idle.push_back(ds);
         return ok;
     }
-    /** @copydoc RasterFile::project */
+    /**
+     * @brief Projette une position dans le système du fichier.
+     *
+     * @details Convertit en degrés, puis appelle la transformation de PROJ sous verrou, car elle ne peut pas
+     * servir à deux threads à la fois.
+     *
+     * @param lon longitude (rad)
+     * @param lat latitude (rad)
+     * @param[out] x abscisse dans le système du fichier
+     * @param[out] y ordonnée dans le système du fichier
+     * @return faux si la conversion est impossible
+     */
     bool project(double lon, double lat, double& x, double& y) const override {
         x = lon / kDeg; y = lat / kDeg;
         QMutexLocker g(&m_transformLock);
         return OCTTransform(m_fwd, 1, &x, &y, nullptr) != 0;
     }
-    /** @copydoc RasterFile::unproject */
+    /**
+     * @brief Réciproque de project().
+     *
+     * @details Appelle la transformation inverse de PROJ sous verrou, puis convertit en radians.
+     *
+     * @param x abscisse dans le système du fichier
+     * @param y ordonnée dans le système du fichier
+     * @param[out] lon longitude (rad)
+     * @param[out] lat latitude (rad)
+     * @return faux si la conversion est impossible
+     */
     bool unproject(double x, double y, double& lon, double& lat) const override {
         QMutexLocker g(&m_transformLock);
         if (!OCTTransform(m_inv, 1, &x, &y, nullptr)) return false;
@@ -116,6 +159,9 @@ public:
 private:
     /**
      * @brief Emprunte un descripteur, en ouvrant un nouveau au besoin.
+     *
+     * @details Prend un descripteur dans la réserve sous verrou. Si elle est vide, ouvre de nouveau le fichier :
+     * le nombre de descripteurs s'adapte au nombre de lectures simultanées.
      *
      * @return le descripteur, ou nul en cas d'échec
      */
@@ -135,6 +181,16 @@ private:
 
 } // namespace
 
+/**
+ * @brief Ouvre un fichier avec GDAL.
+ *
+ * @details Crée l'objet, lui donne son chemin et tente l'ouverture.
+ *
+ * @param path chemin du fichier
+ * @param o informations complémentaires
+ * @param[out] error raison de l'échec
+ * @return le fichier ouvert, ou un pointeur nul
+ */
 QSharedPointer<RasterFile> openGdal(const QString& path, const RasterOptions& o, QString& error) {
     auto f = QSharedPointer<GdalFile>::create();
     f->path = path;

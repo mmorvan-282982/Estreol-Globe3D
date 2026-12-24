@@ -16,6 +16,9 @@ public:
     /**
      * @brief Prépare une projection à partir de son code EPSG.
      *
+     * @details Compare le code à des plages connues et remplit les paramètres correspondants. Pour l'UTM, le
+     * numéro de fuseau se déduit du code et donne le méridien central ; l'hémisphère sud ajoute 10 000 km aux
+     * ordonnées. Les coniques CC42 à CC50 ont des paramètres réguliers, calculés à partir du numéro de zone.
      * Reconnaît 4326 et équivalents, 3857, UTM (326xx, 327xx, 258xx), Lambert-93 (2154) et les coniques conformes
      * françaises CC42 à CC50 (3942 à 3950).
      *
@@ -48,6 +51,10 @@ public:
 
     /**
      * @brief Projette une position géographique.
+     *
+     * @details Choisit la formule selon la famille. Géographique : simple conversion en degrés. Mercator : formule
+     * sphérique. UTM : latitude conforme, puis série de Krüger d'ordre 4 et facteur d'échelle 0,9996. Lambert : le
+     * rayon et l'angle sur le cône dépendent de la latitude isométrique et de l'écart au méridien d'origine.
      *
      * @param lon longitude (rad)
      * @param lat latitude (rad)
@@ -87,17 +94,25 @@ public:
     /**
      * @brief Longitude de départ de l'inversion numérique.
      *
+     * @details Rend le méridien d'origine pour l'UTM et le Lambert, afin que la méthode de Newton démarre près de
+     * la solution ; 0 pour les autres familles.
+     *
      * @return une longitude (rad) proche de la zone d'emploi
      */
     double seedLon() const { return m_kind == Utm || m_kind == Lambert ? m_lon0 : 0; }
     /**
      * @brief Latitude de départ de l'inversion numérique.
      *
+     * @details Rend la latitude d'origine en Lambert, environ ±29° en UTM selon l'hémisphère, et 0 pour les autres
+     * familles.
+     *
      * @return une latitude (rad) proche de la zone d'emploi
      */
     double seedLat() const { return m_kind == Lambert ? m_lat0 : (m_kind == Utm && m_y0 > 0 ? -0.5 : (m_kind == Utm ? 0.5 : 0)); }
     /**
      * @brief Indique un système en degrés plutôt qu'en mètres.
+     *
+     * @details Teste la famille de projection enregistrée par fromEpsg().
      *
      * @return vrai pour un système géographique
      */
@@ -109,6 +124,9 @@ private:
     /**
      * @brief Latitude isométrique.
      *
+     * @details Applique la formule atanh(sin φ) - e·atanh(e·sin φ), qui redresse les parallèles pour rendre la
+     * projection conforme.
+     *
      * @param lat latitude (rad)
      * @return la latitude isométrique sur l'ellipsoïde WGS84
      */
@@ -118,6 +136,10 @@ private:
     }
     /**
      * @brief Prépare une conique conforme de Lambert à deux parallèles.
+     *
+     * @details Calcule les constantes du cône à partir des deux parallèles automécoïques, le long desquels
+     * l'échelle est exacte : l'exposant n, la constante C et le rayon R0 à la latitude d'origine. Ces valeurs
+     * évitent de refaire le calcul à chaque point.
      *
      * @param lat0 latitude d'origine (degrés)
      * @param lon0 longitude d'origine (degrés)

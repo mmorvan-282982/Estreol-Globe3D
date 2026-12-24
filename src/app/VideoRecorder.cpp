@@ -24,10 +24,16 @@
 /** @brief Destination d'une vidéo ; utilisée uniquement dans le thread d'écriture. */
 class VideoRecorder::Sink {
 public:
-    /** @brief Destructeur virtuel : la classe sert de base aux formats. */
+    /**
+     * @brief Destructeur virtuel : la classe sert de base aux formats.
+     *
+     * @details N'a rien à libérer lui-même, mais garantit la destruction du format concret.
+     */
     virtual ~Sink() = default;
     /**
      * @brief Écrit une image.
+     *
+     * @details Méthode abstraite, définie par chaque format.
      *
      * @param image image à la taille de la vidéo
      * @param repeat nombre d'images de la vidéo qu'elle occupe
@@ -36,6 +42,8 @@ public:
     virtual bool write(const QImage& image, int repeat) = 0;
     /**
      * @brief Termine le fichier.
+     *
+     * @details Méthode abstraite, définie par chaque format.
      *
      * @return faux en cas d'échec ; error est alors renseigné
      */
@@ -50,11 +58,23 @@ public:
     /**
      * @brief Crée le premier fichier.
      *
+     * @details Mémorise les réglages et ouvre le premier fichier avec next().
+     *
      * @param base chemin sans extension
      * @param fps images par seconde
      * @param size dimensions (pixels)
      */
     AviSink(const QString& base, int fps, QSize size) : m_base(base), m_fps(fps), m_size(size) { next(); }
+    /**
+     * @brief Encode l'image en JPEG et l'ajoute au fichier.
+     *
+     * @details L'encodage n'est fait qu'une fois, même si l'image est répétée. Quand le fichier approche de sa
+     * taille limite, il est fermé et un autre est ouvert.
+     *
+     * @param image image à la taille de la vidéo
+     * @param repeat nombre d'images de la vidéo qu'elle occupe
+     * @return faux en cas d'échec ; error est alors renseigné
+     */
     bool write(const QImage& image, int repeat) override {
         if (!error.isEmpty()) return false;
         QByteArray jpeg;
@@ -68,11 +88,21 @@ public:
         }
         return true;
     }
+    /**
+     * @brief Termine le fichier AVI.
+     *
+     * @details Écrit l'index et l'en-tête définitif par AviWriter::close().
+     *
+     * @return faux en cas d'échec ; error est alors renseigné
+     */
     bool close() override { return m_avi.close() || fail(QStringLiteral("Finalisation du fichier impossible")); }
 
 private:
     /**
      * @brief Note la première erreur.
+     *
+     * @details Ne garde que le premier message, le plus proche de la cause. Rendre faux permet de l'écrire
+     * directement dans un return.
      *
      * @param e message
      * @return toujours faux
@@ -80,6 +110,9 @@ private:
     bool fail(const QString& e) { if (error.isEmpty()) error = e; return false; }
     /**
      * @brief Ouvre le fichier suivant, environ tous les 1,9 Go.
+     *
+     * @details Numérote les fichiers à partir du deuxième et retient le chemin du premier, seul affiché à
+     * l'utilisateur.
      *
      * @return faux si la création échoue
      */
@@ -99,6 +132,9 @@ class VideoRecorder::FfmpegSink final : public Sink {
 public:
     /**
      * @brief Démarre ffmpeg.
+     *
+     * @details Lance ffmpeg avec des arguments séparés, sans passer par un interpréteur de commandes, pour lire
+     * des images brutes sur son entrée standard. Attend ensuite 5 secondes au plus que le programme démarre.
      *
      * @param base chemin sans extension
      * @param format encodage sur le CPU ou la carte NVIDIA
@@ -121,6 +157,16 @@ public:
         m_process.start(VideoRecorder::ffmpegPath(), args);
         if (!m_process.waitForStarted(5000)) error = QStringLiteral("ffmpeg ne démarre pas : %1").arg(m_process.errorString());
     }
+    /**
+     * @brief Envoie les pixels bruts à ffmpeg.
+     *
+     * @details Attend que chaque image soit transmise avant de continuer : la mémoire ne se remplit donc pas si
+     * ffmpeg est plus lent. Dix secondes sans progrès sont traitées comme un échec.
+     *
+     * @param image image à la taille de la vidéo
+     * @param repeat nombre d'images de la vidéo qu'elle occupe
+     * @return faux en cas d'échec ; error est alors renseigné
+     */
     bool write(const QImage& image, int repeat) override {
         if (!error.isEmpty()) return false;
         for (int i = 0; i < repeat; ++i) {
@@ -130,6 +176,14 @@ public:
         }
         return true;
     }
+    /**
+     * @brief Ferme l'entrée de ffmpeg et attend qu'il termine le fichier.
+     *
+     * @details La fin de l'entrée signale la fin de la vidéo. Au-delà d'une minute, ffmpeg est arrêté de force.
+     * Son code de sortie indique si le fichier est valable.
+     *
+     * @return faux en cas d'échec ; error est alors renseigné
+     */
     bool close() override {
         if (m_process.state() == QProcess::NotRunning) return error.isEmpty() ? fail() : false;
         m_process.closeWriteChannel();
@@ -140,6 +194,9 @@ public:
 private:
     /**
      * @brief Note la première erreur, avec le message de ffmpeg.
+     *
+     * @details Lit ce que ffmpeg a écrit sur sa sortie d'erreur, limité à 400 caractères, ou à défaut l'erreur du
+     * système.
      *
      * @return toujours faux
      */
@@ -155,14 +212,39 @@ private:
 
 // --- Enregistreur ---------------------------------------------------------------------
 
+/**
+ * @brief Cherche ffmpeg dans le PATH.
+ *
+ * @details Demande à Qt de chercher l'exécutable dans les dossiers du PATH.
+ *
+ * @return son chemin, ou une chaîne vide s'il est introuvable
+ */
 QString VideoRecorder::ffmpegPath() { return QStandardPaths::findExecutable(QStringLiteral("ffmpeg")); }
+/**
+ * @brief Dossier de vidéos de l'utilisateur.
+ *
+ * @details Demande à Qt l'emplacement standard du système.
+ *
+ * @return son chemin
+ */
 QString VideoRecorder::defaultDirectory() { return QStandardPaths::writableLocation(QStandardPaths::MoviesLocation); }
 
+/**
+ * @brief Termine l'enregistrement en cours et attend la fin de l'écriture.
+ *
+ * @details Demande l'arrêt, puis attend que la file soit vidée et le fichier finalisé.
+ */
 VideoRecorder::~VideoRecorder() {
     stop();
     join();
 }
 
+/**
+ * @brief Attend la fin du thread d'écriture et le détruit.
+ *
+ * @details Attend le thread s'il existe, le détruit et remet le pointeur à zéro, ce qui autorise un nouvel
+ * enregistrement.
+ */
 void VideoRecorder::join() {
     if (!m_thread) return;
     m_thread->wait();
@@ -170,6 +252,20 @@ void VideoRecorder::join() {
     m_thread = nullptr;
 }
 
+/**
+ * @brief Commence un enregistrement.
+ *
+ * @details Crée le dossier au besoin et y écrit un fichier d'essai, seul test fiable des droits sous Windows.
+ * Choisit un nom daté, réinitialise la file, puis lance le thread d'écriture.
+ *
+ * @param directory dossier de destination, créé au besoin
+ * @param format format de sortie
+ * @param fps images par seconde
+ * @param width largeur (pixels), ramenée à une valeur paire
+ * @param height hauteur (pixels), ramenée à une valeur paire
+ * @param[out] error raison de l'échec
+ * @return faux si le dossier ou le format n'est pas utilisable
+ */
 bool VideoRecorder::start(const QString& directory, Format format, int fps, int width, int height, QString& error) {
     if (isBusy()) { error = QStringLiteral("L'enregistrement précédent se termine, réessaie dans un instant."); return false; }
     if (directory.isEmpty() || !QDir().mkpath(directory)) { error = QStringLiteral("Dossier inutilisable : %1").arg(directory); return false; }
@@ -193,6 +289,18 @@ bool VideoRecorder::start(const QString& directory, Format format, int fps, int 
     return true;
 }
 
+/**
+ * @brief Ajoute une image à la file d'encodage.
+ *
+ * @details Si la file est pleine, reporte la durée de l'image sur la suivante. Sinon, copie les pixels en
+ * inversant l'ordre des lignes, car OpenGL commence par le bas, ajoute l'image à la file et réveille le thread
+ * d'écriture.
+ *
+ * @param rgba pixels RGBA, première ligne en bas
+ * @param width largeur (pixels)
+ * @param height hauteur (pixels)
+ * @param repeat durée, en images de la vidéo
+ */
 void VideoRecorder::push(const quint8* rgba, int width, int height, int repeat) {
     if (!m_recording) return;
     {
@@ -213,6 +321,11 @@ void VideoRecorder::push(const quint8* rgba, int width, int height, int repeat) 
     m_wake.wakeOne();
 }
 
+/**
+ * @brief Demande l'arrêt et rend la main aussitôt ; finished() suit.
+ *
+ * @details Lève l'indicateur d'arrêt sous verrou et réveille le thread, qui écrira encore les images en attente.
+ */
 void VideoRecorder::stop() {
     if (!m_recording) return;
     m_recording = false;
@@ -220,6 +333,19 @@ void VideoRecorder::stop() {
     m_wake.wakeOne();
 }
 
+/**
+ * @brief Corps du thread d'écriture.
+ *
+ * @details Crée le format de sortie, puis attend les images et les écrit une à une. Une image d'une autre taille
+ * est recadrée, ou réduite avec des bandes noires. L'espace disque est contrôlé toutes les 60 images. Après une
+ * erreur, la file est vidée sans écrire. À la fin, le fichier est fermé et finished() est émis depuis le thread de
+ * l'interface.
+ *
+ * @param base chemin du fichier, sans extension
+ * @param format format de sortie
+ * @param fps images par seconde
+ * @param size dimensions de la vidéo (pixels)
+ */
 void VideoRecorder::run(QString base, Format format, int fps, QSize size) {
     QScopedPointer<Sink> sink(format == AviMjpeg ? static_cast<Sink*>(new AviSink(base, fps, size)) : new FfmpegSink(base, format, fps, size));
     const QStorageInfo disk(QFileInfo(base).absolutePath());

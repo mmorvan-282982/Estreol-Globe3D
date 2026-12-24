@@ -14,11 +14,15 @@ struct Bytes {
     /**
      * @brief Ajoute un entier.
      *
+     * @details Convertit la valeur en petit-boutiste, puis ajoute ses octets au tampon.
+     *
      * @param v valeur
      */
     template <class T> void put(T v) { v = qToLittleEndian(v); b.append(reinterpret_cast<const char*>(&v), sizeof v); }
     /**
      * @brief Ajoute un identifiant de bloc.
+     *
+     * @details Ajoute les quatre caractères tels quels, sans zéro final.
      *
      * @param t quatre caractères
      */
@@ -26,11 +30,15 @@ struct Bytes {
     /**
      * @brief Ajoute un entier de 32 bits.
      *
+     * @details Appelle put() avec un type de 32 bits explicite.
+     *
      * @param v valeur
      */
     void u32(quint32 v) { put(v); }
     /**
      * @brief Ajoute un entier de 16 bits.
+     *
+     * @details Appelle put() avec un type de 16 bits explicite.
      *
      * @param v valeur
      */
@@ -38,6 +46,13 @@ struct Bytes {
 };
 }
 
+/**
+ * @brief Écrit l'en-tête avec les valeurs connues ; rappelée à la fermeture.
+ *
+ * @details Compose les blocs RIFF : en-tête général, description du flux vidéo, format des images, puis début du
+ * bloc d'images. À la création, les tailles sont provisoires. À la fermeture, la même fonction réécrit le même
+ * nombre d'octets au début du fichier, avec les valeurs définitives.
+ */
 void AviWriter::header() {
     const quint32 n = quint32(m_index.size()), w = quint32(m_w), h = quint32(m_h);
     const quint32 moviBytes = m_movi ? quint32(m_pos - m_movi) : 4;            // « movi » + images
@@ -60,6 +75,18 @@ void AviWriter::header() {
     if (!m_movi) { m_pos = o.b.size(); m_movi = m_pos - 4; }
 }
 
+/**
+ * @brief Crée le fichier ; termine d'abord le précédent.
+ *
+ * @details Termine un éventuel fichier précédent, remet les compteurs à zéro, contrôle les dimensions, crée le
+ * fichier et écrit un en-tête provisoire.
+ *
+ * @param path chemin du fichier
+ * @param width largeur des images (pixels)
+ * @param height hauteur des images (pixels)
+ * @param fps images par seconde
+ * @return faux si le fichier ne peut pas être créé
+ */
 bool AviWriter::open(const QString& path, int width, int height, int fps) {
     close();
     m_index.clear();
@@ -73,6 +100,15 @@ bool AviWriter::open(const QString& path, int width, int height, int fps) {
     return m_ok;
 }
 
+/**
+ * @brief Ajoute une image.
+ *
+ * @details Note la position et la taille de l'image dans l'index, puis écrit son en-tête de 8 octets et ses
+ * données. Un octet est ajouté si la taille est impaire, comme l'exige le format.
+ *
+ * @param jpeg image JPEG complète
+ * @return faux si l'écriture échoue
+ */
 bool AviWriter::addFrame(const QByteArray& jpeg) {
     if (!m_file.isOpen() || jpeg.isEmpty() || jpeg.size() > (1 << 28)) return false;
     Bytes o;
@@ -85,6 +121,14 @@ bool AviWriter::addFrame(const QByteArray& jpeg) {
     return m_ok;
 }
 
+/**
+ * @brief Écrit l'index et les tailles définitives, puis ferme le fichier.
+ *
+ * @details Ajoute l'index à la fin, revient au début pour réécrire l'en-tête avec les tailles définitives, puis
+ * ferme le fichier.
+ *
+ * @return faux si une écriture a échoué depuis l'ouverture
+ */
 bool AviWriter::close() {
     if (!m_file.isOpen()) return true;
     Bytes o;

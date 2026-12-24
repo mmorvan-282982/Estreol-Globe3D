@@ -7,6 +7,12 @@
 
 namespace gf {
 
+/**
+ * @brief Détecte la carte CUDA et l'active si elle est présente.
+ *
+ * @details Interroge le pilote CUDA, si le logiciel est compilé avec. En cas de succès, retient le nom de la carte
+ * et active le calcul sur GPU.
+ */
 ReliefProcessor::ReliefProcessor() {
 #ifdef GF_WITH_CUDA
     char name[256] = {};
@@ -18,8 +24,27 @@ ReliefProcessor::ReliefProcessor() {
 #endif
 }
 
+/**
+ * @brief Nom du moteur de calcul actif, pour l'affichage.
+ *
+ * @details Lit l'indicateur atomique : le texte suit donc un éventuel repli sur le CPU.
+ *
+ * @return « CUDA (carte) » ou « C (CPU) »
+ */
 QString ReliefProcessor::backendName() const { return m_useCuda.loadRelaxed() ? QStringLiteral("CUDA (%1)").arg(m_device) : QStringLiteral("C (CPU)"); }
 
+/**
+ * @brief Fusionne les reliefs et calcule pentes, vue du ciel et courbure.
+ *
+ * @details Calcule la taille au sol d'un pixel pour chaque ligne, car elle varie avec la latitude. Tente ensuite
+ * le calcul CUDA, un seul à la fois ; une erreur désactive le GPU pour la suite, et la tuile est aussitôt refaite
+ * en C. Les altitudes extrêmes sont relevées pour la sélection des tuiles.
+ *
+ * @param s reliefs superposés, du plus grossier au plus fin
+ * @param id tuile, dont dépend la taille des pixels au sol
+ * @param[out] out tuile à compléter
+ * @return faux si les données sont inutilisables
+ */
 bool ReliefProcessor::process(const HeightStack& s, const TileId& id, TilePayload& out) {
     const int w = s.size, h = s.size;
     if (w < 2 || s.count < 1) return false;

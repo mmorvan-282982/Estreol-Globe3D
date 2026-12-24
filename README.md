@@ -35,7 +35,7 @@ build\GlobeFusion.exe
 | Glisser droit | orienter et incliner |
 | Molette, + et - | zoomer |
 | N / Espace | nord en haut / vue verticale |
-| P | replier ou déplier le panneau d'outils |
+| P / D | replier ou déplier le panneau d'outils / des données |
 | F9 | démarrer ou arrêter la capture vidéo |
 | F5 | recharger les shaders de `shaders/` à côté de l'exécutable |
 
@@ -48,6 +48,40 @@ Panneau semi-transparent posé sur la vue 3D ; son opacité est réglable et mé
   l'orientation depuis le haut de l'écran ; « Soleil réel » revient à la date et à l'heure UTC.
 - **Ombrage** : ombres portées (intensité, flou), pentes, creux, exposition.
 - **Capture vidéo** : dossier, format, cadence. Le dossier et les choix sont mémorisés.
+
+## Panneau des données
+
+Même aspect que le panneau d'outils, juste au-dessus de lui à gauche de la vue. Replier l'un des deux donne sa place à
+l'autre ; un contenu trop haut défile.
+
+- **Case à cocher** : affiche ou masque la couche. Une couche masquée ne télécharge rien.
+- **Ordre** : glisser une ligne, ou utiliser Monter et Descendre. La première ligne est dessinée en dernier, donc au-dessus.
+- **Transparence** : sélectionner une ligne, puis régler le curseur de 0 à 100 %.
+- **⚠ serveur injoignable** : affiché après quatre échecs de suite.
+
+Le relief, les étoiles et l'atmosphère n'ont qu'une case à cocher. Les réglages du panneau ne sont pas encore
+conservés d'un lancement à l'autre ; ceux du catalogue servent au départ.
+
+### Correspondance avec `worldwind.layers.xml`
+
+`data/worldwind.json`, chargé par défaut, reprend la liste de NASA WorldWind Java. Visibles au départ : les deux
+couches que WorldWind charge à l'ouverture (Blue Marble et Landsat).
+
+| WorldWind | GlobeFusion |
+|---|---|
+| Stars, SkyGradient | étoiles et atmosphère calculées par les shaders |
+| BMNGOneImage, BMNGWMSLayer2 | Blue Marble mai 2004, serveur WMS de WorldWind |
+| LandsatI3WMSLayer2 | i-cubed Landsat, serveur WMS de WorldWind |
+| USGSNAIPPlusLayer | USGS Imagery Only, service officiel actuel |
+| BingImagery | remplacé par Sentinel-2 : Bing demande une clé et un contrat Microsoft |
+| USGSTNMTopo, USGSTNMTopoLarge, USGSTopo 250K / 100K / 24K | USGS Topo, une seule couche multi-échelle |
+| CountryBoundariesLayer | Reference Features de NASA GIBS (frontières et routes) |
+| OpenStreetMap | serveur officiel d'OpenStreetMap, dont la politique d'usage s'applique |
+| EarthAtNightLayer | NASA GIBS City Lights 2012, visible du côté sombre |
+| NASAWFSPlaceNameLayer, WorldMap, Scalebar, Compass | non repris : noms de lieux, mini-carte, échelle et boussole |
+
+Champs utiles du catalogue : `visible`, `bounds` (ouest, sud, est, nord en degrés), `blackIsTransparent`, et `{bbox}` dans
+une adresse WMS en EPSG:3857 (WMS 1.3.0, axes est puis nord).
 
 ## Capture vidéo
 
@@ -93,16 +127,17 @@ Le C++ utilise Qt pour les conteneurs, chaînes, fichiers, threads, verrous et p
 ### Documentation du code
 
 Tous les fichiers C, C++ et CUDA sont commentés au format Doxygen. Lancer `doxygen` à la racine, puis ouvrir
-`docs/doxygen/html/index.html`. Les méthodes d'une classe sont décrites dans son en-tête, pas dans le `.cpp`.
+`docs/doxygen/html/index.html`. L'en-tête décrit l'usage de chaque fonction ;
+le bloc placé au-dessus de sa définition explique en plus son fonctionnement (`@details`).
 
 ## Ajouter une source
 
-Modifier `data/layers.json`, ou ouvrir un autre catalogue depuis le menu Fichier. Tuiles XYZ ou
+Modifier `data/worldwind.json`, ou ouvrir un autre catalogue depuis le menu Fichier. Tuiles XYZ ou
 WMTS REST en EPSG:3857 (Web Mercator).
 
 | Champ | Valeurs |
 |---|---|
-| `type` | `imagery` (6 au plus) ou `elevation` (1) |
+| `type` | `imagery` (12 au plus) ou `elevation` (1) |
 | `url` | avec `{z}`, `{x}`, `{y}` |
 | `encoding` | relief : `terrarium` ou `terrain-rgb` |
 | `blend` | `normal`, `multiply`, `screen`, `night` |

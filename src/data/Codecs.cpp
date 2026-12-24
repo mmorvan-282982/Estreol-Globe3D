@@ -17,6 +17,9 @@ struct Bits {
     /**
      * @brief Lit un groupe de bits, poids faible en premier.
      *
+     * @details Garde les bits déjà lus dans un entier et recharge un octet à la fois quand il en manque. La fin du
+     * flux lève un indicateur au lieu de lire hors du tampon.
+     *
      * @param n nombre de bits
      * @return la valeur ; 0, avec bad à vrai, si le flux est épuisé
      */
@@ -38,6 +41,10 @@ struct Huffman {
     /**
      * @brief Construit la table à partir des longueurs de code.
      *
+     * @details Compte les codes de chaque longueur, vérifie qu'ils ne dépassent pas la capacité de l'arbre, puis
+     * range les symboles par longueur et par ordre croissant. C'est la forme canonique de Deflate : les longueurs
+     * suffisent à retrouver les codes.
+     *
      * @param len longueur de chaque symbole
      * @param n nombre de symboles
      * @return faux si les longueurs sont incohérentes
@@ -55,6 +62,10 @@ struct Huffman {
     }
     /**
      * @brief Décode un symbole.
+     *
+     * @details Lit le code bit par bit. À chaque longueur, compare le code au premier code de cette longueur et au
+     * nombre de codes : s'il tombe dans l'intervalle, son rang donne le symbole. Au-delà de 15 bits, le flux est
+     * invalide.
      *
      * @param b flux de bits
      * @return le symbole, ou -1 si le flux est invalide
@@ -74,6 +85,20 @@ struct Huffman {
 
 } // namespace
 
+/**
+ * @brief Décompresse un flux zlib (RFC 1950 et 1951), exposé pour les tests.
+ *
+ * @details Vérifie l'en-tête zlib, puis traite les blocs un à un. Un bloc non compressé est recopié. Un bloc
+ * compressé utilise des tables fixes, ou des tables lues dans le flux et elles-mêmes compressées. Chaque symbole
+ * est ensuite soit un octet, soit une longueur suivie d'une distance, qui recopie des octets déjà produits ; cette
+ * distance est vérifiée. La somme de contrôle finale n'est pas vérifiée.
+ *
+ * @param in données compressées
+ * @param n taille des données compressées (octets)
+ * @param[out] out tampon de sortie
+ * @param cap taille du tampon ; la décompression s'arrête quand il est plein
+ * @return le nombre d'octets produits, ou -1 si le flux est invalide
+ */
 long inflateZlib(const quint8* in, size_t n, quint8* out, size_t cap) {
     if (n < 2 || (in[0] & 15) != 8 || ((in[0] << 8) | in[1]) % 31 || (in[1] & 32)) return -1;
     static const quint16 lbase[] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
@@ -144,6 +169,21 @@ long inflateZlib(const quint8* in, size_t n, quint8* out, size_t cap) {
     return long(o);
 }
 
+/**
+ * @brief Décompresse un flux LZW, variante TIFF, exposé pour les tests.
+ *
+ * @details Lit des codes de 9 à 12 bits, poids fort en premier. Au lieu de stocker les séquences du dictionnaire,
+ * chaque entrée note la position et la longueur d'une séquence déjà écrite dans la sortie. Une nouvelle entrée
+ * vaut la séquence précédente plus un octet, qui se trouve juste après elle. Le code 256 vide le dictionnaire, le
+ * code 257 termine le flux. La largeur des codes augmente un cran plus tôt que dans GIF, comme le veut le format
+ * TIFF.
+ *
+ * @param in données compressées
+ * @param n taille des données compressées (octets)
+ * @param[out] out tampon de sortie
+ * @param cap taille du tampon ; la décompression s'arrête quand il est plein
+ * @return le nombre d'octets produits, ou -1 si le flux est invalide
+ */
 long decodeLzw(const quint8* in, size_t n, quint8* out, size_t cap) {
     // Chaque code désigne une séquence déjà écrite dans la sortie.
     QList<quint32> starts(4097), lengths(4097);

@@ -11,6 +11,24 @@
 #include <QJsonObject>
 #include <utility>
 
+/**
+ * @brief Ajoute des fichiers locaux.
+ *
+ * @details Cherche la couche de relief existante, ou vérifie qu'une couche d'imagerie peut être ajoutée. Travaille
+ * sur une copie de l'ensemble de fichiers, car l'original peut servir au même moment aux threads de décodage.
+ * Chaque fichier refusé ajoute un avertissement. La couche n'est créée ou modifiée que si au moins un fichier
+ * convient.
+ *
+ * @param[in,out] sources couches à compléter
+ * @param type relief ou imagerie
+ * @param files chemins des fichiers
+ * @param name nom d'une éventuelle nouvelle couche
+ * @param options projection et valeur « pas de donnée » imposées
+ * @param feather largeur du fondu des bords, en pixels du fichier
+ * @param offset valeur ajoutée aux altitudes (m)
+ * @param[in,out] warnings reçoit les fichiers ignorés
+ * @return l'indice de la couche concernée, ou -1 si aucun fichier n'est utilisable
+ */
 int addLocalFiles(QList<LayerSource>& sources, gf::LayerType type, const QStringList& files, const QString& name,
                   const gf::RasterOptions& options, float feather, float offset, QStringList& warnings) {
     int index = -1, imagery = 0;
@@ -49,7 +67,11 @@ int addLocalFiles(QList<LayerSource>& sources, gf::LayerType type, const QString
 
 namespace {
 /**
- * @brief Développe des fichiers, dossiers et motifs (ortho/*.tif).
+ * @brief Développe des fichiers, dossiers et motifs, par exemple « *.tif ».
+ *
+ * @details Pour chaque élément : un dossier est remplacé par ses fichiers TIFF et ASC, un motif par les fichiers
+ * correspondants, triés par nom. Un élément sans résultat garde son chemin, afin que son ouverture échoue avec un
+ * message clair.
  *
  * @param value texte ou tableau de textes du catalogue
  * @param base dossier auquel les chemins sont relatifs
@@ -73,6 +95,19 @@ QStringList expandFiles(const QJsonValue& value, const QDir& base) {
 }
 }
 
+/**
+ * @brief Lit un catalogue JSON.
+ *
+ * @details Analyse le JSON et contrôle chaque couche : type, niveaux, opacité, mode de fusion et codage. Les
+ * couches locales sont mises de côté et ajoutées à la fin, pour que le relief local trouve la source mondiale sur
+ * laquelle se fondre. Une erreur de structure interrompt la lecture ; un fichier local illisible ne donne qu'un
+ * avertissement.
+ *
+ * @param path chemin du catalogue
+ * @param[out] error raison de l'échec
+ * @param[in,out] warnings reçoit les fichiers locaux ignorés
+ * @return les couches, ou une liste vide en cas d'échec
+ */
 QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList& warnings) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -98,11 +133,20 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         s.desc.name = o.value(QStringLiteral("name")).toString();
         const bool relief = o.value(QStringLiteral("type")).toString() == QLatin1String("elevation");
         s.desc.type = relief ? gf::LayerType::Elevation : gf::LayerType::Imagery;
-        s.desc.minLevel = qBound(0, o.value(QStringLiteral("minLevel")).toInt(0), 17);
-        s.desc.maxLevel = qBound(s.desc.minLevel, o.value(QStringLiteral("maxLevel")).toInt(8), 17);
+        s.desc.minLevel = qBound(0, o.value(QStringLiteral("minLevel")).toInt(0), 19);
+        s.desc.maxLevel = qBound(s.desc.minLevel, o.value(QStringLiteral("maxLevel")).toInt(8), 19);
         s.desc.opacity = float(qBound(0.0, o.value(QStringLiteral("opacity")).toDouble(1.0), 1.0));
         s.desc.heightMin = float(o.value(QStringLiteral("heightMin")).toDouble(-20000));
         s.desc.heightMax = float(o.value(QStringLiteral("heightMax")).toDouble(20000));
+        s.desc.visible = o.value(QStringLiteral("visible")).toBool(true);
+        s.blackIsTransparent = o.value(QStringLiteral("blackIsTransparent")).toBool(false);
+        const QJsonArray bounds = o.value(QStringLiteral("bounds")).toArray();   // ouest, sud, est, nord, en degrés
+        if (bounds.size() == 4) {
+            s.desc.area.x0 = gf::lonToTile(bounds.at(0).toDouble() * gf::kDeg, 0);
+            s.desc.area.y1 = gf::latToTile(bounds.at(1).toDouble() * gf::kDeg, 0);
+            s.desc.area.x1 = gf::lonToTile(bounds.at(2).toDouble() * gf::kDeg, 0);
+            s.desc.area.y0 = gf::latToTile(bounds.at(3).toDouble() * gf::kDeg, 0);
+        }
         const QString blend = o.value(QStringLiteral("blend")).toString();
         if (blend == QLatin1String("multiply")) s.desc.blend = gf::BlendMode::Multiply;
         else if (blend == QLatin1String("screen")) s.desc.blend = gf::BlendMode::Screen;
@@ -137,6 +181,7 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
             float(o.value(QStringLiteral("heightOffset")).toDouble(0)), warnings);
         if (index < 0) continue;
         LayerSource& s = out[index];
+        s.desc.visible = o.value(QStringLiteral("visible")).toBool(true) || relief;
         if (!relief) s.desc.opacity = float(qBound(0.0, o.value(QStringLiteral("opacity")).toDouble(1.0), 1.0));
         const QString credit = o.value(QStringLiteral("attribution")).toString();
         if (!credit.isEmpty()) s.attribution += (s.attribution.isEmpty() ? QString() : QStringLiteral("  |  ")) + credit;

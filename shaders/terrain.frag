@@ -6,7 +6,7 @@ in vec3 vUp;
 in vec2 vUv;
 layout(location = 0) out vec4 oColor;
 
-const int MAX_LAYERS = 6;
+const int MAX_LAYERS = 12;
 uniform sampler2D uLayer[MAX_LAYERS];
 uniform vec4 uLayerUv[MAX_LAYERS];
 uniform vec4 uLayerInfo[MAX_LAYERS];    // opacité, mode, altitude min, altitude max

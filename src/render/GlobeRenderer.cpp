@@ -25,6 +25,9 @@ struct Vertex { float pos[3], up[3], uv[2], skirt; };
 /**
  * @brief Lit un shader et remplace ses lignes d'inclusion.
  *
+ * @details Lit le fichier ligne par ligne. Une ligne de la forme //#include "fichier" est remplacée par le contenu
+ * de ce fichier, lu de la même façon ; GLSL n'a pas d'inclusion standard.
+ *
  * @param dir dossier des shaders
  * @param name nom du fichier
  * @param depth profondeur d'inclusion, limitée pour éviter une boucle
@@ -49,15 +52,33 @@ QByteArray readShader(const QString& dir, const QString& name, int depth = 0) {
 
 } // namespace
 
+/**
+ * @brief Niveau le plus fin à charger pour une tuile.
+ *
+ * @details Part du niveau offert par la source mondiale, borné à son maximum, puis retient mieux si un fichier
+ * local couvre la tuile. Rend -1 quand aucune source ne convient à ce niveau de zoom.
+ *
+ * @param id tuile
+ * @return le niveau, ou -1 si la couche ne couvre pas la tuile
+ */
 int LayerDesc::servedLevel(const TileId& id) const {
-    int level = world && id.z >= minLevel ? qMin(id.z, maxLevel) : -1;
+    int level = world && id.z >= minLevel && area.intersects(id) ? qMin(id.z, maxLevel) : -1;
     for (const Coverage& c : local)
         if (id.z >= c.minLevel && qMin(id.z, c.maxLevel) > level && c.intersects(id)) level = qMin(id.z, c.maxLevel);
     return level;
 }
 
+/**
+ * @brief Finesse maximale disponible dans la zone d'une tuile.
+ *
+ * @details Prend le maximum entre le niveau de la source mondiale et celui de chaque fichier local qui touche la
+ * tuile. Sert à ne subdiviser que là où des données plus fines existent.
+ *
+ * @param id tuile
+ * @return le niveau le plus fin
+ */
 int LayerDesc::finestLevel(const TileId& id) const {
-    int level = world ? maxLevel : 0;
+    int level = world && area.intersects(id) ? maxLevel : 0;
     for (const Coverage& c : local)
         if (c.maxLevel > level && c.intersects(id)) level = c.maxLevel;
     return level;
@@ -65,6 +86,17 @@ int LayerDesc::finestLevel(const TileId& id) const {
 
 // --- Shaders -------------------------------------------------------------------
 
+/**
+ * @brief Compile un shader.
+ *
+ * @details Lit le source avec ses inclusions, le compile et contrôle le résultat. En cas d'erreur, récupère le
+ * journal du compilateur, y ajoute le nom du fichier et libère le shader.
+ *
+ * @param type étape OpenGL
+ * @param file nom du fichier
+ * @param[out] error message du compilateur
+ * @return l'identifiant du shader, ou 0 en cas d'échec
+ */
 unsigned GlobeRenderer::compile(unsigned type, const QString& file, QString& error) {
     const QByteArray src = readShader(m_shaderDir, file);
     if (src.isEmpty()) { error = QStringLiteral("Shader introuvable ou vide : %1/%2").arg(m_shaderDir, file); return 0; }
@@ -84,6 +116,16 @@ unsigned GlobeRenderer::compile(unsigned type, const QString& file, QString& err
     return s;
 }
 
+/**
+ * @brief Compile et lie tous les programmes.
+ *
+ * @details Compile puis lie les quatre programmes : terrain, composition, transmittance et ombre. Au premier
+ * échec, détruit tout ce qui a été créé pour ne rien laisser à moitié prêt.
+ *
+ * @param[out] out tableau de @c kPrograms programmes
+ * @param[out] error message d'erreur
+ * @return faux si un programme est invalide ; rien n'est alors conservé
+ */
 bool GlobeRenderer::buildPrograms(Program* out, QString& error) {
     struct Stage { unsigned type; const char* file; };
     auto link = [&](std::initializer_list<Stage> stages, Program& dst) {
@@ -117,6 +159,16 @@ bool GlobeRenderer::buildPrograms(Program* out, QString& error) {
     return ok;
 }
 
+/**
+ * @brief Recompile les shaders ; garde les anciens en cas d'erreur.
+ *
+ * @details Construit d'abord un jeu complet de nouveaux programmes. Ce n'est qu'en cas de succès qu'ils remplacent
+ * les anciens : une faute de frappe dans un shader n'interrompt pas l'affichage. La table de transmittance est
+ * recalculée, car elle dépend des shaders.
+ *
+ * @param[out] error message du compilateur
+ * @return faux si un shader est invalide
+ */
 bool GlobeRenderer::reloadShaders(QString& error) {
     Program fresh[kPrograms];
     if (!buildPrograms(fresh, error)) return false;
@@ -128,6 +180,16 @@ bool GlobeRenderer::reloadShaders(QString& error) {
     return true;
 }
 
+/**
+ * @brief Emplacement d'une variable uniforme, mis en cache.
+ *
+ * @details Cherche le nom dans la table du programme, sans allouer de mémoire. À la première demande, interroge
+ * OpenGL et mémorise la réponse, même négative.
+ *
+ * @param p programme
+ * @param name nom de la variable
+ * @return l'emplacement, ou -1 si elle n'existe pas
+ */
 int GlobeRenderer::loc(Program& p, const char* name) {
     const auto it = p.locs.constFind(QByteArray::fromRawData(name, qsizetype(strlen(name))));   // recherche sans allocation
     if (it != p.locs.constEnd()) return it.value();
@@ -136,6 +198,12 @@ int GlobeRenderer::loc(Program& p, const char* name) {
     return location;
 }
 
+/**
+ * @brief Précalcule la transmittance de l'atmosphère dans une texture.
+ *
+ * @details Exécute un shader de calcul par groupes de 8 × 8 pixels, qui écrit dans une texture de 256 × 64. Une
+ * barrière garantit ensuite que les shaders suivants lisent le résultat terminé.
+ */
 void GlobeRenderer::computeTransmittance() {
     gl.UseProgram(m_lutProg.id);
     gl.BindImageTexture(0, m_lut, 0, 0, 0, glc::WRITE_ONLY, glc::RGBA16F);
@@ -146,6 +214,18 @@ void GlobeRenderer::computeTransmittance() {
 
 // --- Initialisation -------------------------------------------------------------
 
+/**
+ * @brief Charge OpenGL, les shaders et les ressources communes.
+ *
+ * @details Charge les fonctions OpenGL et vérifie la version. Construit ensuite ce qui est commun à toutes les
+ * tuiles : les indices d'une grille de 64 × 64 mailles bordée de jupes, la description des sommets, un relief plat
+ * de secours, les cartes d'ombre et les tampons. Compile enfin les shaders.
+ *
+ * @param loader résolution des fonctions OpenGL
+ * @param shaderDir dossier des shaders
+ * @param[out] error raison de l'échec
+ * @return faux si OpenGL 4.6 est absent ou si un shader est invalide
+ */
 bool GlobeRenderer::init(GlApi::Loader loader, const QString& shaderDir, QString& error) {
     if (const char* missing = gl.load(loader)) {
         error = QStringLiteral("OpenGL 4.6 requis, fonction absente : %1").arg(QString::fromLatin1(missing));
@@ -159,6 +239,9 @@ bool GlobeRenderer::init(GlApi::Loader loader, const QString& shaderDir, QString
         return false;
     }
     m_shaderDir = shaderDir;
+    m_layerNames.clear();
+    for (int i = 0; i < kMaxImagery; ++i)
+        for (const char* name : {"uLayer", "uLayerUv", "uLayerInfo"}) m_layerNames.append(QStringLiteral("%1[%2]").arg(QString::fromLatin1(name)).arg(i).toLatin1());
 
     // Grille + jupes : la topologie est commune à toutes les tuiles.
     const int n = kGrid + 1;
@@ -227,12 +310,25 @@ bool GlobeRenderer::init(GlApi::Loader loader, const QString& shaderDir, QString
     return reloadShaders(error);
 }
 
+/**
+ * @brief Carte graphique et version d'OpenGL.
+ *
+ * @details Interroge OpenGL sur le nom de la carte et la version ; rend un texte vide avant init().
+ *
+ * @return un texte à afficher
+ */
 QString GlobeRenderer::deviceInfo() const {
     if (!gl.GetString) return {};
     auto s = [&](unsigned e) { return QString::fromUtf8(reinterpret_cast<const char*>(gl.GetString(e))); };
     return QStringLiteral("%1 - OpenGL %2").arg(s(glc::RENDERER), s(glc::VERSION));
 }
 
+/**
+ * @brief Libère les ressources GPU ; contexte OpenGL courant requis.
+ *
+ * @details Libère les tuiles, les maillages, les programmes, les copies en cours, les textures et les tampons.
+ * Sans effet si les fonctions OpenGL n'ont pas été chargées.
+ */
 void GlobeRenderer::shutdown() {
     if (!gl.DeleteTextures) return;
     setLayers({});
@@ -255,6 +351,14 @@ void GlobeRenderer::shutdown() {
     gl.DeleteBuffers(1, &m_ibo);
 }
 
+/**
+ * @brief Remplace les couches et vide le cache ; contexte OpenGL courant requis.
+ *
+ * @details Libère toutes les textures et la file d'attente, car les indices de couche changent de sens. Repère
+ * ensuite la première couche de relief, seule utilisée.
+ *
+ * @param layers couches, de la plus basse à la plus haute
+ */
 void GlobeRenderer::setLayers(QList<LayerDesc> layers) {
     for (Texture& t : m_textures) freeTexture(t);
     m_textures.clear();
@@ -262,27 +366,81 @@ void GlobeRenderer::setLayers(QList<LayerDesc> layers) {
     { QMutexLocker g(&m_inboxLock); m_inbox.clear(); }
     m_layers = std::move(layers);
     m_elevation = -1;
-    for (int i = 0; i < int(m_layers.size()); ++i)
-        if (m_layers[i].type == LayerType::Elevation) { m_elevation = i; break; }
+    m_order.clear();
+    for (int i = 0; i < int(m_layers.size()); ++i) {
+        if (m_layers[i].type == LayerType::Imagery) m_order.append(i);
+        else if (m_elevation < 0) m_elevation = i;
+    }
+}
+
+/**
+ * @brief Change l'ordre de dessin des couches d'imagerie, sans vider le cache.
+ *
+ * @details L'indice d'une couche identifie ses tuiles en cache et ne change jamais : seul l'ordre de parcours est
+ * modifié. Les indices invalides ou répétés sont ignorés, et une couche oubliée est ajoutée au-dessous des autres.
+ *
+ * @param order indices des couches, de la première dessinée (dessous) à la dernière (dessus)
+ */
+void GlobeRenderer::setOrder(const QList<int>& order) {
+    QList<int> known;
+    for (int i : order)
+        if (i >= 0 && i < int(m_layers.size()) && m_layers[i].type == LayerType::Imagery && !known.contains(i)) known.append(i);
+    QList<int> missing;
+    for (int i : std::as_const(m_order))
+        if (!known.contains(i)) missing.append(i);
+    m_order = missing;
+    m_order.append(known);
 }
 
 // --- Cache de tuiles ------------------------------------------------------------
 
+/**
+ * @brief Remet une tuile au moteur ; peut être appelé depuis tout thread.
+ *
+ * @details Ajoute la tuile à une file protégée par un verrou. Le transfert vers le GPU est fait plus tard par
+ * processUploads(), dans le thread OpenGL.
+ *
+ * @param p tuile décodée ou en échec
+ */
 void GlobeRenderer::submit(TilePayload&& p) {
     QMutexLocker g(&m_inboxLock);
     m_inbox.push_back(std::move(p));
 }
 
+/**
+ * @brief Indique si des tuiles reçues attendent leur transfert vers le GPU.
+ *
+ * @details Consulte la file sous verrou.
+ *
+ * @return vrai s'il en reste
+ */
 bool GlobeRenderer::uploadsPending() {
     QMutexLocker g(&m_inboxLock);
     return !m_inbox.isEmpty();
 }
 
+/**
+ * @brief Libère les textures d'une tuile.
+ *
+ * @details Supprime les textures existantes et remet leurs identifiants à zéro, ce qui rend un second appel sans
+ * effet.
+ *
+ * @param t tuile en cache
+ */
 void GlobeRenderer::freeTexture(Texture& t) {
     for (unsigned* id : {&t.color, &t.height, &t.derived})
         if (*id) { gl.DeleteTextures(1, id); *id = 0; }
 }
 
+/**
+ * @brief Transfère une tuile vers le GPU, ou note son échec.
+ *
+ * @details Ignore une tuile déjà chargée ou d'une source disparue. Pour un échec, note s'il est définitif ou la
+ * date du prochain essai. Sinon, crée une texture couleur, ou deux textures pour un relief : altitudes, et
+ * grandeurs dérivées. Les textures filtrées reçoivent leurs niveaux réduits et le filtrage anisotrope.
+ *
+ * @param p tuile reçue
+ */
 void GlobeRenderer::upload(TilePayload& p) {
     if (p.key.source < 0 || p.key.source >= int(m_layers.size())) return;
     Texture& t = m_textures[p.key];
@@ -327,6 +485,14 @@ void GlobeRenderer::upload(TilePayload& p) {
     t.failed = false;
 }
 
+/**
+ * @brief Transfère les tuiles en attente.
+ *
+ * @details Retire quelques tuiles de la file sous verrou, puis les transfère hors verrou. Limiter leur nombre
+ * évite une saccade quand beaucoup de tuiles arrivent ensemble.
+ *
+ * @param budget nombre maximal de tuiles par image
+ */
 void GlobeRenderer::processUploads(int budget) {
     QList<TilePayload> batch;
     {
@@ -336,6 +502,18 @@ void GlobeRenderer::processUploads(int budget) {
     for (auto& p : batch) upload(p);
 }
 
+/**
+ * @brief Meilleure texture disponible pour une tuile, en remontant vers ses ancêtres.
+ *
+ * @details Cherche la tuile au niveau demandé, puis ses ancêtres un à un jusqu'au niveau 0. La première trouvée
+ * est marquée comme utilisée. L'affichage reste ainsi complet pendant les chargements, en plus flou.
+ *
+ * @param source indice de la couche
+ * @param id tuile
+ * @param level niveau de départ
+ * @param[out] found tuile trouvée
+ * @return la texture, ou nullptr si rien n'est chargé
+ */
 GlobeRenderer::Texture* GlobeRenderer::best(int source, const TileId& id, int level, TileId& found) {
     for (int z = level; z >= 0; --z) {
         const auto it = m_textures.find({source, id.ancestor(z)});
@@ -348,15 +526,35 @@ GlobeRenderer::Texture* GlobeRenderer::best(int source, const TileId& id, int le
     return nullptr;
 }
 
+/**
+ * @brief Meilleur relief disponible pour une tuile, sans marquer son usage.
+ *
+ * @details Même recherche que best(), limitée à la couche de relief. Ne marque pas l'usage, ce qui permet de
+ * l'appeler depuis des méthodes constantes.
+ *
+ * @param id tuile
+ * @param[out] found tuile trouvée
+ * @return la texture, ou nullptr si rien n'est chargé
+ */
 const GlobeRenderer::Texture* GlobeRenderer::bestHeights(const TileId& id, TileId& found) const {
-    if (m_elevation < 0) return nullptr;
-    for (int z = m_layers[m_elevation].servedLevel(id); z >= 0; --z) {
-        const auto it = m_textures.find({m_elevation, id.ancestor(z)});
+    const int relief = reliefLayer();
+    if (relief < 0) return nullptr;
+    for (int z = m_layers[relief].servedLevel(id); z >= 0; --z) {
+        const auto it = m_textures.find({relief, id.ancestor(z)});
         if (it != m_textures.end() && it->ready) { found = it.key().id; return &it.value(); }
     }
     return nullptr;
 }
 
+/**
+ * @brief Ajoute une tuile à la liste des manquantes, sauf si elle est présente ou en échec récent.
+ *
+ * @details Écarte une tuile déjà prête, en échec définitif ou en attente d'un nouvel essai, puis l'ajoute si elle
+ * n'est pas déjà dans l'ensemble des demandes.
+ *
+ * @param source indice de la couche
+ * @param id tuile
+ */
 void GlobeRenderer::request(int source, const TileId& id) {
     const TileKey key{source, id};
     const auto it = m_textures.find(key);
@@ -370,6 +568,16 @@ void GlobeRenderer::request(int source, const TileId& id) {
     m_wanted.append(key);
 }
 
+/**
+ * @brief Altitude du terrain, selon la meilleure tuile en cache.
+ *
+ * @details Convertit la position en coordonnées de tuile au niveau le plus fin, trouve la meilleure tuile en cache
+ * et interpole entre les quatre altitudes voisines, gardées en mémoire centrale.
+ *
+ * @param lat latitude (rad)
+ * @param lon longitude (rad)
+ * @return l'altitude (m), sans exagération ; 0 si elle est inconnue
+ */
 double GlobeRenderer::groundHeight(double lat, double lon) const {
     constexpr int z = LocalLayer::kMaxLevel;
     const double tx = lonToTile(lon, z), ty = latToTile(lat, z);
@@ -387,6 +595,12 @@ double GlobeRenderer::groundHeight(double lat, double lon) const {
     return (h(x0, y0) * (1 - a) + h(x1, y0) * a) * (1 - b) + (h(x0, y1) * (1 - a) + h(x1, y1) * a) * b;
 }
 
+/**
+ * @brief Libère les tuiles et maillages les moins récemment utilisés.
+ *
+ * @details Quand un cache dépasse sa limite, cherche par sélection partielle la date d'usage qui sépare les 90 %
+ * les plus récents, puis libère le reste. Les éléments des deux dernières images sont toujours conservés.
+ */
 void GlobeRenderer::evict() {
     auto purge = [this](auto& map, qsizetype cap, auto freeFn) {
         if (map.size() <= cap) return;
@@ -404,6 +618,16 @@ void GlobeRenderer::evict() {
 
 // --- Géométrie -------------------------------------------------------------------
 
+/**
+ * @brief Maillage d'une tuile, créé au besoin.
+ *
+ * @details Rend le maillage en cache ou le construit : une grille de 65 × 65 points sur l'ellipsoïde, à l'altitude
+ * 0, le relief étant ajouté par le shader. Les positions sont relatives au centre de la tuile, donc précises en
+ * simple précision. Des jupes verticales bordent la tuile pour masquer les fentes entre niveaux différents.
+ *
+ * @param id tuile
+ * @return le maillage ; la référence est valable jusqu'à l'appel suivant
+ */
 const GlobeRenderer::Mesh& GlobeRenderer::meshFor(const TileId& id) {
     Mesh& m = m_meshes[id];
     m.lastUse = m_frame;
@@ -436,6 +660,15 @@ const GlobeRenderer::Mesh& GlobeRenderer::meshFor(const TileId& id) {
     return m;
 }
 
+/**
+ * @brief Recrée les tampons intermédiaires si la taille change.
+ *
+ * @details Sans effet si la taille n'a pas changé. Sinon, remplace la texture de couleur à grande dynamique et la
+ * texture de profondeur, puis les attache au tampon intermédiaire.
+ *
+ * @param w largeur (pixels)
+ * @param h hauteur (pixels)
+ */
 void GlobeRenderer::resizeTargets(int w, int h) {
     if (w == m_w && h == m_h) return;
     for (unsigned* t : {&m_colorTex, &m_depthTex})
@@ -458,6 +691,18 @@ void GlobeRenderer::resizeTargets(int w, int h) {
 
 // --- Capture ----------------------------------------------------------------------
 
+/**
+ * @brief Demande une copie asynchrone de l'image affichée.
+ *
+ * @details Prend un des quatre tampons d'une file circulaire et y lance une lecture d'image. glReadPixels vers un
+ * tampon rend la main aussitôt ; une barrière de synchronisation permettra de savoir quand la copie est terminée.
+ *
+ * @param fbo tampon d'image à copier
+ * @param w largeur (pixels)
+ * @param h hauteur (pixels)
+ * @param tag valeur libre, rendue avec l'image
+ * @return faux si trop de copies sont déjà en cours
+ */
 bool GlobeRenderer::capture(unsigned fbo, int w, int h, int tag) {
     if (m_copyCount == kCopies || w < 1 || h < 1) return false;
     Copy& c = m_copies[(m_copyHead + m_copyCount) % kCopies];
@@ -479,6 +724,17 @@ bool GlobeRenderer::capture(unsigned fbo, int w, int h, int tag) {
     return true;
 }
 
+/**
+ * @brief Remet les copies prêtes, dans l'ordre des demandes.
+ *
+ * @details Examine les copies de la plus ancienne à la plus récente. Dès que la barrière d'une copie est franchie,
+ * projette le tampon en mémoire et appelle la fonction fournie. S'arrête à la première copie inachevée, ce qui
+ * conserve l'ordre, sauf si l'attente est demandée.
+ *
+ * @param sink fonction appelée avec les pixels RGBA (première ligne en bas), la largeur, la hauteur et le @c tag ;
+ *        les pixels ne sont valables que pendant l'appel
+ * @param wait vrai pour attendre toutes les copies en cours
+ */
 void GlobeRenderer::pollCaptures(const std::function<void(const quint8*, int, int, int)>& sink, bool wait) {
     while (m_copyCount) {
         Copy& c = m_copies[m_copyHead];
@@ -500,6 +756,9 @@ void GlobeRenderer::pollCaptures(const std::function<void(const quint8*, int, in
 /**
  * @brief Passage des coordonnées d'une tuile à celles de sa tuile source.
  *
+ * @details L'échelle vaut une puissance de deux négative, selon la différence de niveaux. Le décalage est la
+ * position de la tuile dans son ancêtre. Le shader applique ensuite une simple multiplication et une addition.
+ *
  * @param tile tuile affichée
  * @param src tuile source, elle-même ou un ancêtre
  * @param[out] out échelle en x et y, puis décalage en x et y
@@ -511,10 +770,20 @@ static void uvTransform(const TileId& tile, const TileId& src, float out[4]) {
     out[3] = float(tile.y * s - src.y);
 }
 
+/**
+ * @brief Attache les textures de relief d'une tuile, ou un relief plat à défaut.
+ *
+ * @details Cherche la meilleure tuile de relief, calcule la transformation de ses coordonnées et l'attache avec
+ * ses grandeurs dérivées. Un indicateur prévient le shader quand aucun relief n'est disponible.
+ *
+ * @param p programme actif
+ * @param tile tuile à dessiner
+ */
 void GlobeRenderer::bindHeights(Program& p, const TileId& tile) {
     TileId src;
     float uv[4] = {1, 1, 0, 0};
-    const Texture* e = m_elevation >= 0 ? best(m_elevation, tile, m_layers[m_elevation].servedLevel(tile), src) : nullptr;
+    const int relief = reliefLayer();
+    const Texture* e = relief >= 0 ? best(relief, tile, m_layers[relief].servedLevel(tile), src) : nullptr;
     if (e) uvTransform(tile, src, uv);
     gl.BindTextureUnit(0, e ? e->height : m_flatHeight);
     gl.BindTextureUnit(1, e ? e->derived : m_flatDerived);
@@ -522,12 +791,24 @@ void GlobeRenderer::bindHeights(Program& p, const TileId& tile) {
     set(p, "uHasElevation", e ? 1 : 0);
 }
 
+/**
+ * @brief Dessine les cascades d'ombre.
+ *
+ * @details Dessine le terrain vu depuis la lumière dans trois cartes de profondeur, de surfaces croissantes autour
+ * du point visé. Leur rayon varie par paliers et leur centre est calé sur la grille des texels, pour que les
+ * ombres ne scintillent pas en mouvement. Rien n'est dessiné si la vue est trop lointaine ou la lumière sous
+ * l'horizon.
+ *
+ * @param cam caméra
+ * @param sun direction vers la lumière
+ * @param sp paramètres de sélection de l'image en cours
+ */
 void GlobeRenderer::renderShadows(const Camera& cam, const Vec3d& sun, const SelectParams& sp) {
     m_cascadeCount = 0;
     const Vec3d up = geodeticUp(cam.lat, cam.lon);
     const double sinEl = dot(sun, up);
     // Vu de trop loin, le relief ne projette rien de visible ; sous l'horizon, rien à projeter.
-    if (!settings.shadows || settings.shadowStrength <= 0 || cam.range > 1.5e6 || sinEl < -0.03 || m_elevation < 0) return;
+    if (!settings.shadows || settings.shadowStrength <= 0 || cam.range > 1.5e6 || sinEl < -0.03 || reliefLayer() < 0) return;
 
     Program& P = m_shadowProg;
     gl.UseProgram(P.id);
@@ -577,6 +858,21 @@ void GlobeRenderer::renderShadows(const Camera& cam, const Vec3d& sun, const Sel
 
 // --- Rendu -------------------------------------------------------------------------
 
+/**
+ * @brief Dessine une image et met à jour wanted().
+ *
+ * @details Transfère quelques tuiles reçues, choisit les tuiles visibles et note celles qui manquent. Dessine
+ * ensuite les ombres, puis le terrain dans un tampon à grande dynamique, avec une projection relative à la caméra
+ * et une profondeur inversée qui reste précise du sol à l'orbite. Une passe plein écran ajoute l'atmosphère, les
+ * étoiles et la correction des tons. L'état OpenGL attendu par Qt est enfin rétabli, et les caches sont purgés.
+ *
+ * @param targetFbo tampon d'image de destination
+ * @param width largeur (pixels)
+ * @param height hauteur (pixels)
+ * @param cam caméra
+ * @param sun direction unitaire vers la lumière, en repère terrestre
+ * @param timeSec temps courant (s), pour les vagues et les nouveaux essais
+ */
 void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Camera& cam, const Vec3d& sun, double timeSec) {
     if (width < 1 || height < 1 || !m_terrain.id) return;
     ++m_frame;
@@ -597,7 +893,7 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     sp.texelError = settings.texelError;
     int top = 0;
     for (const auto& l : m_layers)
-        if (l.opacity > 0) {
+        if (l.active()) {
             if (l.world) top = qMax(top, l.maxLevel);
             for (const Coverage& c : l.local) top = qMax(top, c.maxLevel);
         }
@@ -605,7 +901,7 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     sp.maxLevelAt = [&](const TileId& id) {
         int z = 0;
         for (const LayerDesc& l : m_layers)
-            if (l.opacity > 0) z = qMax(z, l.finestLevel(id) + 1);
+            if (l.active()) z = qMax(z, l.finestLevel(id) + 1);
         return z;
     };
     sp.heights = [&](const TileId& id) {
@@ -618,7 +914,7 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     // Demandes : la tuile voulue, plus un ancêtre lointain pour un affichage progressif.
     for (int s = 0; s < int(m_layers.size()); ++s) {
         const LayerDesc& l = m_layers[s];
-        if (l.type == LayerType::Imagery ? l.opacity <= 0 : s != m_elevation) continue;
+        if (!l.active() || (l.type == LayerType::Elevation && s != m_elevation)) continue;
         if (l.servedLevel({0, 0, 0}) == 0) request(s, {0, 0, 0});
         for (const auto& t : tiles) {
             const int z = l.servedLevel(t.id);
@@ -677,10 +973,7 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     set(P, "uTransmittance", 2);
     gl.BindTextureUnit(2, m_lut);
 
-    static const char* kLayer[] = {"uLayer[0]", "uLayer[1]", "uLayer[2]", "uLayer[3]", "uLayer[4]", "uLayer[5]"};
-    static const char* kLayerUv[] = {"uLayerUv[0]", "uLayerUv[1]", "uLayerUv[2]", "uLayerUv[3]", "uLayerUv[4]", "uLayerUv[5]"};
-    static const char* kLayerInfo[] = {"uLayerInfo[0]", "uLayerInfo[1]", "uLayerInfo[2]", "uLayerInfo[3]", "uLayerInfo[4]", "uLayerInfo[5]"};
-    for (int i = 0; i < kMaxImagery; ++i) set(P, kLayer[i], 3 + i);
+    for (int i = 0; i < kMaxImagery; ++i) set(P, m_layerNames[i * 3].constData(), 4 + i);
 
     static const char* kShadowMat[] = {"uShadowMat[0]", "uShadowMat[1]", "uShadowMat[2]"};
     static const char* kShadowBias[] = {"uShadowBias[0]", "uShadowBias[1]", "uShadowBias[2]"};
@@ -689,28 +982,30 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
         set(P, kShadowBias[i], m_cascades[i].bias);
     }
     set(P, "uShadowCount", m_cascadeCount);
-    set(P, "uShadowTex", 9);
+    set(P, "uShadowTex", 3);
     set(P, "uShadowOffset", c.position - toEcef({cam.lat, cam.lon, cam.targetHeight}));
     // S'efface en s'éloignant plutôt que de disparaître d'un coup.
     set(P, "uShadowStrength", settings.shadowStrength * float(qBound(0.0, (1.5e6 - cam.range) / 7.0e5, 1.0)));
     set(P, "uShadowSoftness", settings.shadowSoftness);
-    gl.BindTextureUnit(9, m_shadowTex);
+    gl.BindTextureUnit(3, m_shadowTex);
 
     for (const auto& t : tiles) {
         const Mesh& m = meshFor(t.id);
         TileId src;
         bindHeights(P, t.id);
         int count = 0;
-        for (int s = 0; s < int(m_layers.size()) && count < kMaxImagery; ++s) {
+        // La dernière de la liste est mélangée en dernier : elle apparaît au-dessus.
+        for (int s : std::as_const(m_order)) {
+            if (count == kMaxImagery) break;
             const LayerDesc& l = m_layers[s];
-            if (l.type != LayerType::Imagery || l.opacity <= 0) continue;
+            if (!l.active()) continue;
             const Texture* x = best(s, t.id, l.servedLevel(t.id), src);
             if (!x) continue;
-            gl.BindTextureUnit(unsigned(3 + count), x->color);
+            gl.BindTextureUnit(unsigned(4 + count), x->color);
             float uv[4];
             uvTransform(t.id, src, uv);
-            gl.ProgramUniform4f(P.id, loc(P, kLayerUv[count]), uv[0], uv[1], uv[2], uv[3]);
-            gl.ProgramUniform4f(P.id, loc(P, kLayerInfo[count]), l.opacity, float(int(l.blend)), l.heightMin, l.heightMax);
+            gl.ProgramUniform4f(P.id, loc(P, m_layerNames[count * 3 + 1].constData()), uv[0], uv[1], uv[2], uv[3]);
+            gl.ProgramUniform4f(P.id, loc(P, m_layerNames[count * 3 + 2].constData()), l.opacity, float(int(l.blend)), l.heightMin, l.heightMax);
             ++count;
         }
         set(P, "uLayerCount", count);
@@ -744,6 +1039,7 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     set(Q, "uSunDir", sun);
     set(Q, "uNearKm", float(nearPlane * 0.001));
     set(Q, "uExposure", settings.exposure);
+    set(Q, "uStars", settings.stars ? 1 : 0);
     set(Q, "uAtmosphere", settings.atmosphere ? 1 : 0);
     gl.BindVertexArray(m_emptyVao);
     gl.DrawArrays(glc::TRIANGLES, 0, 3);

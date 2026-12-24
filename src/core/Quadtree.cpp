@@ -7,6 +7,18 @@
 
 namespace gf {
 
+/**
+ * @brief Sphère englobante d'une tuile.
+ *
+ * @details Place le centre à mi-hauteur du relief, puis prend comme rayon la plus grande distance entre ce centre
+ * et neuf points de la tuile : coins, milieux des bords et centre. La moitié de l'écart d'altitude est ajoutée
+ * pour englober les sommets et les creux. Les rangées extrêmes sont prolongées jusqu'aux pôles, que Mercator
+ * n'atteint pas.
+ *
+ * @param id tuile
+ * @param h altitudes extrêmes (m)
+ * @return la tuile avec son centre et son rayon ; la distance n'est pas renseignée
+ */
 VisibleTile tileBounds(const TileId& id, const HeightRange& h) {
     VisibleTile t;
     t.id = id;
@@ -41,6 +53,10 @@ struct Walker {
     /**
      * @brief Prépare les plans du champ de vision et l'angle de l'horizon.
      *
+     * @details Déduit des axes de la caméra les quatre plans latéraux du champ de vision, l'angle au centre de la
+     * Terre jusqu'à l'horizon, et le facteur qui convertit une taille angulaire en pixels. Ces valeurs servent à
+     * toutes les tuiles.
+     *
      * @param sp paramètres de sélection ; doivent survivre à cet objet
      */
     explicit Walker(const SelectParams& sp) : p(sp) {
@@ -57,6 +73,10 @@ struct Walker {
     /**
      * @brief Teste une tuile contre le champ de vision et l'horizon.
      *
+     * @details Rejette la tuile si sa sphère est entièrement derrière l'un des quatre plans. Sinon, compare
+     * l'angle au centre de la Terre entre la caméra et la tuile à la somme des deux distances d'horizon, celle de
+     * la caméra et celle du sommet de la tuile : au-delà, la courbure du globe la cache.
+     *
      * @param t tuile et sa sphère englobante
      * @return faux si elle est à coup sûr invisible
      */
@@ -72,6 +92,11 @@ struct Walker {
     }
     /**
      * @brief Garde une tuile ou descend vers ses quatre filles.
+     *
+     * @details Calcule la sphère de la tuile et abandonne la branche si elle est invisible. Estime ensuite la
+     * taille à l'écran d'un texel : si elle dépasse le seuil, et que des données plus fines existent, visite les
+     * quatre filles ; sinon retient la tuile. Les niveaux 0 et 1 sont toujours subdivisés, car leur sphère englobe
+     * tout le globe.
      *
      * @param id tuile
      */
@@ -92,6 +117,15 @@ struct Walker {
 
 } // namespace
 
+/**
+ * @brief Choisit les tuiles à afficher.
+ *
+ * @details Lance un parcours récursif depuis la tuile 0/0/0, puis trie le résultat par distance. Dessiner d'abord
+ * les tuiles proches évite de colorer des pixels qui seraient cachés ensuite.
+ *
+ * @param p vue, niveaux et altitudes disponibles
+ * @return les tuiles visibles, de la plus proche à la plus lointaine
+ */
 QList<VisibleTile> selectTiles(const SelectParams& p) {
     Walker w(p);
     w.visit({0, 0, 0});
@@ -100,6 +134,17 @@ QList<VisibleTile> selectTiles(const SelectParams& p) {
     return std::move(w.out);
 }
 
+/**
+ * @brief Tuiles pouvant projeter une ombre dans une cascade, même hors du champ de vision.
+ *
+ * @details Parcourt le quadtree comme selectTiles(), mais teste la sphère de chaque tuile contre la boîte orientée
+ * selon la lumière. La subdivision s'arrête quand la maille du terrain atteint la finesse utile de la carte
+ * d'ombre.
+ *
+ * @param b volume de la cascade
+ * @param p niveaux et altitudes disponibles ; la caméra n'est pas utilisée
+ * @return les tuiles à dessiner dans la carte d'ombre
+ */
 QList<TileId> selectShadowTiles(const ShadowBox& b, const SelectParams& p) {
     QList<TileId> out;
     const std::function<void(const TileId&)> visit = [&](const TileId& id) {

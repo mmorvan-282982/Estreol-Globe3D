@@ -12,6 +12,17 @@ constexpr double kMaxRatio = 8;          ///< Réduction maximale faite à la vo
 constexpr double kQuickMaxPixels = 6e8;  ///< Au-delà, il faut des aperçus dans le fichier
 }
 
+/**
+ * @brief Indique si un pixel contient une donnée.
+ *
+ * @details Refuse un pixel d'alpha nul, une valeur non finie, ou un pixel dont toutes les couleurs valent « pas de
+ * donnée ». Pour un relief, écarte aussi les altitudes impossibles, qui trahissent souvent une valeur « pas de
+ * donnée » non déclarée.
+ *
+ * @param it fichier d'origine
+ * @param px valeurs du pixel
+ * @return faux pour un pixel vide, transparent ou aberrant
+ */
 bool LocalLayer::valid(const Item& it, const float* px) {
     const RasterFile& f = *it.file;
     if (f.alpha && px[f.colors] <= 0) return false;
@@ -25,6 +36,21 @@ bool LocalLayer::valid(const Item& it, const float* px) {
     return !f.looksLikeElevation() || (px[0] > -12000.f && px[0] < 1.0e5f);
 }
 
+/**
+ * @brief Ajoute un fichier à la couche.
+ *
+ * @details Ouvre le fichier, puis projette 17 points par bord pour trouver son emprise, car une projection courbe
+ * les bords. Mesure la taille réelle d'un pixel au centre et en déduit les niveaux de zoom utiles. Une image de
+ * plus de 8 bits reçoit un étirement de contraste entre les centiles 2 et 98, estimés sur sa vignette. Le fichier
+ * rejoint enfin la mosaïque de même résolution, à 2 % près, ou en crée une à sa place dans l'ordre.
+ *
+ * @param path chemin du fichier
+ * @param o informations complémentaires
+ * @param feather largeur du fondu des bords, en pixels du fichier
+ * @param offset valeur ajoutée aux altitudes (m)
+ * @param[out] error raison de l'échec
+ * @return faux si le fichier est inutilisable
+ */
 bool LocalLayer::add(const QString& path, const RasterOptions& o, float feather, float offset, QString& error) {
     Item it;
     it.file = openRaster(path, o, error);
@@ -98,17 +124,43 @@ bool LocalLayer::add(const QString& path, const RasterOptions& o, float feather,
     return true;
 }
 
+/**
+ * @brief Emprises des fichiers.
+ *
+ * @details Parcourt les mosaïques et recopie l'emprise de chaque fichier.
+ *
+ * @return une emprise par fichier
+ */
 QList<Coverage> LocalLayer::coverage() const {
     QList<Coverage> r;
     for (const Group& g : m_groups) for (const Item& i : g.items) r.push_back(i.cover);
     return r;
 }
 
+/**
+ * @brief Indique si un fichier couvre une tuile, à un niveau utile.
+ *
+ * @details Teste chaque fichier et s'arrête au premier qui recouvre la tuile et dont le niveau minimal est
+ * atteint.
+ *
+ * @param id tuile
+ * @return vrai si au moins un fichier est concerné
+ */
 bool LocalLayer::intersects(const TileId& id) const {
     for (const Group& g : m_groups) for (const Item& i : g.items) if (id.z >= i.cover.minLevel && i.cover.intersects(id)) return true;
     return false;
 }
 
+/**
+ * @brief Emprise totale, pour cadrer la vue.
+ *
+ * @details Réunit les emprises de tous les fichiers en un seul rectangle, puis en convertit le centre et la plus
+ * grande dimension.
+ *
+ * @param[out] lat latitude du centre (rad)
+ * @param[out] lon longitude du centre (rad)
+ * @param[out] sizeMeters plus grande dimension (m)
+ */
 void LocalLayer::extent(double& lat, double& lon, double& sizeMeters) const {
     Coverage u;
     u.x0 = u.y0 = 2; u.x1 = u.y1 = -1;
@@ -120,8 +172,23 @@ void LocalLayer::extent(double& lat, double& lon, double& sizeMeters) const {
     sizeMeters = qMax(u.x1 - u.x0, u.y1 - u.y0) * 2 * kPi * kWgsA * qCos(lat);
 }
 
+/**
+ * @brief Meilleure résolution disponible.
+ *
+ * @details Les mosaïques sont triées : la dernière est la plus fine.
+ *
+ * @return la taille du plus petit pixel (m), ou 0 si la couche est vide
+ */
 double LocalLayer::finestResolution() const { return m_groups.isEmpty() ? 0 : m_groups.last().resolution; }
 
+/**
+ * @brief Résumé des fichiers, pour l'affichage.
+ *
+ * @details Compose un texte par mosaïque, puis les réunit avec un point-virgule. Les niveaux affichés sont ceux du
+ * premier fichier de chaque mosaïque.
+ *
+ * @return le nombre de fichiers, la résolution et les niveaux de chaque mosaïque
+ */
 QString LocalLayer::describe() const {
     QStringList s;
     for (const Group& g : m_groups)
@@ -130,8 +197,15 @@ QString LocalLayer::describe() const {
     return s.join(QStringLiteral(" ; "));
 }
 
-// Vignette en mémoire, faite une fois à partir du dernier aperçu du fichier :
-// évite de relire tout un fichier sans aperçus à chaque tuile lointaine.
+/**
+ * @brief Construit la vignette si ce n'est pas déjà fait.
+ *
+ * @details Sous verrou, et une seule fois, lit le dernier aperçu du fichier par bandes et moyenne les pixels
+ * valides par carrés, pour obtenir une image d'environ 1500 pixels au plus. Évite de relire tout un fichier sans
+ * aperçus à chaque tuile lointaine. Un fichier trop grand est ignoré.
+ *
+ * @param it fichier concerné
+ */
 void LocalLayer::buildQuicklook(const Item& it) {
     Quicklook& q = *it.quick;
     const QMutexLocker guard(&q.lock);
@@ -168,6 +242,24 @@ void LocalLayer::buildQuicklook(const Item& it) {
     }
 }
 
+/**
+ * @brief Échantillonne une mosaïque sur une tuile et sa marge.
+ *
+ * @details Pour chaque fichier concerné : projette une grille de points espacés de 16 pixels, interpole entre eux,
+ * choisit le niveau de résolution le plus grossier encore assez fin et lit la fenêtre utile en une fois. Chaque
+ * pixel est ensuite interpolé entre ses quatre voisins, en ignorant les pixels vides ; plusieurs lectures sont
+ * moyennées quand le fichier est plus fin que la tuile. Un pixel déjà rempli par une dalle voisine n'est pas
+ * recalculé.
+ *
+ * @param g mosaïque
+ * @param id tuile
+ * @param n pixels par côté de tuile
+ * @param apron marge ajoutée de chaque côté (pixels)
+ * @param channels 1 pour un relief, 3 pour une image
+ * @param[out] values valeurs des (n + 2·apron)² pixels
+ * @param[out] mask 1 pour chaque pixel couvert, 0 sinon
+ * @return faux si aucun pixel n'est couvert
+ */
 bool LocalLayer::sample(const Group& g, const TileId& id, int n, int apron, int channels, QList<float>& values, QList<quint8>& mask) const {
     const int m = n + 2 * apron;
     values.fill(0.f, qsizetype(m) * m * channels);
@@ -281,6 +373,19 @@ bool LocalLayer::sample(const Group& g, const TileId& id, int n, int apron, int 
     return any;
 }
 
+/**
+ * @brief Poids du fondu, d'après la distance au bord des données.
+ *
+ * @details Calcule la distance de chaque pixel au vide le plus proche par deux balayages du tableau, l'un dans
+ * chaque sens (méthode du chanfrein 3-4). Cette distance, rapportée à la largeur du fondu, passe par une courbe
+ * douce. La marge lue autour de la tuile garantit la continuité entre tuiles voisines.
+ *
+ * @param mask pixels couverts, marge comprise
+ * @param n pixels par côté de tuile
+ * @param apron marge (pixels)
+ * @param width largeur du fondu (pixels)
+ * @return n × n poids de 0 à 1
+ */
 QList<float> LocalLayer::featherWeights(const QList<quint8>& mask, int n, int apron, double width) {
     const int m = n + 2 * apron;
     // Distance au premier pixel vide (chanfrein 3-4), en unités de tuile.
@@ -312,6 +417,9 @@ namespace {
 /**
  * @brief Largeur du fondu dans une tuile.
  *
+ * @details Convertit la largeur en mètres, puis en pixels de la tuile. Le résultat est limité à la marge, au-delà
+ * de laquelle le bord des données n'est pas connu.
+ *
  * @param nativePixels largeur en pixels du fichier
  * @param resolution résolution du fichier (m)
  * @param id tuile
@@ -324,6 +432,17 @@ double featherPixels(double nativePixels, double resolution, const TileId& id, i
 }
 }
 
+/**
+ * @brief Rend une tuile d'imagerie.
+ *
+ * @details Superpose les mosaïques de la plus grossière à la plus fine. Chacune est échantillonnée, pondérée par
+ * son fondu et combinée au résultat selon la formule classique de composition avec transparence. Le tableau final
+ * est converti en octets.
+ *
+ * @param id tuile
+ * @param n pixels par côté
+ * @return les pixels RGBA, transparents hors des fichiers ; vide si rien n'est à afficher
+ */
 QByteArray LocalLayer::imagery(const TileId& id, int n) const {
     const qsizetype count = qsizetype(n) * n;
     QList<float> colors(count * 3, 0.f), alphas(count, 0.f), values;
@@ -355,6 +474,17 @@ QByteArray LocalLayer::imagery(const TileId& id, int n) const {
     return out;
 }
 
+/**
+ * @brief Ajoute les reliefs locaux d'une tuile à une pile.
+ *
+ * @details Échantillonne chaque mosaïque, retire la marge et ajoute les altitudes et leurs poids à la pile. La
+ * fusion elle-même est faite plus tard, en C ou en CUDA. Si les résolutions sont trop nombreuses, seules les plus
+ * fines sont gardées.
+ *
+ * @param id tuile
+ * @param[in,out] stack pile à compléter
+ * @return vrai si au moins un relief a été ajouté
+ */
 bool LocalLayer::heights(const TileId& id, HeightStack& stack) const {
     const int n = stack.size, m = n + 2 * kApron;
     bool any = false;
@@ -371,6 +501,19 @@ bool LocalLayer::heights(const TileId& id, HeightStack& stack) const {
     return any;
 }
 
+/**
+ * @brief Agrandit la partie d'une tuile ancêtre qui correspond à une tuile.
+ *
+ * @details Calcule la position de la tuile dans son ancêtre, puis interpole chaque pixel entre ses quatre voisins.
+ * Les positions visent le centre des pixels et sont bornées au bord de l'ancêtre. Rend une copie si les deux
+ * tuiles sont identiques.
+ *
+ * @param src altitudes de l'ancêtre, n × n
+ * @param n pixels par côté
+ * @param a tuile d'origine
+ * @param id tuile voulue
+ * @return les altitudes interpolées, n × n
+ */
 QList<float> upsampleFromAncestor(const QList<float>& src, int n, const TileId& a, const TileId& id) {
     if (a == id) return src;
     const double s = qPow(2.0, a.z - id.z), ox = (id.x * s - a.x) * n, oy = (id.y * s - a.y) * n;

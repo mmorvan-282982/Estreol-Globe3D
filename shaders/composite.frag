@@ -7,7 +7,7 @@ uniform sampler2D uDepth;
 uniform sampler2D uTransmittance;
 uniform vec3 uCamKm, uRight, uUp, uForward, uSunDir;
 uniform float uNearKm, uExposure;
-uniform int uAtmosphere;
+uniform int uAtmosphere, uStars;
 
 //#include "atmosphere.glsl"
 
@@ -45,7 +45,7 @@ void main() {
 
     if (!ground) {
         float c = dot(dir, uSunDir);
-        color = stars(dir) + vec3(60.0) * smoothstep(0.999986, 0.999991, c)
+        color = (uStars == 1 ? stars(dir) : vec3(0.0)) + vec3(60.0) * smoothstep(0.999986, 0.999991, c)
               + vec3(1.0, 0.9, 0.75) * 0.02 * pow(max(c, 0.0), 1500.0);
     }
 

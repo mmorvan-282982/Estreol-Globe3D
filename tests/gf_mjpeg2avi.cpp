@@ -12,6 +12,8 @@
 /**
  * @brief Point d'entrée.
  *
+ * @details Ouvre le fichier de sortie, y ajoute chaque JPEG tel quel, puis le ferme et affiche son contenu.
+ *
  * @param argc nombre d'arguments
  * @param argv arguments
  * @return 0 en cas de succès

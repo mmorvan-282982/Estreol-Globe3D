@@ -7,6 +7,7 @@
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QThreadPool>
+#include <QHash>
 #include <QSet>
 #include <functional>
 
@@ -40,6 +41,9 @@ public:
     /**
      * @brief Nombre de tuiles en cours.
      *
+     * @details Rend la taille de l'ensemble des tuiles demandées ; une tuile en sort quand elle est remise ou en
+     * échec.
+     *
      * @return le nombre de tuiles demandées et pas encore remises
      */
     int inFlight() const { return int(m_inFlight.size()); }
@@ -47,6 +51,13 @@ public:
 signals:
     /** @brief Émis quand une tuile a été remise au moteur. */
     void tileReady();
+    /**
+     * @brief Émis quand une source devient injoignable ou répond de nouveau.
+     *
+     * @param source indice de la couche
+     * @param available vrai si la source répond
+     */
+    void sourceStatus(int source, bool available);
 
 private:
     /**
@@ -83,6 +94,14 @@ private:
      */
     void fail(const gf::TileKey& key, bool permanent);
 
+    /**
+     * @brief Suit la santé d'une source et signale ses changements d'état.
+     *
+     * @param source indice de la couche
+     * @param ok vrai si une tuile vient d'être reçue
+     */
+    void report(int source, bool ok);
+
     /** @brief Nombre maximal de tuiles en cours. */
     static constexpr int kMaxInFlight = 24;
     gf::ReliefProcessor& m_relief;   ///< Calcul du relief
@@ -90,6 +109,7 @@ private:
     QNetworkAccessManager m_net;   ///< Accès réseau et cache disque
     QThreadPool m_pool;   ///< Threads de décodage
     QList<LayerSource> m_sources;   ///< Sources actives
+    QHash<int, int> m_failures;   ///< Échecs consécutifs par source
     QSet<gf::TileKey> m_inFlight;   ///< Tuiles en cours
     int m_generation = 0;   ///< Rend caduques les réponses d'un ancien catalogue
 };

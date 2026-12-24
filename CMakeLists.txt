@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(GlobeFusion VERSION 0.4.0 LANGUAGES C CXX)
+project(GlobeFusion VERSION 0.5.1 LANGUAGES C CXX)
 
 option(GF_ENABLE_CUDA "Calcul du relief sur GPU NVIDIA si CUDA est installé" ON)
 option(GF_ENABLE_GDAL "Lire d'autres formats et projections si GDAL est installé" ON)
@@ -77,6 +77,7 @@ if(GF_BUILD_APP)
     src/app/TileFetcher.h src/app/TileFetcher.cpp
     src/app/GlobeWidget.h src/app/GlobeWidget.cpp
     src/app/Controls.h src/app/VideoRecorder.h src/app/VideoRecorder.cpp
+    src/app/ColumnLayout.h src/app/OverlayPanel.h src/app/OverlayPanel.cpp src/app/DataPanel.h src/app/DataPanel.cpp
     src/app/ToolPanel.h src/app/ToolPanel.cpp
     src/app/MainWindow.h src/app/MainWindow.cpp)
   target_link_libraries(GlobeFusion PRIVATE gf_engine Qt6::Widgets Qt6::OpenGLWidgets Qt6::Network)
@@ -103,6 +104,10 @@ if(GF_BUILD_TESTS)
   add_executable(gf_rasterinfo tests/gf_rasterinfo.cpp)
   target_link_libraries(gf_rasterinfo PRIVATE gf_engine)
   if(UNIX AND NOT APPLE)
+    add_executable(layer_tests tests/layer_tests.cpp)
+    target_link_libraries(layer_tests PRIVATE gf_engine)
+    add_test(NAME layers COMMAND layer_tests ${CMAKE_SOURCE_DIR}/shaders)
+    set_tests_properties(layers PROPERTIES SKIP_RETURN_CODE 77)   # pas de GPU ni de Mesa récent
     add_executable(film tests/film.cpp)
     target_link_libraries(film PRIVATE gf_engine)
   endif()

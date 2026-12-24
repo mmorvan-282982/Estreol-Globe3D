@@ -10,6 +10,9 @@ namespace {
 /**
  * @brief Valeur pseudo-aléatoire d'un nœud de grille.
  *
+ * @details Mélange les coordonnées par des multiplications et des décalages de bits, puis garde 24 bits ramenés à
+ * l'intervalle voulu. Le résultat ne dépend que des coordonnées : la planète est identique à chaque lancement.
+ *
  * @param x abscisse
  * @param y ordonnée
  * @param z cote
@@ -22,6 +25,10 @@ float hash3(int x, int y, int z) {
 }
 /**
  * @brief Bruit de valeur interpolé.
+ *
+ * @details Prend la valeur pseudo-aléatoire des huit coins du cube qui contient le point et les interpole sur les
+ * trois axes. Les poids suivent un polynôme de degré 5, dont les dérivées s'annulent aux nœuds, ce qui évite les
+ * cassures visibles.
  *
  * @param p position
  * @return une valeur de -1 à 1
@@ -38,6 +45,9 @@ float noise(const Vec3d& p) {
 /**
  * @brief Somme d'octaves de bruit.
  *
+ * @details Additionne des bruits de fréquence doublée et d'amplitude divisée par deux à chaque octave. Un décalage
+ * entre octaves évite que leurs grilles se superposent.
+ *
  * @param p position
  * @param octaves nombre d'octaves
  * @return une valeur de l'ordre de -1 à 1
@@ -49,6 +59,10 @@ float fbm(Vec3d p, int octaves) {
 }
 /**
  * @brief Bruit à crêtes, pour les montagnes.
+ *
+ * @details Renverse la valeur absolue du bruit pour obtenir des arêtes aiguës, puis l'élève au carré. Chaque
+ * octave est multipliée par la précédente : les détails se concentrent sur les crêtes et laissent les vallées
+ * lisses.
  *
  * @param p position
  * @param octaves nombre d'octaves
@@ -65,6 +79,9 @@ float ridged(Vec3d p, int octaves) {
 /**
  * @brief Altitude de la planète procédurale.
  *
+ * @details Un bruit de basse fréquence sépare continents et océans. En mer, il donne directement la profondeur. À
+ * terre, un second bruit délimite les chaînes de montagnes, où s'ajoute le bruit à crêtes.
+ *
  * @param u direction unitaire depuis le centre
  * @param octaves finesse du détail
  * @return l'altitude (m)
@@ -80,6 +97,8 @@ float heightAt(const Vec3d& u, int octaves) {
 /**
  * @brief Convertit une composante en octet.
  *
+ * @details Borne la valeur, la multiplie par 255 et arrondit au plus proche.
+ *
  * @param v valeur de 0 à 1
  * @return un entier de 0 à 255
  */
@@ -87,6 +106,18 @@ quint8 u8(float v) { return quint8(qBound(0.f, v, 1.f) * 255.f + 0.5f); }
 
 } // namespace
 
+/**
+ * @brief Fabrique une tuile procédurale de 256 × 256 pixels.
+ *
+ * @details Pour chaque pixel, calcule la direction depuis le centre de la Terre, puis l'altitude, avec d'autant
+ * plus d'octaves que le niveau est fin. Selon le contenu demandé, encode l'altitude, déduit une couleur de
+ * l'altitude, de la latitude et d'un bruit d'humidité, ou place des lumières sur les terres basses. Travailler en
+ * 3D évite toute couture entre tuiles.
+ *
+ * @param kind contenu voulu
+ * @param id tuile
+ * @return les pixels RGBA ; le relief est encodé au format Terrarium
+ */
 QByteArray syntheticTile(SyntheticKind kind, const TileId& id) {
     constexpr int N = 256;
     QByteArray px(N * N * 4, char(-1));

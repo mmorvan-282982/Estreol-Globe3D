@@ -42,6 +42,11 @@ typedef struct GfSample { int dx, dy; float inv_r; } GfSample;
 /**
  * @brief Remplit la table des points sondés.
  *
+ * @details Pour chaque azimut, place les points à des distances croissantes, de 1,5 pixel jusqu'à la portée. La
+ * progression quadratique resserre les points près du pixel, là où le relief compte le plus. Les positions sont
+ * arrondies au pixel, et la distance réelle après arrondi est inversée d'avance pour remplacer une division par
+ * une multiplication.
+ *
  * @param k réglages du sondage
  * @param[out] table au moins GF_MAX_SAMPLES éléments
  * @return le nombre d'échantillons, ou 0 si les réglages sont invalides
@@ -66,6 +71,10 @@ static inline int gf_build_samples(const GfReliefParams* k, GfSample* table) {
 /**
  * @brief Superpose les reliefs en un pixel : chaque couche remplace la précédente selon son poids.
  *
+ * @details Part de l'altitude du fond, puis mélange chaque couche par interpolation linéaire. Un poids de 1
+ * remplace complètement la valeur, un poids de 0 la conserve, un poids intermédiaire forme le raccord progressif
+ * des bords.
+ *
  * @param layers count grilles de n altitudes, à la suite
  * @param weights poids de 0 à 1, rangés de la même façon
  * @param count nombre de couches
@@ -83,6 +92,8 @@ GF_HD float gf_fuse_pixel(const float* layers, const float* weights, int count, 
 /**
  * @brief Borne un entier.
  *
+ * @details Deux comparaisons, sans appel de bibliothèque, pour rester utilisable sur le GPU.
+ *
  * @param v valeur
  * @param lo borne basse
  * @param hi borne haute
@@ -92,6 +103,12 @@ GF_HD int gf_clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi :
 
 /**
  * @brief Calcule les grandeurs dérivées d'un pixel.
+ *
+ * @details Les pentes viennent de l'écart d'altitude entre les voisins opposés, divisé par leur distance réelle ;
+ * au bord de la tuile, le pixel lui-même remplace le voisin manquant. Pour la vue du ciel, chaque azimut est
+ * parcouru en gardant la plus forte pente montante : elle fixe l'angle d'horizon, dont le cosinus carré donne la
+ * part de ciel visible. Un azimut interrompu par le bord compte en proportion des points lus. La courbure est le
+ * laplacien des quatre voisins.
  *
  * @param h altitudes de la tuile (m)
  * @param w largeur (pixels)

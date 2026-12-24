@@ -16,9 +16,17 @@ public:
     /** @brief Taille conseillée par fichier : au-delà, l'index AVI classique (32 bits) devient fragile. */
     static constexpr qint64 kMaxBytes = qint64(1900) << 20;
 
-    /** @brief Crée un enregistreur sans fichier ouvert. */
+    /**
+     * @brief Crée un enregistreur sans fichier ouvert.
+     *
+     * @details Ne touche pas au disque ; open() crée le fichier.
+     */
     AviWriter() = default;
-    /** @brief Termine le fichier s'il est encore ouvert. */
+    /**
+     * @brief Termine le fichier s'il est encore ouvert.
+     *
+     * @details Appelle close(), sans effet si le fichier est déjà fermé, pour ne jamais laisser un AVI sans index.
+     */
     ~AviWriter() { close(); }
     Q_DISABLE_COPY(AviWriter)
     /**
@@ -47,11 +55,15 @@ public:
     /**
      * @brief Taille écrite jusqu'ici.
      *
+     * @details Rend la position d'écriture suivie en mémoire, sans interroger le disque.
+     *
      * @return la taille (octets)
      */
     qint64 bytes() const { return m_pos; }
     /**
      * @brief Nombre d'images écrites.
+     *
+     * @details Rend le nombre d'entrées de l'index.
      *
      * @return le nombre d'images
      */

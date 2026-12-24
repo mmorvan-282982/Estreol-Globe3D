@@ -19,6 +19,9 @@ struct Coverage {
     /**
      * @brief Teste le recouvrement avec une tuile.
      *
+     * @details Ramène la tuile en coordonnées normalisées de 0 à 1, puis compare les intervalles sur les deux axes
+     * : les rectangles se recouvrent s'ils se recouvrent en x et en y.
+     *
      * @param t tuile
      * @return vrai si les surfaces se recouvrent ; les niveaux ne sont pas pris en compte
      */
@@ -36,11 +39,16 @@ struct HeightStack {
     /**
      * @brief Crée une pile vide.
      *
+     * @details Enregistre la taille ; les tableaux restent vides jusqu'au premier push().
+     *
      * @param n pixels par côté de tuile
      */
     explicit HeightStack(int n = 256) : size(n) {}
     /**
      * @brief Ajoute une couche au-dessus des autres.
+     *
+     * @details Ajoute les deux tableaux à la suite des précédents et incrémente le compteur. Les couches sont donc
+     * contiguës en mémoire, comme l'attendent les noyaux C et CUDA.
      *
      * @param h altitudes (m), une par pixel
      * @param w poids de 0 à 1, un par pixel
@@ -75,6 +83,8 @@ public:
     bool add(const QString& path, const RasterOptions& o, float feather, float offset, QString& error);
     /**
      * @brief Indique une couche sans fichier.
+     *
+     * @details Une couche contient au moins une mosaïque dès qu'un fichier a été accepté.
      *
      * @return vrai si aucun fichier n'a été ajouté
      */

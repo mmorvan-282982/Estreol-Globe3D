@@ -9,6 +9,20 @@
 
 namespace gf {
 
+/**
+ * @brief Réciproque de project(), par la méthode de Newton.
+ *
+ * @details Part d'un point proche de la zone d'emploi, estime par différences finies la variation des coordonnées
+ * projetées, et résout un système 2 × 2 pour corriger la position. Les corrections sont bornées pour ne pas
+ * diverger. Le calcul s'arrête quand elles deviennent négligeables, ou échoue après 40 itérations. Chaque
+ * projection n'a ainsi besoin que de sa formule directe.
+ *
+ * @param x abscisse dans le système du fichier
+ * @param y ordonnée dans le système du fichier
+ * @param[out] lon longitude (rad)
+ * @param[out] lat latitude (rad)
+ * @return faux si le calcul ne converge pas
+ */
 bool RasterFile::unproject(double x, double y, double& lon, double& lat) const {
     // Newton sur la projection directe : une seule formule à maintenir par système.
     lon = m_proj.seedLon();
@@ -37,6 +51,11 @@ class AscFile final : public RasterFile {
 public:
     /**
      * @brief Lit l'en-tête et toutes les valeurs.
+     *
+     * @details Découpe le texte en mots sans le copier. Lit d'abord les couples nom et valeur de l'en-tête, dans
+     * n'importe quel ordre, jusqu'au premier mot qui commence par un chiffre ou un signe. Vérifie les dimensions,
+     * puis lit les altitudes. La conversion des nombres ne dépend pas de la langue du système. Le coin sud-ouest
+     * de l'en-tête est transformé en coin nord-ouest.
      *
      * @param o informations complémentaires ; le code EPSG est obligatoire
      * @param[out] error raison de l'échec
@@ -91,7 +110,20 @@ public:
         if (!Projection::fromEpsg(epsg, m_proj)) { error = QStringLiteral("EPSG:%1 non géré par le lecteur intégré").arg(epsg); return false; }
         return true;
     }
-    /** @copydoc RasterFile::read */
+    /**
+     * @brief Lit une fenêtre de la grille.
+     *
+     * @details Contrôle les limites, puis recopie les lignes depuis la mémoire. Une grille ASC n'a qu'un seul
+     * niveau.
+     *
+     * @param level niveau, 0 pour la pleine résolution
+     * @param x première colonne
+     * @param y première ligne
+     * @param w largeur (pixels)
+     * @param h hauteur (pixels)
+     * @param[out] out valeurs, canaux entrelacés
+     * @return faux si la fenêtre dépasse du niveau ou si la lecture échoue
+     */
     bool read(int level, int x, int y, int w, int h, float* out) override {
         const Level l = levels[0];
         if (level || x < 0 || y < 0 || w < 1 || h < 1 || x > l.w - w || y > l.h - h) return false;
@@ -106,6 +138,16 @@ private:
 
 } // namespace
 
+/**
+ * @brief Ouvre une grille ASCII ESRI, chargée entièrement en mémoire.
+ *
+ * @details Crée l'objet, lui donne son chemin et tente la lecture complète du fichier.
+ *
+ * @param path chemin du fichier
+ * @param o informations complémentaires ; le code EPSG est obligatoire
+ * @param[out] error raison de l'échec
+ * @return le fichier ouvert, ou un pointeur nul
+ */
 QSharedPointer<RasterFile> openAsc(const QString& path, const RasterOptions& o, QString& error) {
     auto f = QSharedPointer<AscFile>::create();
     f->path = path;
@@ -113,6 +155,17 @@ QSharedPointer<RasterFile> openAsc(const QString& path, const RasterOptions& o, 
     return f;
 }
 
+/**
+ * @brief Ouvre un fichier avec le lecteur adapté.
+ *
+ * @details Choisit le lecteur intégré selon l'extension. S'il échoue et que GDAL est compilé, tente l'ouverture
+ * avec GDAL. En cas d'échec des deux, le message réunit leurs explications.
+ *
+ * @param path chemin du fichier
+ * @param o informations complémentaires
+ * @param[out] error raison de l'échec
+ * @return le fichier ouvert, ou un pointeur nul
+ */
 QSharedPointer<RasterFile> openRaster(const QString& path, const RasterOptions& o, QString& error) {
     const QString ext = QFileInfo(path).suffix().toLower();
     QString why;

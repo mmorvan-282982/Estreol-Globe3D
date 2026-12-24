@@ -13,6 +13,10 @@ using namespace gf;
 /**
  * @brief Écrit un GeoTIFF minimal : canaux entrelacés, une seule bande de lignes, sans compression.
  *
+ * @details Écrit l'en-tête, les pixels, les valeurs longues des étiquettes, puis le répertoire TIFF. La position
+ * du répertoire est reportée à la fin dans l'en-tête. Une valeur de 4 octets ou moins est placée dans l'étiquette
+ * elle-même, comme l'exige le format.
+ *
  * @tparam T type des valeurs
  * @param path chemin du fichier
  * @param w largeur (pixels)
@@ -62,6 +66,9 @@ template <class T> static void writeTiff(const QString& path, int w, int h, int 
 /**
  * @brief Relief de référence des tests.
  *
+ * @details Fonction lisse de la position, connue exactement : tout écart mesuré vient donc du lecteur ou du
+ * recalage.
+ *
  * @param lon longitude (degrés)
  * @param lat latitude (degrés)
  * @return l'altitude (m)
@@ -70,6 +77,10 @@ static double truth(double lon, double lat) { return 1000 + 300 * qSin(lon * 40)
 
 /**
  * @brief Exécute les tests.
+ *
+ * @details Compare les projections à des valeurs connues, puis crée quatre fichiers du même relief, à trois
+ * résolutions et dans trois projections. Contrôle ensuite la précision, les coutures, le fondu, la transparence,
+ * la lecture ASC et l'agrandissement d'un ancêtre.
  *
  * @return 0 si tout est correct
  */

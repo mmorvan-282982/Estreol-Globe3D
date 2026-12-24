@@ -12,7 +12,8 @@
 struct LayerSource {
     /** @brief Description transmise au moteur. */
     gf::LayerDesc desc;
-    QString url;            ///< {z} {x} {y}, ou synthetic://elevation|imagery|night
+    QString url;            ///< Avec {z} {x} {y} ou {bbox} (WMS), ou synthetic://elevation|imagery|night
+    bool blackIsTransparent = false;   ///< Rend transparents les pixels noirs, bords d'une mosaïque opaque
     /** @brief Mention à afficher, imposée par la licence des données. */
     QString attribution;
     /** @brief Codage des altitudes d'un relief en ligne. */

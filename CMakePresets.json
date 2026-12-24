@@ -2,10 +2,7 @@
   "version": 6,
   "configurePresets": [
     { "name": "release", "displayName": "Release (Ninja)", "generator": "Ninja", "binaryDir": "${sourceDir}/build",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_PREFIX_PATH": "C:/Qt/6.12.1/msvc2022_64"
-      } },
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
     { "name": "sans-cuda", "displayName": "Release sans CUDA", "inherits": "release", "binaryDir": "${sourceDir}/build-cpu",
       "cacheVariables": { "GF_ENABLE_CUDA": "OFF" } }
   ],

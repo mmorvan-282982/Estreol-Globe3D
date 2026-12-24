@@ -10,7 +10,6 @@
 #include <QDateTimeEdit>
 #include <QDesktopServices>
 #include <QDir>
-#include <QEvent>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -19,31 +18,54 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSettings>
 #include <QStandardItemModel>
 #include <QTimeZone>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
-#include <QWheelEvent>
 #include <QtMath>
 #include <cmath>
 
 // --- Cadran de lumière ---------------------------------------------------------------
 
+/**
+ * @brief Construit le cadran.
+ *
+ * @details Fixe la taille minimale, le curseur en croix et l'infobulle.
+ *
+ * @param parent widget parent
+ */
 LightDial::LightDial(QWidget* parent) : QWidget(parent) {
     setMinimumSize(150, 150);
     setCursor(Qt::CrossCursor);
     setToolTip(tr("Glisse le soleil : l'angle règle l'orientation, la distance au centre l'inclinaison"));
 }
 
+/**
+ * @brief Place le soleil, sans émettre de signal.
+ *
+ * @details Mémorise les angles et demande un nouveau dessin. L'absence de signal évite une boucle entre le cadran
+ * et les curseurs.
+ *
+ * @param azimuth azimut (degrés)
+ * @param elevation hauteur (degrés)
+ */
 void LightDial::setAngles(double azimuth, double elevation) {
     m_azimuth = azimuth;
     m_elevation = elevation;
     update();
 }
 
+/**
+ * @brief Convertit une position en angles et émet anglesChanged().
+ *
+ * @details Mesure l'écart au centre : sa direction donne l'azimut, sa longueur rapportée au rayon donne la
+ * hauteur. Au-delà du cercle, la hauteur reste à 0. Tout près du centre, l'azimut précédent est conservé, car la
+ * direction n'y a plus de sens.
+ *
+ * @param p position dans le widget
+ */
 void LightDial::pick(const QPointF& p) {
     const double r = qMin(width(), height()) / 2.0 - 16.0;
     const double dx = p.x() - width() / 2.0, dy = height() / 2.0 - p.y();
@@ -55,9 +77,29 @@ void LightDial::pick(const QPointF& p) {
     emit anglesChanged(m_azimuth, m_elevation);
 }
 
+/**
+ * @brief Place le soleil sous la souris.
+ *
+ * @details Transmet la position du clic à pick().
+ *
+ * @param e évènement de souris
+ */
 void LightDial::mousePressEvent(QMouseEvent* e) { pick(e->position()); }
+/**
+ * @brief Fait glisser le soleil.
+ *
+ * @details Transmet la position à pick() tant que le bouton gauche est enfoncé.
+ *
+ * @param e évènement de souris
+ */
 void LightDial::mouseMoveEvent(QMouseEvent* e) { if (e->buttons() & Qt::LeftButton) pick(e->position()); }
 
+/**
+ * @brief Dessine le cadran.
+ *
+ * @details Dessine le dôme, les cercles de 30° et 60° de hauteur et les points cardinaux, puis le soleil relié au
+ * centre. Sous l'horizon, il est dessiné en gris sur le bord.
+ */
 void LightDial::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
@@ -88,50 +130,17 @@ void LightDial::paintEvent(QPaintEvent*) {
 
 // --- Panneau ---------------------------------------------------------------------------
 
-ToolPanel::ToolPanel(GlobeWidget* globe) : QWidget(globe), m_globe(globe) {
-    setStyleSheet(QStringLiteral(
-        "QWidget { color: #eef2f7; background: transparent; }"
-        "QLabel#titre { font-weight: 600; font-size: 13px; }"
-        "QPushButton, QLineEdit, QComboBox, QDateTimeEdit { background: rgba(255,255,255,28); border: 1px solid rgba(255,255,255,50); border-radius: 4px; padding: 4px 6px; }"
-        "QPushButton:hover { background: rgba(255,255,255,48); }"
-        "QPushButton:disabled, QLineEdit:disabled, QComboBox:disabled { color: rgba(238,242,247,110); }"
-        "QPushButton#rec:checked { background: rgba(200,40,40,200); }"
-        "QComboBox QAbstractItemView { background: #202733; }"
-        "QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,60); border-radius: 2px; }"
-        "QSlider::handle:horizontal { width: 14px; margin: -5px 0; border-radius: 7px; background: #ffdd82; }"
-        "QSlider::handle:horizontal:disabled { background: rgba(255,255,255,90); }"));
-    m_alpha = qBound(60, QSettings().value(QStringLiteral("panneau/opacite"), 165).toInt(), 240);
-
-    auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(10, 8, 6, 10);
-    m_fold = new QPushButton(tr("Outils  «"));
-    m_fold->setToolTip(tr("Replier ou déplier (P)"));
-    connect(m_fold, &QPushButton::clicked, this, [this] { setExpanded(!m_expanded); });
-    outer->addWidget(m_fold);
-
-    auto* content = new QWidget;
-    auto* column = new QVBoxLayout(content);
-    column->setContentsMargins(0, 0, 6, 0);
-    column->setSpacing(12);
-    column->addWidget(buildLight());
-    column->addWidget(buildShading());
-    column->addWidget(buildCapture());
-    column->addWidget(new QLabel(tr("Opacité du panneau")));
-    auto* opacity = realSlider(60, 240, m_alpha, [this](float v) {
-        m_alpha = int(v);
-        QSettings().setValue(QStringLiteral("panneau/opacite"), m_alpha);
-        update();
-    });
-    column->addWidget(opacity);
-    column->addStretch(1);
-    m_scroll = new QScrollArea;
-    m_scroll->setWidget(content);
-    m_scroll->setWidgetResizable(true);
-    m_scroll->setFrameShape(QFrame::NoFrame);
-    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    outer->addWidget(m_scroll);
-
-    globe->installEventFilter(this);
+/**
+ * @brief Construit le panneau au-dessus de la vue.
+ *
+ * @details Assemble les trois sections dans le panneau de base, sous le panneau indiqué. Suit ensuite la fin des enregistrements
+ * et rafraîchit la durée affichée deux fois par seconde.
+ *
+ * @param globe vue pilotée, qui devient le parent
+ * @param above panneau situé juste au-dessus, ou nullptr
+ */
+ToolPanel::ToolPanel(GlobeWidget* globe, OverlayPanel* above) : OverlayPanel(globe, above, tr("Outils"), QStringLiteral("panneau/opacite")) {
+    setSections({buildLight(), buildShading(), buildCapture()});
     connect(globe, &GlobeWidget::lightMoved, this, &ToolPanel::showLight);
     connect(&globe->recorder(), &VideoRecorder::finished, this, [this](const QString& path, const QString& error) {
         updateCapture();
@@ -142,11 +151,12 @@ ToolPanel::ToolPanel(GlobeWidget* globe) : QWidget(globe), m_globe(globe) {
     tick->start(500);
     showLight(m_globe->light().azimuth, m_globe->light().elevation);
     updateCapture();
-    place();
 }
 
 /**
  * @brief Titre de section.
+ *
+ * @details Crée une étiquette dont le nom d'objet active le style des titres.
  *
  * @param text texte
  * @return l'étiquette créée
@@ -157,6 +167,14 @@ static QLabel* title(const QString& text) {
     return l;
 }
 
+/**
+ * @brief Construit la section « Lumière ».
+ *
+ * @details Relie le cadran et les deux curseurs à setLight(), qui les garde synchronisés. Ajoute l'option qui fait
+ * suivre la caméra, et le mode Soleil réel avec sa date et son heure UTC, visibles seulement dans ce mode.
+ *
+ * @return la section créée
+ */
 QWidget* ToolPanel::buildLight() {
     auto* box = new QWidget;
     auto* v = new QVBoxLayout(box);
@@ -210,6 +228,14 @@ QWidget* ToolPanel::buildLight() {
     return box;
 }
 
+/**
+ * @brief Construit la section « Ombrage ».
+ *
+ * @details Relie chaque curseur et chaque case à un champ des réglages du moteur ; tout changement est visible à
+ * l'image suivante.
+ *
+ * @return la section créée
+ */
 QWidget* ToolPanel::buildShading() {
     auto* box = new QWidget;
     auto* f = new QFormLayout(box);
@@ -229,11 +255,18 @@ QWidget* ToolPanel::buildShading() {
     f->addRow(tr("Pentes"), realSlider(0, 4, double(s.reliefShading), bind(s.reliefShading)));
     f->addRow(tr("Creux"), realSlider(0, 1, double(s.skyOcclusion), bind(s.skyOcclusion)));
     f->addRow(tr("Exposition"), realSlider(1, 12, double(s.exposure), bind(s.exposure)));
-    f->addRow(check(tr("Atmosphère"), s.atmosphere));
     f->addRow(check(tr("Océan animé"), s.water));
     return box;
 }
 
+/**
+ * @brief Construit la section « Capture vidéo ».
+ *
+ * @details Crée le choix du dossier, du format et de la cadence, à partir des valeurs enregistrées. Les formats
+ * MP4 sont désactivés si ffmpeg est introuvable.
+ *
+ * @return la section créée
+ */
 QWidget* ToolPanel::buildCapture() {
     auto* box = new QWidget;
     auto* v = new QVBoxLayout(box);
@@ -288,6 +321,12 @@ QWidget* ToolPanel::buildCapture() {
     return box;
 }
 
+/**
+ * @brief Démarre ou arrête l'enregistrement vidéo.
+ *
+ * @details Arrête l'enregistrement s'il est en cours. Sinon, tente de démarrer avec les choix affichés, puis les
+ * mémorise en cas de succès ou affiche l'erreur.
+ */
 void ToolPanel::toggleRecording() {
     if (m_globe->recorder().isRecording()) {
         m_globe->stopRecording();
@@ -306,6 +345,12 @@ void ToolPanel::toggleRecording() {
     updateCapture();
 }
 
+/**
+ * @brief Met à jour les boutons de capture selon l'état de l'enregistreur.
+ *
+ * @details Adapte le texte du bouton : enregistrer, arrêter avec la durée, ou finalisation. Les réglages sont
+ * bloqués tant que le fichier n'est pas terminé.
+ */
 void ToolPanel::updateCapture() {
     const bool on = m_globe->recorder().isRecording(), busy = m_globe->recorder().isBusy();
     m_record->setChecked(on);
@@ -317,6 +362,15 @@ void ToolPanel::updateCapture() {
         w->setEnabled(!busy);
 }
 
+/**
+ * @brief Applique un geste de l'utilisateur, et quitte le mode Soleil réel.
+ *
+ * @details Écrit les angles dans la vue. Si le Soleil réel est actif, décoche cette option, puis met à jour
+ * l'affichage et demande un rendu.
+ *
+ * @param azimuth azimut (degrés)
+ * @param elevation hauteur (degrés)
+ */
 void ToolPanel::setLight(double azimuth, double elevation) {
     m_globe->light().azimuth = azimuth;
     m_globe->light().elevation = elevation;
@@ -325,6 +379,15 @@ void ToolPanel::setLight(double azimuth, double elevation) {
     m_globe->update();
 }
 
+/**
+ * @brief Met à jour l'affichage sans modifier la lumière.
+ *
+ * @details Bloque les signaux des curseurs pendant leur mise à jour, pour ne pas déclencher setLight() en retour,
+ * puis actualise le cadran et les textes.
+ *
+ * @param azimuth azimut (degrés)
+ * @param elevation hauteur (degrés)
+ */
 void ToolPanel::showLight(double azimuth, double elevation) {
     const QSignalBlocker a(m_azimuth), e(m_elevation);
     m_azimuth->setValue(qRound(azimuth) % 360);
@@ -333,33 +396,3 @@ void ToolPanel::showLight(double azimuth, double elevation) {
     m_azimuthText->setText(tr("Orientation : %1°").arg(qRound(azimuth) % 360));
     m_elevationText->setText(tr("Inclinaison : %1°").arg(qRound(elevation)));
 }
-
-void ToolPanel::setExpanded(bool on) {
-    m_expanded = on;
-    m_scroll->setVisible(on);
-    m_fold->setText(on ? tr("Outils  «") : tr("Outils  »"));
-    place();
-}
-
-void ToolPanel::place() {
-    const int h = m_globe->height() - 24;
-    setGeometry(12, 12, m_expanded ? 272 : 110, m_expanded ? qMax(120, h) : 48);
-    raise();
-}
-
-bool ToolPanel::eventFilter(QObject* o, QEvent* e) {
-    if (e->type() == QEvent::Resize) place();
-    return QWidget::eventFilter(o, e);
-}
-
-void ToolPanel::paintEvent(QPaintEvent*) {
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(QColor(255, 255, 255, 40), 1));
-    p.setBrush(QColor(16, 21, 30, m_alpha));
-    p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
-}
-
-void ToolPanel::mousePressEvent(QMouseEvent* e) { e->accept(); }
-void ToolPanel::mouseMoveEvent(QMouseEvent* e) { e->accept(); }
-void ToolPanel::wheelEvent(QWheelEvent* e) { e->accept(); }

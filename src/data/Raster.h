@@ -26,11 +26,17 @@ public:
     /** @brief Dimensions d'un niveau de résolution (pixels). */
     struct Level { int w = 0, h = 0; };
 
-    /** @brief Destructeur virtuel : la classe sert de base aux lecteurs. */
+    /**
+     * @brief Destructeur virtuel : la classe sert de base aux lecteurs.
+     *
+     * @details N'a rien à libérer lui-même, mais garantit que le destructeur du lecteur concret est appelé.
+     */
     virtual ~RasterFile() = default;
     /**
      * @brief Lit une fenêtre d'un niveau de résolution.
      *
+     * @details Méthode abstraite : chaque lecteur décode les blocs nécessaires et convertit les valeurs en
+     * flottants.
      * Peut être appelé depuis plusieurs threads.
      *
      * @param level niveau, 0 pour la pleine résolution
@@ -44,6 +50,9 @@ public:
     virtual bool read(int level, int x, int y, int w, int h, float* out) = 0;
     /**
      * @brief Projette une position dans le système du fichier.
+     *
+     * @details Délègue à la projection intégrée. Le lecteur GDAL la redéfinit pour utiliser les transformations de
+     * PROJ.
      *
      * @param lon longitude (rad)
      * @param lat latitude (rad)
@@ -80,11 +89,16 @@ public:
     /**
      * @brief Nombre de valeurs par pixel renvoyées par read().
      *
+     * @details Ajoute le canal alpha éventuel au nombre de couleurs.
+     *
      * @return les couleurs, plus un si l'alpha est présent
      */
     int channels() const { return colors + (alpha ? 1 : 0); }
     /**
      * @brief Devine si le fichier contient un relief.
+     *
+     * @details Un relief a presque toujours un seul canal en 16 ou 32 bits, alors qu'une image en niveaux de gris
+     * est en 8 bits.
      *
      * @return vrai pour un seul canal d'une autre profondeur que 8 bits
      */

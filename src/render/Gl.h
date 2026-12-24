@@ -106,6 +106,10 @@ struct GlApi {
     /**
      * @brief Charge toutes les fonctions.
      *
+     * @details Parcourt la liste GF_GL_FUNCTIONS grâce à une macro : pour chaque nom, demande l'adresse au
+     * système, la convertit vers le bon type et s'arrête à la première absence. glMemoryBarrier est chargée
+     * séparément.
+     *
      * @param get fonction de résolution, contexte OpenGL courant
      * @return le nom de la première fonction absente, ou nullptr si tout est chargé
      */

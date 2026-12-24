@@ -9,6 +9,14 @@
 #include <QOpenGLContext>
 #include <QWheelEvent>
 
+/**
+ * @brief Construit la vue.
+ *
+ * @details Règle le clavier et la souris, initialise le Soleil à la date du jour, puis crée le chargeur de tuiles,
+ * qui remet son travail au moteur. Chaque tuile reçue demande un nouvel affichage.
+ *
+ * @param parent widget parent
+ */
 GlobeWidget::GlobeWidget(QWidget* parent) : QOpenGLWidget(parent) {
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
@@ -16,11 +24,18 @@ GlobeWidget::GlobeWidget(QWidget* parent) : QOpenGLWidget(parent) {
     m_sun = gf::sunDirection(double(QDateTime::currentSecsSinceEpoch()));
     m_fetcher.reset(new TileFetcher(
         m_relief, [this](gf::TilePayload&& p) { m_renderer.submit(std::move(p)); }));
+    connect(m_fetcher.get(), &TileFetcher::sourceStatus, this, &GlobeWidget::sourceStatus);
     connect(m_fetcher.get(), &TileFetcher::tileReady, this, [this] { update(); });
     m_clock.start();
     m_statusClock.start();
 }
 
+/**
+ * @brief Termine l'enregistrement et les téléchargements, puis libère le GPU.
+ *
+ * @details Respecte un ordre précis : arrêt de l'enregistrement, destruction du chargeur, qui attend ses threads,
+ * puis libération des ressources OpenGL avec le contexte rendu courant.
+ */
 GlobeWidget::~GlobeWidget() {
     if (m_recorder.isRecording()) stopRecording();
     m_fetcher.reset();
@@ -31,6 +46,13 @@ GlobeWidget::~GlobeWidget() {
     }
 }
 
+/**
+ * @brief Initialise le moteur.
+ *
+ * @details Appelée par Qt quand le contexte existe. Fournit au moteur la fonction de résolution de Qt et le
+ * dossier des shaders. Une erreur est signalée plus tard par un évènement, car ouvrir une boîte de dialogue
+ * pendant l'initialisation serait risqué.
+ */
 void GlobeWidget::initializeGL() {
     QString error;
     const auto loader = [](const char* name) -> void* {
@@ -46,8 +68,19 @@ void GlobeWidget::initializeGL() {
     applySources();
 }
 
+/**
+ * @brief Remplace les sources de données.
+ *
+ * @details Mémorise les sources. Si OpenGL n'est pas encore prêt, initializeGL() les appliquera ; sinon, rend le
+ * contexte courant et les applique aussitôt.
+ *
+ * @param sources couches à afficher
+ */
 void GlobeWidget::setSources(const QList<LayerSource>& sources) {
     m_sources = sources;
+    m_order.clear();
+    for (int i = 0; i < int(sources.size()); ++i)
+        if (sources.at(i).desc.type == gf::LayerType::Imagery) m_order.append(i);
     if (!m_ready) return;   // initializeGL() s'en chargera
     makeCurrent();
     applySources();
@@ -55,13 +88,30 @@ void GlobeWidget::setSources(const QList<LayerSource>& sources) {
     update();
 }
 
+/**
+ * @brief Transmet les sources au réseau et au moteur ; contexte OpenGL courant requis.
+ *
+ * @details Transmet d'abord les sources au chargeur, qui attend la fin des décodages en cours, puis les
+ * descriptions au moteur, qui vide ses caches. Cet ordre évite qu'une tuile de l'ancien catalogue arrive dans le
+ * nouveau.
+ */
 void GlobeWidget::applySources() {
     QList<gf::LayerDesc> layers;
     for (const LayerSource& s : std::as_const(m_sources)) layers.push_back(s.desc);
     m_fetcher->setSources(m_sources);
     m_renderer.setLayers(std::move(layers));
+    m_renderer.setOrder(m_order);
 }
 
+/**
+ * @brief Change l'opacité d'une couche.
+ *
+ * @details Modifie la valeur dans la liste locale et dans celle du moteur, sans recharger de tuile, puis demande
+ * un affichage.
+ *
+ * @param layer indice de la couche
+ * @param opacity opacité, de 0 à 1
+ */
 void GlobeWidget::setOpacity(int layer, float opacity) {
     if (layer < 0 || layer >= m_sources.size()) return;
     m_sources[layer].desc.opacity = opacity;
@@ -69,17 +119,75 @@ void GlobeWidget::setOpacity(int layer, float opacity) {
     update();
 }
 
+/**
+ * @brief Affiche ou masque une couche.
+ *
+ * @details Modifie la valeur dans la liste locale et dans celle du moteur. Les tuiles déjà chargées restent en cache :
+ * une couche masquée puis réaffichée réapparaît aussitôt.
+ *
+ * @param layer indice de la couche
+ * @param visible vrai pour l'afficher
+ */
+void GlobeWidget::setLayerVisible(int layer, bool visible) {
+    if (layer < 0 || layer >= m_sources.size()) return;
+    m_sources[layer].desc.visible = visible;
+    if (layer < int(m_renderer.layers().size())) m_renderer.layers()[layer].visible = visible;
+    update();
+}
+
+/**
+ * @brief Change l'ordre de dessin des couches d'imagerie.
+ *
+ * @details Mémorise l'ordre, pour le réappliquer si le moteur est réinitialisé, et le transmet aussitôt. Aucune tuile
+ * n'est rechargée.
+ *
+ * @param order indices des couches, de celle du dessous à celle du dessus
+ */
+void GlobeWidget::setOrder(const QList<int>& order) {
+    m_order = order;
+    m_renderer.setOrder(order);
+    update();
+}
+
+/**
+ * @brief Fixe la date du Soleil réel.
+ *
+ * @details Convertit la date en secondes et calcule la direction du Soleil. L'effet n'est visible qu'en mode
+ * Soleil réel.
+ *
+ * @param utc date et heure UTC
+ */
 void GlobeWidget::setSunTime(const QDateTime& utc) {
     m_sun = gf::sunDirection(double(utc.toMSecsSinceEpoch()) / 1000.0);
     update();
 }
 
+/**
+ * @brief Direction de la lumière pour l'image en cours.
+ *
+ * @details En mode Soleil réel, rend la direction calculée pour la date choisie. Sinon, place la lumière dans le
+ * ciel du point visé ; si elle suit la caméra, le cap est ajouté à l'azimut.
+ *
+ * @return un vecteur unitaire, en repère terrestre
+ */
 gf::Vec3d GlobeWidget::currentLight() const {
     if (m_light.realSun) return m_sun;
     const double azimuth = m_light.azimuth * gf::kDeg + (m_light.followCamera ? m_camera.heading : 0.0);
     return gf::lightDirection(m_camera.lat, m_camera.lon, azimuth, m_light.elevation * gf::kDeg);
 }
 
+/**
+ * @brief Commence à enregistrer l'image 3D seule, sans le panneau ni les menus.
+ *
+ * @details Vérifie que le rendu est prêt, démarre l'enregistreur à la taille réelle de la vue en pixels, puis
+ * lance l'horloge et un premier affichage.
+ *
+ * @param directory dossier de destination, créé au besoin
+ * @param format format de sortie
+ * @param fps images par seconde
+ * @param[out] error raison de l'échec
+ * @return faux si l'enregistrement ne peut pas démarrer
+ */
 bool GlobeWidget::startRecording(const QString& directory, VideoRecorder::Format format, int fps, QString& error) {
     if (!m_ready) { error = QStringLiteral("Le rendu 3D n'est pas prêt."); return false; }
     const qreal ratio = devicePixelRatioF();
@@ -90,6 +198,12 @@ bool GlobeWidget::startRecording(const QString& directory, VideoRecorder::Format
     return true;
 }
 
+/**
+ * @brief Arrête l'enregistrement après avoir récupéré les dernières images du GPU.
+ *
+ * @details Attend les copies d'image encore en route sur le GPU, les ajoute à la file, puis demande l'arrêt.
+ * L'écriture se termine en arrière-plan.
+ */
 void GlobeWidget::stopRecording() {
     // Récupère les dernières copies encore en route sur le GPU.
     makeCurrent();
@@ -99,6 +213,16 @@ void GlobeWidget::stopRecording() {
     update();
 }
 
+/**
+ * @brief Copie l'image affichée quand la vidéo en attend une.
+ *
+ * @details Remet d'abord à l'enregistreur les copies terminées. Compare ensuite le nombre d'images que la vidéo
+ * devrait avoir à cet instant au nombre déjà demandé : s'il en manque, demande une copie qui comptera pour cette
+ * différence. La vidéo garde ainsi la bonne durée, quelle que soit la vitesse d'affichage.
+ *
+ * @param width largeur (pixels)
+ * @param height hauteur (pixels)
+ */
 void GlobeWidget::captureFrame(int width, int height) {
     m_renderer.pollCaptures([this](const quint8* p, int w, int h, int n) { m_recorder.push(p, w, h, n); }, false);
     if (!m_recorder.isRecording()) return;
@@ -107,6 +231,15 @@ void GlobeWidget::captureFrame(int width, int height) {
     if (due > m_framesDue && m_renderer.capture(defaultFramebufferObject(), width, height, due - m_framesDue)) m_framesDue = due;
 }
 
+/**
+ * @brief Cadre la vue sur un point.
+ *
+ * @details Place directement la caméra, sans animation. Le cap et l'inclinaison sont conservés.
+ *
+ * @param latDeg latitude (degrés)
+ * @param lonDeg longitude (degrés)
+ * @param range distance de la caméra (m)
+ */
 void GlobeWidget::flyTo(double latDeg, double lonDeg, double range) {
     m_camera.lat = latDeg * gf::kDeg;
     m_camera.lon = lonDeg * gf::kDeg;
@@ -114,6 +247,12 @@ void GlobeWidget::flyTo(double latDeg, double lonDeg, double range) {
     update();
 }
 
+/**
+ * @brief Recompile les shaders et signale une éventuelle erreur.
+ *
+ * @details Rend le contexte courant et demande au moteur de recompiler. En cas d'erreur, les anciens shaders
+ * restent actifs et le message est transmis à la fenêtre.
+ */
 void GlobeWidget::reloadShaders() {
     if (!m_ready) return;
     QString error;
@@ -124,6 +263,13 @@ void GlobeWidget::reloadShaders() {
     update();
 }
 
+/**
+ * @brief Dessine une image, puis demande les tuiles manquantes.
+ *
+ * @details Aligne le point visé sur le terrain, puis relève la caméra si elle passe sous le relief. Lance le
+ * rendu, transmet au chargeur les tuiles manquantes, puis traite la capture et la barre d'état. Un nouvel
+ * affichage n'est demandé que s'il reste quelque chose à montrer : vagues, tuiles en attente ou enregistrement.
+ */
 void GlobeWidget::paintGL() {
     if (!m_ready) return;
     const qreal ratio = devicePixelRatioF();
@@ -147,6 +293,13 @@ void GlobeWidget::paintGL() {
     if (m_recorder.isRecording() || waves || m_renderer.uploadsPending() || !m_renderer.wanted().empty()) update();
 }
 
+/**
+ * @brief Calcule et émet le texte de la barre d'état.
+ *
+ * @details Ne fait rien si la dernière mise à jour date de moins de 250 ms. Calcule sinon la cadence, lance un
+ * rayon depuis le curseur vers l'ellipsoïde pour trouver sa position, et compose le texte. En mode Soleil réel,
+ * émet aussi la position du Soleil.
+ */
 void GlobeWidget::updateStatus() {
     const qint64 ms = m_statusClock.elapsed();
     if (ms < 250) return;
@@ -177,8 +330,23 @@ void GlobeWidget::updateStatus() {
         .arg(m_relief.backendName()));
 }
 
+/**
+ * @brief Mémorise le début d'un geste.
+ *
+ * @details Mémorise la position, qui servira de référence au premier déplacement.
+ *
+ * @param e évènement de souris
+ */
 void GlobeWidget::mousePressEvent(QMouseEvent* e) { m_lastMouse = e->position(); }
 
+/**
+ * @brief Déplace la vue (bouton gauche) ou l'oriente (bouton droit ou central).
+ *
+ * @details Calcule l'écart depuis la dernière position, puis le transmet à la caméra selon le bouton enfoncé. La
+ * position sert aussi à afficher les coordonnées sous le curseur.
+ *
+ * @param e évènement de souris
+ */
 void GlobeWidget::mouseMoveEvent(QMouseEvent* e) {
     const QPointF d = e->position() - m_lastMouse;
     m_lastMouse = m_cursor = e->position();
@@ -187,11 +355,26 @@ void GlobeWidget::mouseMoveEvent(QMouseEvent* e) {
     update();
 }
 
+/**
+ * @brief Zoome.
+ *
+ * @details Convertit la rotation de la molette en crans, un cran valant 120 unités, et les transmet à la caméra.
+ *
+ * @param e évènement de molette
+ */
 void GlobeWidget::wheelEvent(QWheelEvent* e) {
     m_camera.zoom(e->angleDelta().y() / 120.0);
     update();
 }
 
+/**
+ * @brief Gère N, Espace, + et -.
+ *
+ * @details Applique l'action associée à la touche, puis demande un affichage. Une touche inconnue est laissée au
+ * traitement standard de Qt.
+ *
+ * @param e évènement clavier
+ */
 void GlobeWidget::keyPressEvent(QKeyEvent* e) {
     switch (e->key()) {
         case Qt::Key_N: m_camera.heading = 0; break;

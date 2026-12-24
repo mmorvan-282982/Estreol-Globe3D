@@ -13,11 +13,15 @@ using Resolver = QFunctionPointer (*)(const char*);
 /**
  * @brief Fonction de résolution courante.
  *
+ * @details Garde l'adresse de eglGetProcAddress dans une variable statique, partagée par les autres fonctions.
+ *
  * @return une référence, nulle avant create()
  */
 inline Resolver& resolver() { static Resolver r = nullptr; return r; }
 /**
  * @brief Adresse d'une fonction OpenGL, au format attendu par gf::GlApi.
+ *
+ * @details Appelle eglGetProcAddress et convertit le pointeur de fonction en pointeur générique.
  *
  * @param name nom de la fonction
  * @return son adresse, ou nullptr
@@ -26,6 +30,10 @@ inline void* load(const char* name) { return reinterpret_cast<void*>(resolver()(
 
 /**
  * @brief Crée le contexte et le rend courant.
+ *
+ * @details Charge libEGL à l'exécution, sans dépendre de ses en-têtes. Demande ensuite l'affichage « sans surface
+ * » de Mesa, choisit une configuration OpenGL, crée un contexte 4.6 en profil de base et le rend courant sans
+ * fenêtre. Les constantes numériques sont celles de la spécification EGL.
  *
  * @return faux si EGL ou OpenGL 4.6 n'est pas disponible
  */

@@ -12,6 +12,9 @@ using namespace gf;
 /**
  * @brief Point d'entrée.
  *
+ * @details Ouvre le fichier avec le même lecteur que l'application. Affiche son format, ses niveaux et son
+ * emprise, ou les valeurs brutes d'une fenêtre si elle est précisée.
+ *
  * @param argc nombre d'arguments
  * @param argv arguments
  * @return 0 si le fichier est lisible

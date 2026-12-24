@@ -20,6 +20,9 @@ constexpr qsizetype kBlockCacheBytes = qsizetype(96) << 20;
 /**
  * @brief Accès aux octets sans signe.
  *
+ * @details Simple conversion de type : QByteArray expose des caractères signés, alors que le format TIFF se lit en
+ * octets sans signe.
+ *
  * @param b tableau d'octets
  * @return l'adresse du premier octet
  */
@@ -48,7 +51,17 @@ public:
      * @return faux si le fichier n'est pas géré
      */
     bool open(const RasterOptions& o, QString& error);
-    /** @copydoc RasterFile::read */
+    /**
+     * @brief Lit une fenêtre d'un niveau de résolution.
+     *
+     * @param level niveau, 0 pour la pleine résolution
+     * @param x première colonne
+     * @param y première ligne
+     * @param w largeur (pixels)
+     * @param h hauteur (pixels)
+     * @param[out] out valeurs, canaux entrelacés
+     * @return faux si la fenêtre dépasse du niveau ou si la lecture échoue
+     */
     bool read(int level, int x, int y, int w, int h, float* out) override;
 
 private:
@@ -66,6 +79,9 @@ private:
     bool bytes(quint64 off, quint64 n, QByteArray& out);
     /**
      * @brief Lit un entier dans l'ordre des octets du fichier.
+     *
+     * @details Assemble les octets un par un avec des décalages, dans un sens ou dans l'autre selon la signature
+     * du fichier. Fonctionne sans contrainte d'alignement.
      *
      * @param p adresse du premier octet
      * @param n taille (octets)
@@ -129,6 +145,17 @@ private:
     QCache<quint64, Block> m_cache{kBlockCacheBytes};   // les blocs les plus anciens sortent d'eux-mêmes
 };
 
+/**
+ * @brief Lit une zone du fichier.
+ *
+ * @details Vérifie d'abord que la zone est dans le fichier, sans risque de débordement, puis se positionne et lit
+ * sous verrou, car plusieurs threads partagent le même descripteur.
+ *
+ * @param off position (octets)
+ * @param n taille (octets)
+ * @param[out] out octets lus
+ * @return faux si la zone dépasse du fichier
+ */
 bool TiffFile::bytes(quint64 off, quint64 n, QByteArray& out) {
     if (off > m_size || n > m_size - off) return false;
     if (!n) { out.clear(); return true; }
@@ -138,6 +165,19 @@ bool TiffFile::bytes(quint64 off, quint64 n, QByteArray& out) {
     return quint64(out.size()) == n;
 }
 
+/**
+ * @brief Lit un répertoire TIFF.
+ *
+ * @details Lit le nombre d'étiquettes, puis chacune d'elles. Une valeur courte se trouve dans l'étiquette
+ * elle-même, une valeur longue à la position qu'elle indique. Les étiquettes utiles sont converties en double
+ * selon leur type ; les autres sont ignorées. Les tailles sont bornées pour résister à un fichier corrompu.
+ *
+ * @param off position du répertoire
+ * @param[out] tags étiquettes utiles
+ * @param[out] ascii texte de l'étiquette « pas de donnée »
+ * @param[out] next position du répertoire suivant, ou 0
+ * @return faux si le répertoire est corrompu
+ */
 bool TiffFile::parseIfd(quint64 off, Tags& tags, QByteArray& ascii, quint64& next) {
     const int cs = m_bigTiff ? 8 : 2, es = m_bigTiff ? 20 : 12, os = m_bigTiff ? 8 : 4;
     QByteArray b, v;
@@ -173,6 +213,18 @@ bool TiffFile::parseIfd(quint64 off, Tags& tags, QByteArray& ascii, quint64& nex
     return true;
 }
 
+/**
+ * @brief Vérifie et interprète les étiquettes d'un répertoire.
+ *
+ * @details Extrait les dimensions, l'organisation en tuiles ou en bandes, la compression et le type des valeurs,
+ * avec les valeurs par défaut du format. Refuse ensuite ce qui n'est pas géré et vérifie que la table des blocs
+ * est complète et que leur taille reste raisonnable.
+ *
+ * @param t étiquettes
+ * @param[out] d description de l'image
+ * @param[out] error raison du refus
+ * @return faux si l'image n'est pas gérée
+ */
 bool TiffFile::toIfd(const Tags& t, Ifd& d, QString& error) {
     auto num = [&](int tag, double def) { const auto i = t.find(tag); return i == t.end() || i->isEmpty() ? def : i->at(0); };
     auto list = [&](int tag) {
@@ -214,6 +266,19 @@ bool TiffFile::toIfd(const Tags& t, Ifd& d, QString& error) {
     return true;
 }
 
+/**
+ * @brief Lit les répertoires et le géoréférencement.
+ *
+ * @details Lit la signature, qui donne l'ordre des octets et distingue TIFF de BigTIFF, puis suit la chaîne des
+ * répertoires. Le premier est l'image principale ; les suivants sont gardés s'ils sont des aperçus de même format,
+ * de plus en plus petits. Le géoréférencement vient d'une matrice, ou d'un point de calage et d'une échelle ; un
+ * décalage d'un demi-pixel est appliqué si les coordonnées visent le centre des pixels. Le code EPSG est lu dans
+ * les clés GeoTIFF.
+ *
+ * @param o informations complémentaires
+ * @param[out] error raison de l'échec
+ * @return faux si le fichier n'est pas géré
+ */
 bool TiffFile::open(const RasterOptions& o, QString& error) {
     m_file.setFileName(path);
     if (!m_file.open(QIODevice::ReadOnly)) { error = QStringLiteral("fichier illisible"); return false; }
@@ -284,6 +349,17 @@ bool TiffFile::open(const RasterOptions& o, QString& error) {
     return true;
 }
 
+/**
+ * @brief Convertit une valeur en flottant.
+ *
+ * @details Copie les octets dans une variable du bon type, choisie selon le format et la taille, puis la convertit
+ * en flottant. La copie évite les accès mal alignés.
+ *
+ * @param p adresse de la valeur
+ * @param bits taille (bits)
+ * @param format 1 entier sans signe, 2 entier signé, 3 flottant
+ * @return la valeur
+ */
 float TiffFile::sample(const quint8* p, quint32 bits, quint32 format) {
     // Les octets sont déjà dans l'ordre de la machine (petit-boutiste).
     auto as = [p](auto v) { std::memcpy(&v, p, sizeof v); return float(v); };
@@ -292,6 +368,17 @@ float TiffFile::sample(const quint8* p, quint32 bits, quint32 format) {
     return bits == 8 ? as(quint8(0)) : bits == 16 ? as(quint16(0)) : bits == 32 ? as(quint32(0)) : as(quint64(0));
 }
 
+/**
+ * @brief Lit et décompresse un bloc.
+ *
+ * @details Lit le bloc et le décompresse dans un tampon de taille fixe. Le prédicteur est ensuite annulé : le 2
+ * stocke des différences entre pixels voisins, le 3 regroupe en plus les octets des flottants par poids. Les
+ * octets sont enfin remis dans l'ordre de la machine. Un bloc de taille nulle est rempli de zéros.
+ *
+ * @param d description de l'image
+ * @param index indice du bloc
+ * @return les octets du bloc, dans l'ordre de la machine, ou un tableau vide en cas d'échec
+ */
 TiffFile::Block TiffFile::decode(const Ifd& d, quint32 index) {
     const quint32 spp = d.planar == 2 ? 1 : d.spp, bs = d.bits / 8;
     const size_t row = qsizetype(d.blockW) * spp * bs, full = row * d.blockH;
@@ -343,6 +430,17 @@ TiffFile::Block TiffFile::decode(const Ifd& d, quint32 index) {
     return out;
 }
 
+/**
+ * @brief Bloc décodé, pris dans le cache si possible.
+ *
+ * @details Cherche le bloc dans un cache QCache protégé par un verrou. S'il manque, le décode hors verrou pour ne
+ * pas bloquer les autres threads, puis l'ajoute. Deux threads peuvent décoder le même bloc en même temps, sans
+ * conséquence sur le résultat. QCache évince seul les blocs les plus anciens.
+ *
+ * @param level niveau de résolution
+ * @param index indice du bloc
+ * @return les octets du bloc, ou un tableau vide en cas d'échec
+ */
 TiffFile::Block TiffFile::block(int level, quint32 index) {
     const quint64 key = (quint64(level) << 32) | index;
     {
@@ -356,6 +454,20 @@ TiffFile::Block TiffFile::block(int level, quint32 index) {
     return b;
 }
 
+/**
+ * @brief Lit une fenêtre d'un niveau de résolution.
+ *
+ * @details Parcourt les blocs qui touchent la fenêtre et copie la partie commune, canal par canal. Gère les canaux
+ * entrelacés ou rangés en plans séparés, et remplace les indices d'une image à palette par leurs trois couleurs.
+ *
+ * @param level niveau, 0 pour la pleine résolution
+ * @param x première colonne
+ * @param y première ligne
+ * @param w largeur (pixels)
+ * @param h hauteur (pixels)
+ * @param[out] out valeurs, canaux entrelacés
+ * @return faux si la fenêtre dépasse du niveau ou si la lecture échoue
+ */
 bool TiffFile::read(int level, int x, int y, int w, int h, float* out) {
     if (level < 0 || level >= int(m_ifds.size())) return false;
     const Ifd& d = m_ifds[level];
@@ -388,6 +500,17 @@ bool TiffFile::read(int level, int x, int y, int w, int h, float* out) {
 
 } // namespace
 
+/**
+ * @brief Ouvre un GeoTIFF avec le lecteur intégré.
+ *
+ * @details Crée l'objet, lui donne son chemin et tente l'ouverture. En cas d'échec, l'objet est détruit
+ * automatiquement.
+ *
+ * @param path chemin du fichier
+ * @param o informations complémentaires
+ * @param[out] error raison de l'échec
+ * @return le fichier ouvert, ou un pointeur nul
+ */
 QSharedPointer<RasterFile> openTiff(const QString& path, const RasterOptions& o, QString& error) {
     auto f = QSharedPointer<TiffFile>::create();
     f->path = path;

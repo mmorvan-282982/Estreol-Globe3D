@@ -1,5 +1,4 @@
 build*/
 .vs/
-.qtcreator/
 *.user
 docs/doxygen/

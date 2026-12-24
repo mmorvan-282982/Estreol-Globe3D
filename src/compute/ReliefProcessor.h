@@ -35,11 +35,16 @@ struct HeightEncoding {
     /**
      * @brief Codage Terrain-RGB, l'autre format courant.
      *
+     * @details Rend les coefficients qui reproduisent la formule -10000 + (R·65536 + V·256 + B)·0,1.
+     *
      * @return les coefficients correspondants
      */
     static HeightEncoding terrainRgb() { return {6553.6f, 25.6f, 0.1f, -10000.f}; }
     /**
      * @brief Décode les altitudes d'une tuile.
+     *
+     * @details Parcourt les pixels quatre octets par quatre et applique la combinaison linéaire des trois couleurs
+     * ; l'alpha est ignoré.
      *
      * @param pixels pixels RGBA
      * @return une altitude (m) par pixel
@@ -66,11 +71,16 @@ public:
     /**
      * @brief Indique si une carte CUDA est utilisable.
      *
+     * @details Rend le résultat de la détection faite dans le constructeur.
+     *
      * @return vrai si elle a été détectée au démarrage
      */
     bool hasCuda() const { return m_cudaPresent; }
     /**
      * @brief Active ou désactive CUDA ; sans effet s'il est absent.
+     *
+     * @details Écrit un entier atomique, lu par les threads de calcul au début de chaque tuile. La demande est
+     * ignorée si aucune carte n'a été détectée.
      *
      * @param on vrai pour calculer sur le GPU
      */
@@ -89,6 +99,9 @@ public:
 
     /**
      * @brief Réglages du sondage d'horizon.
+     *
+     * @details Rend des constantes choisies comme compromis entre qualité et temps de calcul : 192 lectures par
+     * pixel.
      *
      * @return 16 azimuts, 12 échantillons, portée de 40 pixels
      */

@@ -9,6 +9,10 @@
 /**
  * @brief Curseur horizontal à valeurs réelles.
  *
+ * @details Un QSlider ne gère que des entiers : la plage réelle est donc découpée en 1000 pas. Chaque changement
+ * est reconverti en valeur réelle avant d'appeler la fonction. La valeur initiale est posée avant la connexion,
+ * pour ne pas déclencher d'appel.
+ *
  * @param lo valeur minimale
  * @param hi valeur maximale
  * @param value valeur initiale

@@ -13,6 +13,16 @@
 #include <QTimer>
 #include <QUrl>
 
+/**
+ * @brief Construit le chargeur.
+ *
+ * @details Installe un cache disque de 2 Go pour les téléchargements et fixe la taille du pool de threads, en
+ * laissant deux cœurs au rendu et à l'interface.
+ *
+ * @param relief moteur de calcul du relief ; doit survivre à cet objet
+ * @param sink fonction recevant les tuiles, depuis un thread quelconque
+ * @param parent objet parent
+ */
 TileFetcher::TileFetcher(gf::ReliefProcessor& relief, std::function<void(gf::TilePayload&&)> sink, QObject* parent)
     : QObject(parent), m_relief(relief), m_sink(std::move(sink)) {
     auto* cache = new QNetworkDiskCache(&m_net);
@@ -22,6 +32,12 @@ TileFetcher::TileFetcher(gf::ReliefProcessor& relief, std::function<void(gf::Til
     m_pool.setMaxThreadCount(qMax(2, QThread::idealThreadCount() - 2));
 }
 
+/**
+ * @brief Attend la fin des threads de décodage.
+ *
+ * @details Coupe les signaux des requêtes en cours, vide la file du pool, puis attend les tâches commencées. Aucun
+ * thread ne peut donc utiliser l'objet après sa destruction.
+ */
 TileFetcher::~TileFetcher() {
     // Aucun thread ne doit survivre à l'objet ni au moteur.
     const auto replies = m_net.findChildren<QNetworkReply*>();
@@ -30,14 +46,32 @@ TileFetcher::~TileFetcher() {
     m_pool.waitForDone();
 }
 
+/**
+ * @brief Remplace les sources ; les réponses en route sont ignorées.
+ *
+ * @details Incrémente un numéro de génération, qui rend caduques les réponses en route, puis attend la fin des
+ * décodages avant de changer la liste.
+ *
+ * @param sources nouvelles couches
+ */
 void TileFetcher::setSources(const QList<LayerSource>& sources) {
     ++m_generation;
     m_pool.clear();
     m_pool.waitForDone();
     m_inFlight.clear();
+    m_failures.clear();
     m_sources = sources;
 }
 
+/**
+ * @brief Lance les premières tuiles de la liste, dans la limite des téléchargements simultanés.
+ *
+ * @details Parcourt les demandes dans l'ordre et lance celles qui ne sont pas déjà en cours, jusqu'à la limite.
+ * Rappelée à chaque image, elle n'a pas besoin de file d'attente : une tuile devenue inutile n'est simplement plus
+ * demandée.
+ *
+ * @param wanted tuiles manquantes, par ordre de priorité
+ */
 void TileFetcher::update(const QList<gf::TileKey>& wanted) {
     for (const gf::TileKey& key : wanted) {
         if (int(m_inFlight.size()) >= kMaxInFlight) break;
@@ -47,6 +81,16 @@ void TileFetcher::update(const QList<gf::TileKey>& wanted) {
     }
 }
 
+/**
+ * @brief Lance la production d'une tuile : réseau, calcul procédural ou fichiers locaux.
+ *
+ * @details Une source procédurale ou locale part directement dans le pool de threads. Une source en ligne donne
+ * lieu à une requête, dont l'adresse est formée à partir du modèle, avec le cache disque en priorité. À la
+ * réponse, le décodage est confié au pool. Une tuile absente du serveur est tout de même produite si des fichiers
+ * locaux la couvrent.
+ *
+ * @param key tuile
+ */
 void TileFetcher::start(const gf::TileKey& key) {
     const LayerSource source = m_sources.at(key.source);
     const int generation = m_generation;
@@ -75,8 +119,15 @@ void TileFetcher::start(const gf::TileKey& key) {
     url.replace(QLatin1String("{z}"), QString::number(base.z));
     url.replace(QLatin1String("{x}"), QString::number(base.x));
     url.replace(QLatin1String("{y}"), QString::number(base.y));
+    if (url.contains(QStringLiteral("{bbox}"))) {
+        // WMS : emprise de la tuile en mètres Web Mercator, soit ouest, sud, est, nord.
+        const double half = gf::kPi * gf::kWgsA, size = 2 * half / double(1ll << base.z);
+        const double west = base.x * size - half, north = half - base.y * size;
+        url.replace(QLatin1String("{bbox}"), QStringLiteral("%1,%2,%3,%4").arg(west, 0, 'f', 6).arg(north - size, 0, 'f', 6)
+                                                  .arg(west + size, 0, 'f', 6).arg(north, 0, 'f', 6));
+    }
     QNetworkRequest request{QUrl(url)};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.2 (open source, Qt)"));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.5 (open source, Qt)"));
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
     request.setTransferTimeout(20000);
     QNetworkReply* reply = m_net.get(request);
@@ -104,6 +155,21 @@ void TileFetcher::start(const gf::TileKey& key) {
     });
 }
 
+/**
+ * @brief Assemble une tuile à partir du fond et des fichiers locaux ; exécutée dans le pool de threads.
+ *
+ * @details Pour l'imagerie, rend les pixels du fond ou ceux des fichiers locaux. Pour le relief, décode les
+ * altitudes du fond, les agrandit s'il s'agit d'un ancêtre, empile les reliefs locaux et lance la fusion. S'il n'y
+ * a rien de plus fin que l'ancêtre déjà affiché, la tuile est déclarée absente pour ne pas être redemandée.
+ *
+ * @param source couche concernée
+ * @param relief moteur de calcul du relief
+ * @param base tuile dont provient le fond, éventuellement un ancêtre
+ * @param rgba pixels du fond, vides s'il est absent
+ * @param width largeur du fond (pixels)
+ * @param height hauteur du fond (pixels)
+ * @param[in,out] out tuile à compléter ; sa clé est déjà renseignée
+ */
 void TileFetcher::assemble(const LayerSource& source, gf::ReliefProcessor& relief, const gf::TileId& base,
                            QByteArray&& rgba, int width, int height, gf::TilePayload& out) {
     const gf::TileId id = out.key.id;
@@ -113,6 +179,11 @@ void TileFetcher::assemble(const LayerSource& source, gf::ReliefProcessor& relie
             width = height = 256;
             // Emprise rectangulaire, mais rien à afficher ici : inutile de redemander.
             out.permanentFailure = rgba.isEmpty();
+        }
+        if (source.blackIsTransparent) {
+            uchar* p = reinterpret_cast<uchar*>(rgba.data());
+            for (qsizetype i = 0; i + 3 < rgba.size(); i += 4)
+                if (p[i] + p[i + 1] + p[i + 2] < 12) p[i + 3] = 0;
         }
         out.ok = !rgba.isEmpty();
         out.width = width;
@@ -134,24 +205,64 @@ void TileFetcher::assemble(const LayerSource& source, gf::ReliefProcessor& relie
     out.ok = relief.process(stack, id, out);
 }
 
+/**
+ * @brief Remet une tuile au moteur, depuis un thread de travail.
+ *
+ * @details Remet la tuile au moteur, puis poste un évènement au thread de l'interface pour la retirer des tuiles
+ * en cours et demander un affichage.
+ *
+ * @param payload tuile produite
+ * @param generation catalogue pour lequel elle a été lancée
+ */
 void TileFetcher::deliver(gf::TilePayload&& payload, int generation) {
     // setSources() attend la fin des threads avant de changer de catalogue :
     // une tuile remise ici appartient donc toujours au catalogue courant.
     const gf::TileKey key = payload.key;
+    const bool ok = payload.ok, failed = !payload.ok && !payload.permanentFailure;
     m_sink(std::move(payload));
-    QMetaObject::invokeMethod(this, [this, key, generation] {
-        if (generation == m_generation) m_inFlight.remove(key);
+    QMetaObject::invokeMethod(this, [this, key, generation, ok, failed] {
+        if (generation == m_generation) {
+            m_inFlight.remove(key);
+            if (ok || failed) report(key.source, ok);
+        }
         emit tileReady();
     }, Qt::QueuedConnection);
 }
 
+/**
+ * @brief Signale l'échec d'une tuile.
+ *
+ * @details Remet au moteur une tuile vide marquée en échec. Si l'échec est temporaire, programme un affichage 16
+ * secondes plus tard, quand le moteur acceptera un nouvel essai.
+ *
+ * @param key tuile
+ * @param permanent vrai s'il est inutile de réessayer
+ */
 void TileFetcher::fail(const gf::TileKey& key, bool permanent) {
     gf::TilePayload p;
     p.key = key;
     p.permanentFailure = permanent;
     m_sink(std::move(p));
     m_inFlight.remove(key);
+    if (!permanent) report(key.source, false);
     emit tileReady();
     // Réveille l'affichage quand le moteur acceptera un nouvel essai.
     if (!permanent) QTimer::singleShot(16000, this, &TileFetcher::tileReady);
+}
+
+/**
+ * @brief Suit la santé d'une source et signale ses changements d'état.
+ *
+ * @details Compte les échecs consécutifs. Au quatrième, la source est déclarée injoignable ; la première tuile reçue
+ * ensuite la rétablit. Une tuile absente du serveur n'est pas un échec, et un incident isolé ne déclenche rien.
+ *
+ * @param source indice de la couche
+ * @param ok vrai si une tuile vient d'être reçue
+ */
+void TileFetcher::report(int source, bool ok) {
+    constexpr int kLimit = 4;
+    int& count = m_failures[source];
+    const bool wasDown = count >= kLimit;
+    count = ok ? 0 : count + 1;
+    if (wasDown != (count >= kLimit)) emit sourceStatus(source, wasDown);
 }
