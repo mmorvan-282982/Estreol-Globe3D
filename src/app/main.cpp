@@ -40,25 +40,24 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QApplication::setOrganizationName(QStringLiteral("GlobeFusion"));
     QApplication::setApplicationName(QStringLiteral("GlobeFusion"));
-    QApplication::setApplicationVersion(QStringLiteral("0.6.3"));
+    QApplication::setApplicationVersion(QStringLiteral("0.6.4"));
 
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.addVersionOption();
-    const QCommandLineOption offline(QStringLiteral("offline"), QStringLiteral("Planète procédurale, sans réseau."));
+    const QCommandLineOption offline(QStringLiteral("offline"), QStringLiteral("Coche la planète procédurale au départ ; les couches en ligne restent disponibles."));
     const QCommandLineOption catalog(QStringLiteral("catalog"), QStringLiteral("Catalogue de couches JSON."), QStringLiteral("fichier"));
     const QCommandLineOption settings(QStringLiteral("worldwind"), QStringLiteral("Réglages au format worldwind.xml."), QStringLiteral("fichier"));
     parser.addOptions({offline, catalog, settings});
     parser.process(app);
 
     const QString data = QCoreApplication::applicationDirPath() + QStringLiteral("/data/");
-    QString path = data + (parser.isSet(offline) ? QStringLiteral("offline.json") : QStringLiteral("worldwind.json"));
-    if (parser.isSet(catalog)) path = parser.value(catalog);
+    const QString path = parser.isSet(catalog) ? parser.value(catalog) : data + QStringLiteral("worldwind.json");
     gf::WorldWindConfig config;
     QString error;
     if (!config.load(parser.isSet(settings) ? parser.value(settings) : data + QStringLiteral("worldwind.xml"), error))
         qWarning().noquote() << error << "; réglages par défaut";
-    MainWindow window(path, config);
+    MainWindow window(path, config, parser.isSet(offline));
     window.show();
     return QApplication::exec();
 }

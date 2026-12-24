@@ -19,16 +19,18 @@ public:
      *
      * @param catalogPath chemin du catalogue
      * @param config réglages de départ
+     * @param procedural vrai pour cocher la planète procédurale au lieu des données en ligne
      */
-    MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config);
+    MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool procedural);
 
 private:
     /**
      * @brief Charge un catalogue et affiche les erreurs éventuelles.
      *
      * @param path chemin du catalogue
+     * @param procedural vrai pour cocher la planète procédurale au lieu des données en ligne
      */
-    void openCatalog(const QString& path);
+    void openCatalog(const QString& path, bool procedural = false);
     /**
      * @brief Demande des fichiers à l'utilisateur, les ajoute et cadre la vue dessus.
      *

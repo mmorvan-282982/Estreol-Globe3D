@@ -157,7 +157,7 @@ void GlobeWidget::setRelief(int layer) {
  * @brief Réagit à la panne ou au retour d'une source.
  *
  * @details Transmet l'information au panneau. Si la source en panne est le relief affiché, passe au premier autre relief
- * qui n'est pas lui-même en panne, pour ne pas laisser un globe lisse. Le relief d'origine n'est pas rétabli de lui-même
+ * qui n'est pas lui-même en panne, pour ne pas laisser un globe lisse. Le relief procédural est exclu : il est inventé. Le relief d'origine n'est pas rétabli de lui-même
  * s'il revient : l'utilisateur garde le choix.
  *
  * @param layer indice de la couche
@@ -171,7 +171,7 @@ void GlobeWidget::watchSource(int layer, bool available) {
     const gf::LayerDesc& lost = m_sources.at(layer).desc;
     if (lost.type != gf::LayerType::Elevation || !lost.visible) return;
     for (int i = 0; i < int(m_sources.size()); ++i)
-        if (m_sources.at(i).desc.type == gf::LayerType::Elevation && !m_down.contains(i)) { setRelief(i); return; }
+        if (m_sources.at(i).desc.type == gf::LayerType::Elevation && !m_down.contains(i) && !m_sources.at(i).isProcedural()) { setRelief(i); return; }
 }
 
 /**

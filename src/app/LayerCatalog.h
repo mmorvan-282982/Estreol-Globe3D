@@ -10,6 +10,14 @@
 
 /** @brief Couche et origine de ses données. */
 struct LayerSource {
+    /**
+     * @brief Indique une couche calculée, sans fichier ni réseau.
+     *
+     * @details Reconnaît le préfixe d'adresse réservé à la planète procédurale.
+     *
+     * @return vrai pour une couche procédurale
+     */
+    bool isProcedural() const { return url.startsWith(QLatin1String("synthetic://")); }
     /** @brief Description transmise au moteur. */
     gf::LayerDesc desc;
     QString url;            ///< Avec {z} {x} {y} ou {bbox} (WMS), ou synthetic://elevation|imagery|night
@@ -20,6 +28,13 @@ struct LayerSource {
     gf::HeightEncoding encoding;
     QSharedPointer<gf::LocalLayer> local;   ///< Fichiers locaux, en plus ou à la place de l'url
 };
+
+/**
+ * @brief Coche les couches procédurales et décoche les couches en ligne.
+ *
+ * @param[in,out] sources couches du catalogue
+ */
+void showProcedural(QList<LayerSource>& sources);
 
 /**
  * @brief Lit un catalogue JSON.

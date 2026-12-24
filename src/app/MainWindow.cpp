@@ -37,8 +37,9 @@
  *
  * @param catalogPath chemin du catalogue
  * @param config réglages de départ
+ * @param procedural vrai pour cocher la planète procédurale au lieu des données en ligne
  */
-MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config) {
+MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool procedural) {
     setWindowTitle(QStringLiteral("GlobeFusion %1").arg(QCoreApplication::applicationVersion()));
     resize(1500, 900);
     m_globe = new GlobeWidget(this);
@@ -67,6 +68,8 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     addDockWidget(Qt::BottomDockWidgetArea, credits);
 
     QMenu* file = menuBar()->addMenu(tr("&Fichier"));
+    file->addAction(tr("Afficher les données en ligne"), this, [this, catalogPath] { openCatalog(catalogPath); });
+    file->addAction(tr("Afficher la planète procédurale (sans réseau)"), this, [this, catalogPath] { openCatalog(catalogPath, true); });
     file->addAction(tr("Ouvrir un catalogue de couches..."), this, [this] {
         const QString path = QFileDialog::getOpenFileName(this, tr("Catalogue"), QCoreApplication::applicationDirPath() + QStringLiteral("/data"), tr("JSON (*.json)"));
         if (!path.isEmpty()) openCatalog(path);
@@ -100,7 +103,7 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     data->setShortcut(QKeySequence(Qt::Key_D));
     tools->setExpanded(false);   // laisse toute la hauteur aux couches ; touche P pour l'ouvrir
     buildDownloads();
-    openCatalog(catalogPath);
+    openCatalog(catalogPath, procedural);
     if (!QSslSocket::supportsSsl())
         QMessageBox::warning(this, tr("Téléchargement impossible"),
             tr("Qt ne trouve pas son module de connexion sécurisée (HTTPS) : aucune donnée en ligne ne peut être chargée.\n"
@@ -161,18 +164,20 @@ void MainWindow::updateDownloads() {
  * démarrage, le catalogue intégré à l'exécutable prend le relais, pour que la liste ne soit jamais vide.
  *
  * @param path chemin du catalogue
+ * @param procedural vrai pour cocher la planète procédurale au lieu des données en ligne
  */
-void MainWindow::openCatalog(const QString& path) {
+void MainWindow::openCatalog(const QString& path, bool procedural) {
     QString error;
     QStringList warnings;
-    const QList<LayerSource> sources = loadCatalog(path, error, warnings);
+    QList<LayerSource> sources = loadCatalog(path, error, warnings);
     if (!warnings.isEmpty()) QMessageBox::warning(this, tr("Données ignorées"), warnings.mid(0, 10).join(QStringLiteral("\n")));
     if (sources.isEmpty()) {
         QMessageBox::warning(this, tr("Catalogue"), error);
         const QString builtIn = QStringLiteral(":/data/worldwind.json");
-        if (m_globe->sources().isEmpty() && path != builtIn) openCatalog(builtIn);
+        if (m_globe->sources().isEmpty() && path != builtIn) openCatalog(builtIn, procedural);
         return;
     }
+    if (procedural) showProcedural(sources);
     m_globe->setSources(sources);
     m_data->rebuild();
     updateCredits();

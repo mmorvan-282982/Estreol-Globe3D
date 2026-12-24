@@ -117,6 +117,19 @@ QStringList expandFiles(const QJsonValue& value, const QDir& base) {
 }
 
 /**
+ * @brief Coche les couches procédurales et décoche les couches en ligne.
+ *
+ * @details Aucune couche n'est retirée : celles qui demandent le réseau restent dans le panneau et se chargent dès qu'elles
+ * sont cochées. L'eau et les fichiers locaux gardent leur état, car ils ne demandent pas de réseau.
+ *
+ * @param[in,out] sources couches du catalogue
+ */
+void showProcedural(QList<LayerSource>& sources) {
+    for (LayerSource& s : sources)
+        if (!s.url.isEmpty()) s.desc.visible = s.isProcedural();
+}
+
+/**
  * @brief Lit un catalogue JSON.
  *
  * @details Analyse le JSON et contrôle chaque couche : type, niveaux, opacité, mode de fusion et codage. Les

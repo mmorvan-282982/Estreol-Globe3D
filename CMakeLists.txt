@@ -24,7 +24,7 @@ find_package(Qt6 6.5 CONFIG REQUIRED COMPONENTS Core)
 add_library(gf_engine STATIC
   src/core/Quadtree.cpp src/core/Synthetic.cpp
   src/capture/AviWriter.cpp
-  src/data/Codecs.cpp src/data/Tiff.cpp src/data/Raster.cpp src/data/LocalLayer.cpp
+  src/data/Codecs.cpp src/data/Tiff.cpp src/data/Raster.cpp src/data/LocalLayer.cpp src/data/WorldWindConfig.cpp
   src/compute/relief_cpu.c src/compute/ReliefProcessor.cpp
   src/render/GlobeRenderer.cpp)
 target_include_directories(gf_engine PUBLIC src)
