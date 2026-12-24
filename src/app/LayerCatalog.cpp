@@ -34,7 +34,7 @@ int addLocalFiles(QList<LayerSource>& sources, gf::LayerType type, const QString
     int index = -1, imagery = 0;
     for (int i = 0; i < sources.size(); ++i) {
         if (sources.at(i).desc.type == gf::LayerType::Imagery) ++imagery;
-        else if (type == gf::LayerType::Elevation) index = i;
+        else if (type == gf::LayerType::Elevation && index < 0) index = i;
     }
     if (type == gf::LayerType::Imagery && imagery >= gf::GlobeRenderer::kMaxImagery) {
         warnings << QStringLiteral("Au plus %1 couches d'imagerie").arg(gf::GlobeRenderer::kMaxImagery);
@@ -60,12 +60,33 @@ int addLocalFiles(QList<LayerSource>& sources, gf::LayerType type, const QString
         sources.push_back(s);
         index = int(sources.size()) - 1;
     }
-    sources[index].local = local;
-    sources[index].desc.local = local->coverage();
+    // Le relief local complète tous les reliefs mondiaux : il reste présent quand on en change.
+    for (int i = 0; i < int(sources.size()); ++i) {
+        if (i != index && (type != gf::LayerType::Elevation || sources.at(i).desc.type != type)) continue;
+        sources[i].local = local;
+        sources[i].desc.local = local->coverage();
+    }
     return index;
 }
 
 namespace {
+/**
+ * @brief Couche d'eau.
+ *
+ * @details Reprend le nom, l'opacité et l'affichage demandés. La couche ne télécharge rien : son étendue vient du relief,
+ * partout où il est négatif.
+ *
+ * @param desc description lue dans le catalogue, éventuellement vide
+ * @return la source à ajouter
+ */
+LayerSource waterSource(gf::LayerDesc desc) {
+    LayerSource s;
+    s.desc = std::move(desc);
+    if (s.desc.name.isEmpty()) s.desc.name = QStringLiteral("Mers et océans");
+    s.desc.type = gf::LayerType::Water;
+    s.desc.minLevel = s.desc.maxLevel = 0;
+    return s;
+}
 /**
  * @brief Développe des fichiers, dossiers et motifs, par exemple « *.tif ».
  *
@@ -100,12 +121,12 @@ QStringList expandFiles(const QJsonValue& value, const QDir& base) {
  *
  * @details Analyse le JSON et contrôle chaque couche : type, niveaux, opacité, mode de fusion et codage. Les
  * couches locales sont mises de côté et ajoutées à la fin, pour que le relief local trouve la source mondiale sur
- * laquelle se fondre. Une erreur de structure interrompt la lecture ; un fichier local illisible ne donne qu'un
- * avertissement.
+ * laquelle se fondre. Seul un JSON illisible interrompt la lecture : une couche refusée ne donne qu'un
+ * avertissement, sans priver des autres.
  *
  * @param path chemin du catalogue
  * @param[out] error raison de l'échec
- * @param[in,out] warnings reçoit les fichiers locaux ignorés
+ * @param[in,out] warnings reçoit les couches et fichiers ignorés
  * @return les couches, ou une liste vide en cas d'échec
  */
 QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList& warnings) {
@@ -122,12 +143,14 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
     }
     QList<LayerSource> out;
     int imagery = 0, elevation = 0;
+    bool hasWater = false;
     const QJsonArray layers = doc.object().value(QStringLiteral("layers")).toArray();
     const QDir base = QFileInfo(path).absoluteDir();
     QList<QJsonObject> locals;
     for (const QJsonValue& value : layers) {
         const QJsonObject o = value.toObject();
         LayerSource s;
+        const bool water = o.value(QStringLiteral("type")).toString() == QLatin1String("water");
         s.url = o.value(QStringLiteral("url")).toString();
         s.attribution = o.value(QStringLiteral("attribution")).toString();
         s.desc.name = o.value(QStringLiteral("name")).toString();
@@ -153,22 +176,29 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         else if (blend == QLatin1String("night")) s.desc.blend = gf::BlendMode::Night;
         if (o.value(QStringLiteral("encoding")).toString() == QLatin1String("terrain-rgb"))
             s.encoding = gf::HeightEncoding::terrainRgb();
+        if (o.value(QStringLiteral("encoding")).toString() == QLatin1String("bil16")) s.encoding = gf::HeightEncoding::bil16();
         if (s.url.isEmpty() && o.contains(QStringLiteral("files"))) {
             locals.push_back(o);   // traitées après les sources en ligne
             continue;
         }
+        if (water) {   // calculée par les shaders : ni adresse ni fichier
+            if (!hasWater) out.push_back(waterSource(s.desc));
+            hasWater = true;
+            continue;
+        }
         if (s.url.isEmpty()) {
-            error = QStringLiteral("%1 : couche sans « url » ni « files »").arg(path);
-            return {};
+            warnings << QStringLiteral("« %1 » : ni « url » ni « files »").arg(s.desc.name);
+            continue;
         }
         int& count = relief ? elevation : imagery;
-        const int limit = relief ? 1 : gf::GlobeRenderer::kMaxImagery;
+        const int limit = relief ? 20 : gf::GlobeRenderer::kMaxImagery;
         if (++count > limit) {
-            error = QStringLiteral("%1 : au plus 1 couche de relief et %2 d'imagerie").arg(path).arg(gf::GlobeRenderer::kMaxImagery);
-            return {};
+            warnings << QStringLiteral("« %1 » : au plus %2 couches de ce type").arg(s.desc.name).arg(limit);
+            continue;
         }
         out.push_back(s);
     }
+    if (!hasWater) out.push_back(waterSource({}));   // proposée avec tous les catalogues, au-dessus des images
     for (const QJsonObject& o : std::as_const(locals)) {
         const bool relief = o.value(QStringLiteral("type")).toString() == QLatin1String("elevation");
         gf::RasterOptions options;

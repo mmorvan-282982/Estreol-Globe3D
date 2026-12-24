@@ -7,6 +7,9 @@
 #include "core/Synthetic.h"
 #include "Check.h"
 #include "app/ColumnLayout.h"
+#include "data/WorldWindConfig.h"
+#include <QFile>
+#include <QTemporaryDir>
 #include <QSet>
 
 using namespace gf;
@@ -64,6 +67,80 @@ int main() {
         CHECK(qFabs(a - az * kDeg) < 1e-9 && qFabs(e - el * kDeg) < 1e-9);
     }
     CHECK(lightDirection(0, 0, 0, 0).z > 0.999999 && lightDirection(0, 0, kPi / 2, 0).y > 0.999999);
+
+    // Orientation libre : la caméra ne bouge pas, la molette suit le regard, la vue ne penche jamais.
+    {
+        const Camera::Ground hills = [](double la, double lo) { return 800.0 + 600.0 * qSin(la * 900) * qCos(lo * 700); };
+        for (const double start : {500.0, 2.0e4, 5.0e6}) {
+            Camera c;
+            c.range = start;
+            c.tilt = 0.5;
+            c.targetHeight = hills(c.lat, c.lon);
+            const Vec3d eye = c.frame(1).position;
+            bool sky = false, ground = false;
+            for (int i = 0; i < 400; ++i) {
+                const CameraFrame before = c.frame(1);
+                const double yaw = 0.02 * qSin(i * 0.13), pitch = i < 100 ? 0.02 : i < 200 ? -0.02 : 0.015 * qSin(i * 0.05);
+                c.turn(yaw, pitch, hills);
+                const CameraFrame f = c.frame(1);
+                CHECK(length(f.position - eye) < 0.01 + start * 5e-6);   // moins d'un centième de pixel
+                CHECK(length(f.forward - before.forward) < 0.05);   // aucun saut quand la description change
+                const Geodetic g = toGeodetic(f.position);
+                CHECK(qFabs(dot(f.right, geodeticUp(g.lat, g.lon))) < 5e-3);
+                (c.look > 0 ? sky : ground) = true;
+            }
+            CHECK(sky && ground);
+            // Vers le ciel : on monte dans la direction du regard ; un cran arrière fait reculer.
+            while (c.look < 1.9) c.turn(0, 0.05, hills);
+            CameraFrame a = c.frame(1);
+            c.zoom(1, hills);
+            CameraFrame b = c.frame(1);
+            CHECK(length(normalize(b.position - a.position) - a.forward) < 1e-3 && length(b.forward - a.forward) < 1e-6);
+            // Vers le sol : on s'approche du point visé sans jamais traverser le terrain.
+            while (c.look > 0 || c.tilt > 1.0) c.turn(0, -0.05, hills);
+            a = c.frame(1);
+            for (int i = 0; i < 200; ++i) c.zoom(1, hills);
+            b = c.frame(1);
+            const Geodetic g = toGeodetic(b.position);
+            CHECK(length(normalize(b.position - a.position) - a.forward) < 1e-3 && g.h > hills(g.lat, g.lon));
+            // Presque à l'horizon : beaucoup de crans, toujours au-dessus du sol.
+            while (c.look < 1.55) c.turn(0, 0.02, hills);
+            for (int i = 0; i < 60; ++i) {
+                c.zoom(i % 7 == 6 ? -1 : 1, hills);
+                const Geodetic p = toGeodetic(c.frame(1).position);
+                CHECK(p.h > hills(p.lat, p.lon) + 1.0);
+            }
+        }
+    }
+
+    // Altitudes brutes 16 bits : signe, absence de donnée, réponse qui n'est pas une tuile.
+    const QList<float> raw = HeightEncoding::bil16().decode(QByteArray("\xe8\x03\xff\xff\x00\x80\x18\xfc", 8));
+    CHECK(raw == QList<float>({1000.f, -1.f, 0.f, -1000.f}));
+    CHECK(HeightEncoding::rawSide(256 * 256 * 2) == 256 && HeightEncoding::rawSide(8) == 2);
+    CHECK(HeightEncoding::rawSide(731) == 0 && HeightEncoding::rawSide(0) == 0);
+
+    // worldwind.xml : valeurs lues, valeur absurde ignorée, commentaire ignoré, document refusé.
+    {
+        QTemporaryDir dir;
+        auto load = [&](const char* body, WorldWindConfig& c) {
+            const QString path = dir.filePath(QStringLiteral("w.xml"));
+            QFile f(path);
+            CHECK(f.open(QIODevice::WriteOnly) && f.write(QByteArray(body)) > 0);
+            f.close();
+            QString error;
+            return c.load(path, error);
+        };
+        WorldWindConfig c;
+        CHECK(load("<?xml version=\"1.0\"?><WorldWindConfiguration version=\"1\"><LayerList href=\"a/b.xml\"/>"
+                   "<Property name=\"gov.nasa.worldwind.avkey.InitialLatitude\"\n value=\"-12.5\"/>"
+                   "<Property name=\"x.InitialAltitude\" value=\"2e6\"/><Property name=\"x.VerticalExaggeration\" value=\"abc\"/>"
+                   "<Property name=\"x.OfflineMode\" value=\"true\"/><!--<Property name=\"x.UrlProxyHost\" value=\"1.2.3.4\"/>-->"
+                   "</WorldWindConfiguration>", c));
+        CHECK(c.latitude == -12.5 && c.altitude == 2e6 && c.exaggeration == 1 && c.offline && !c.hasLongitude);
+        CHECK(c.layerList == QStringLiteral("a/b.xml") && c.proxyHost.isEmpty());
+        WorldWindConfig d;
+        CHECK(!load("<WorldWindConfiguration><Property", d) && !load("<autre/>", d) && d.latitude == 38);
+    }
 
     // Colonne de panneaux : place suffisante, partage, petit panneau préservé, panneau replié, vue minuscule.
     CHECK(shareHeight(1000, {400, 300}) == QList<int>({400, 300}));

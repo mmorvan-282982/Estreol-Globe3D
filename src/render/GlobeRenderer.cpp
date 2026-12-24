@@ -119,7 +119,8 @@ unsigned GlobeRenderer::compile(unsigned type, const QString& file, QString& err
 /**
  * @brief Compile et lie tous les programmes.
  *
- * @details Compile puis lie les quatre programmes : terrain, composition, transmittance et ombre. Au premier
+ * @details Compile puis lie les programmes : terrain, composition, transmittance, ombre et les trois étapes de
+ * la houle. Au premier
  * échec, détruit tout ce qui a été créé pour ne rien laisser à moitié prêt.
  *
  * @param[out] out tableau de @c kPrograms programmes
@@ -152,7 +153,10 @@ bool GlobeRenderer::buildPrograms(Program* out, QString& error) {
     const bool ok = link({{glc::VERTEX_SHADER, "terrain.vert"}, {glc::FRAGMENT_SHADER, "terrain.frag"}}, out[0]) &&
                     link({{glc::VERTEX_SHADER, "fullscreen.vert"}, {glc::FRAGMENT_SHADER, "composite.frag"}}, out[1]) &&
                     link({{glc::COMPUTE_SHADER, "transmittance.comp"}}, out[2]) &&
-                    link({{glc::VERTEX_SHADER, "terrain.vert"}, {glc::FRAGMENT_SHADER, "shadow.frag"}}, out[3]);
+                    link({{glc::VERTEX_SHADER, "terrain.vert"}, {glc::FRAGMENT_SHADER, "shadow.frag"}}, out[3]) &&
+                    link({{glc::COMPUTE_SHADER, "ocean_spectrum.comp"}}, out[4]) &&
+                    link({{glc::COMPUTE_SHADER, "ocean_fft.comp"}}, out[5]) &&
+                    link({{glc::COMPUTE_SHADER, "ocean_maps.comp"}}, out[6]);
     if (!ok)
         for (int i = 0; i < kPrograms; ++i)
             if (out[i].id) { gl.DeleteProgram(out[i].id); out[i].id = 0; }
@@ -177,6 +181,7 @@ bool GlobeRenderer::reloadShaders(QString& error) {
         m_programs[i] = std::move(fresh[i]);
     }
     computeTransmittance();
+    m_oceanTime = -1;
     return true;
 }
 
@@ -238,10 +243,16 @@ bool GlobeRenderer::init(GlApi::Loader loader, const QString& shaderDir, QString
         error = QStringLiteral("OpenGL 4.6 requis, contexte obtenu : %1.%2").arg(major).arg(minor);
         return false;
     }
+    int units = 0;
+    gl.GetIntegerv(glc::MAX_TEXTURE_IMAGE_UNITS, &units);
+    if (units < 4 + kPools + 2) {
+        error = QStringLiteral("La carte doit lire %1 textures par shader, elle en offre %2").arg(4 + kPools + 2).arg(units);
+        return false;
+    }
     m_shaderDir = shaderDir;
     m_layerNames.clear();
     for (int i = 0; i < kMaxImagery; ++i)
-        for (const char* name : {"uLayer", "uLayerUv", "uLayerInfo"}) m_layerNames.append(QStringLiteral("%1[%2]").arg(QString::fromLatin1(name)).arg(i).toLatin1());
+        for (const char* name : {"uLayerTile", "uLayerUv", "uLayerInfo"}) m_layerNames.append(QStringLiteral("%1[%2]").arg(QString::fromLatin1(name)).arg(i).toLatin1());
 
     // Grille + jupes : la topologie est commune à toutes les tuiles.
     const int n = kGrid + 1;
@@ -307,6 +318,20 @@ bool GlobeRenderer::init(GlApi::Loader loader, const QString& shaderDir, QString
         gl.NamedFramebufferDrawBuffer(m_shadowFbo[i], glc::NONE);
         gl.NamedFramebufferReadBuffer(m_shadowFbo[i], glc::NONE);
     }
+
+    // Houle : la répétition des bords est le mode par défaut des textures.
+    auto ocean = [&](unsigned fmt, int levels) {
+        unsigned t = 0;
+        gl.CreateTextures(glc::TEXTURE_2D_ARRAY, 1, &t);
+        gl.TextureStorage3D(t, levels, fmt, kOceanSize, kOceanSize, 3);
+        gl.TextureParameteri(t, glc::TEXTURE_MAG_FILTER, int(glc::LINEAR));
+        gl.TextureParameteri(t, glc::TEXTURE_MIN_FILTER, int(levels > 1 ? glc::LINEAR_MIPMAP_LINEAR : glc::LINEAR));
+        if (levels > 1) gl.TextureParameterf(t, glc::TEXTURE_MAX_ANISOTROPY, 8.f);
+        return t;
+    };
+    m_oceanField = ocean(glc::RGBA32F, 1);
+    m_oceanWaves = ocean(glc::RGBA16F, kOceanLevels);
+    m_oceanMoments = ocean(glc::RGBA16F, kOceanLevels);
     return reloadShaders(error);
 }
 
@@ -343,8 +368,13 @@ void GlobeRenderer::shutdown() {
     }
     m_copyCount = 0;
     gl.DeleteFramebuffers(kCascades, m_shadowFbo);
-    for (unsigned* t : {&m_lut, &m_flatHeight, &m_flatDerived, &m_colorTex, &m_depthTex, &m_shadowTex})
+    for (unsigned* t : {&m_lut, &m_flatHeight, &m_flatDerived, &m_colorTex, &m_depthTex, &m_shadowTex,
+                        &m_oceanField, &m_oceanWaves, &m_oceanMoments})
         if (*t) { gl.DeleteTextures(1, t); *t = 0; }
+    for (Pool& p : m_pools) {
+        if (p.tex) gl.DeleteTextures(1, &p.tex);
+        p = {};
+    }
     gl.DeleteFramebuffers(1, &m_fbo);
     gl.DeleteVertexArrays(1, &m_vao);
     gl.DeleteVertexArrays(1, &m_emptyVao);
@@ -365,16 +395,16 @@ void GlobeRenderer::setLayers(QList<LayerDesc> layers) {
     m_wanted.clear();
     { QMutexLocker g(&m_inboxLock); m_inbox.clear(); }
     m_layers = std::move(layers);
-    m_elevation = -1;
+    m_reliefs.clear();
     m_order.clear();
     for (int i = 0; i < int(m_layers.size()); ++i) {
-        if (m_layers[i].type == LayerType::Imagery) m_order.append(i);
-        else if (m_elevation < 0) m_elevation = i;
+        if (m_layers[i].type != LayerType::Elevation) m_order.append(i);
+        else m_reliefs.append(i);
     }
 }
 
 /**
- * @brief Change l'ordre de dessin des couches d'imagerie, sans vider le cache.
+ * @brief Change l'ordre de dessin des images et de l'eau, sans vider le cache.
  *
  * @details L'indice d'une couche identifie ses tuiles en cache et ne change jamais : seul l'ordre de parcours est
  * modifié. Les indices invalides ou répétés sont ignorés, et une couche oubliée est ajoutée au-dessous des autres.
@@ -384,7 +414,7 @@ void GlobeRenderer::setLayers(QList<LayerDesc> layers) {
 void GlobeRenderer::setOrder(const QList<int>& order) {
     QList<int> known;
     for (int i : order)
-        if (i >= 0 && i < int(m_layers.size()) && m_layers[i].type == LayerType::Imagery && !known.contains(i)) known.append(i);
+        if (i >= 0 && i < int(m_layers.size()) && m_layers[i].type != LayerType::Elevation && !known.contains(i)) known.append(i);
     QList<int> missing;
     for (int i : std::as_const(m_order))
         if (!known.contains(i)) missing.append(i);
@@ -422,22 +452,67 @@ bool GlobeRenderer::uploadsPending() {
 /**
  * @brief Libère les textures d'une tuile.
  *
- * @details Supprime les textures existantes et remet leurs identifiants à zéro, ce qui rend un second appel sans
- * effet.
+ * @details Rend la place de l'image à sa réserve et supprime les textures de relief. Les identifiants sont remis à zéro,
+ * ce qui rend un second appel sans effet.
  *
  * @param t tuile en cache
  */
 void GlobeRenderer::freeTexture(Texture& t) {
-    for (unsigned* id : {&t.color, &t.height, &t.derived})
+    if (t.pool >= 0) { m_pools[t.pool].free.append(t.slice); t.pool = -1; }
+    for (unsigned* id : {&t.height, &t.derived})
         if (*id) { gl.DeleteTextures(1, id); *id = 0; }
+}
+
+/**
+ * @brief Réserve une place pour une image.
+ *
+ * @details Un shader ne peut lire que 32 textures sur les cartes courantes, bien moins que 100 couches. Les images sont
+ * donc rangées par taille dans quelques textures en tableau : une couche n'est plus qu'un numéro de réserve et de place.
+ * Cherche une place libre dans une réserve de la bonne taille. À défaut, crée une réserve, au besoin à la place d'une
+ * réserve vide d'une autre taille.
+ *
+ * @param w largeur (pixels)
+ * @param h hauteur (pixels)
+ * @param[out] slice place obtenue
+ * @return l'indice de la réserve, ou -1 si tout est plein
+ */
+int GlobeRenderer::takeSlice(int w, int h, int& slice) {
+    int spare = -1;
+    for (int i = 0; i < kPools; ++i) {
+        Pool& p = m_pools[i];
+        if (p.tex && p.width == w && p.height == h && !p.free.isEmpty()) {
+            slice = p.free.takeLast();
+            return i;
+        }
+        if (!p.tex) { if (spare < 0 || m_pools[spare].tex) spare = i; }
+        else if (spare < 0 && p.free.size() == p.capacity) spare = i;
+    }
+    if (spare < 0) return -1;
+    Pool& p = m_pools[spare];
+    if (p.tex) gl.DeleteTextures(1, &p.tex);
+    p = {};
+    p.width = w;
+    p.height = h;
+    while ((qMax(w, h) >> p.levels) > 0) ++p.levels;
+    p.capacity = int(qBound(qint64(4), qint64(128) * 65536 / (qint64(w) * h), qint64(512)));   // environ 45 Mo
+    gl.CreateTextures(glc::TEXTURE_2D_ARRAY, 1, &p.tex);
+    gl.TextureStorage3D(p.tex, p.levels, glc::SRGB8_ALPHA8, w, h, p.capacity);
+    gl.TextureParameteri(p.tex, glc::TEXTURE_WRAP_S, int(glc::CLAMP_TO_EDGE));
+    gl.TextureParameteri(p.tex, glc::TEXTURE_WRAP_T, int(glc::CLAMP_TO_EDGE));
+    gl.TextureParameteri(p.tex, glc::TEXTURE_MAG_FILTER, int(glc::LINEAR));
+    gl.TextureParameteri(p.tex, glc::TEXTURE_MIN_FILTER, int(p.levels > 1 ? glc::LINEAR_MIPMAP_LINEAR : glc::LINEAR));
+    if (p.levels > 1) gl.TextureParameterf(p.tex, glc::TEXTURE_MAX_ANISOTROPY, 8.f);
+    for (int k = p.capacity; k-- > 0;) p.free.append(k);
+    slice = p.free.takeLast();
+    return spare;
 }
 
 /**
  * @brief Transfère une tuile vers le GPU, ou note son échec.
  *
  * @details Ignore une tuile déjà chargée ou d'une source disparue. Pour un échec, note s'il est définitif ou la
- * date du prochain essai. Sinon, crée une texture couleur, ou deux textures pour un relief : altitudes, et
- * grandeurs dérivées. Les textures filtrées reçoivent leurs niveaux réduits et le filtrage anisotrope.
+ * date du prochain essai. Sinon, range l'image dans une réserve, ou crée deux textures pour un relief :
+ * altitudes, et grandeurs dérivées. Les textures filtrées reçoivent leurs niveaux réduits et le filtrage anisotrope.
  *
  * @param p tuile reçue
  */
@@ -477,7 +552,25 @@ void GlobeRenderer::upload(TilePayload& p) {
         t.lo = p.minHeight;
         t.hi = p.maxHeight;
     } else {
-        t.color = make(glc::SRGB8_ALPHA8, levels, glc::RGBA, glc::UNSIGNED_BYTE, p.rgba.constData());
+        t.pool = takeSlice(p.width, p.height, t.slice);
+        if (t.pool < 0) {   // tout est occupé par les images affichées : nouvel essai plus tard
+            t.failed = true;
+            t.permanent = false;
+            t.retryAt = m_time + kRetryDelay;
+            return;
+        }
+        const Pool& pool = m_pools[t.pool];
+        gl.TextureSubImage3D(pool.tex, 0, 0, 0, t.slice, p.width, p.height, 1, glc::RGBA, glc::UNSIGNED_BYTE, p.rgba.constData());
+        if (pool.levels > 1) {
+            // Une vue sur cette seule place évite de recalculer les niveaux réduits de toute la réserve.
+            unsigned view = 0;
+            gl.GenTextures(1, &view);
+            gl.TextureView(view, glc::TEXTURE_2D, pool.tex, glc::SRGB8_ALPHA8, 0, unsigned(pool.levels), unsigned(t.slice), 1);
+            gl.GenerateTextureMipmap(view);
+            gl.DeleteTextures(1, &view);
+        }
+        t.opaque = true;
+        for (qsizetype i = 3; i < p.rgba.size() && t.opaque; i += 4) t.opaque = uchar(p.rgba.constData()[i]) == 255;
     }
     t.width = p.width;
     t.heightPx = p.height;
@@ -791,6 +884,110 @@ void GlobeRenderer::bindHeights(Program& p, const TileId& tile) {
     set(p, "uHasElevation", e ? 1 : 0);
 }
 
+/** @brief Côtés nominaux (m) des trois océans simulés, repris de ocean_common.glsl. */
+static constexpr double kOceanPatch[3] = {1600.0, 173.0, 23.0};
+/** @brief Côté nominal (m) du motif des rafales. */
+constexpr double kGustPatch = 150000.0;
+
+/**
+ * @brief Couche d'eau à dessiner.
+ *
+ * @details Cherche la première couche d'eau visible. Sans relief, la mer n'est pas connue et l'eau n'est pas dessinée.
+ *
+ * @return son indice, ou -1 si elle est absente ou masquée
+ */
+int GlobeRenderer::waterLayer() const {
+    if (reliefLayer() < 0) return -1;
+    for (int i : m_order)
+        if (m_layers[i].type == LayerType::Water && m_layers[i].active()) return i;
+    return -1;
+}
+
+/**
+ * @brief Images utiles pour une tuile, sans celles qui sont entièrement cachées.
+ *
+ * @details Parcourt les couches de haut en bas. Dès qu'une image chargée couvre toute la tuile sans transparence, ce qui
+ * se trouve dessous est ignoré, sauf les lumières nocturnes, qui s'ajoutent toujours. Le coût dépend donc des images
+ * visibles et non du nombre de couches cochées.
+ *
+ * @param id tuile
+ * @param water indice de la couche d'eau, ou -1
+ * @param[out] slot nombre d'images situées sous l'eau, -1 si l'eau est absente ou cachée
+ * @param[out] missing couches utiles, chargées ou non
+ * @return les images, de la première dessinée à la dernière
+ */
+QList<GlobeRenderer::Drape> GlobeRenderer::drapes(const TileId& id, int water, int& slot, QList<int>* missing) {
+    QList<Drape> out;
+    int above = -1;
+    bool covered = false;
+    for (qsizetype i = m_order.size(); i-- > 0;) {
+        const int s = m_order.at(i);
+        const LayerDesc& l = m_layers[s];
+        if (!l.active() || (covered && l.blend != BlendMode::Night)) continue;
+        if (l.type == LayerType::Water) {
+            if (s == water && !covered) above = int(out.size());
+            continue;
+        }
+        if (missing) missing->append(s);
+        TileId source;
+        const Texture* t = best(s, id, l.servedLevel(id), source);
+        if (!t || out.size() == kMaxImagery) continue;
+        out.append({s, t, source});
+        covered |= t->opaque && l.blend == BlendMode::Normal && l.opacity >= 1 && l.heightMin <= -20000 && l.heightMax >= 20000;
+    }
+    std::reverse(out.begin(), out.end());
+    slot = above < 0 ? -1 : int(out.size()) - above;
+    return out;
+}
+
+/**
+ * @brief Calcule la houle de l'image en cours.
+ *
+ * @details Trois shaders de calcul se suivent : le spectre des vagues à l'instant courant, sa transformée de Fourier
+ * inverse par lignes puis par colonnes, et les textures lues par le terrain. Leurs niveaux réduits sont ensuite
+ * recalculés. Rien n'est fait si ni l'heure ni les réglages n'ont changé. Le seuil d'écume est réglé pour que la part de
+ * mer blanchie suive le vent, selon la loi de Monahan et O'Muircheartaigh.
+ */
+void GlobeRenderer::simulateOcean() {
+    const double time = std::fmod(m_time, 3600.0);
+    const bool changed = m_oceanKey[0] != settings.waveHeight || m_oceanKey[1] != settings.windDirection || m_oceanTime < 0;
+    if (!changed && time == m_oceanTime) return;
+    const double step = changed ? 1e3 : qBound(0.0, std::fmod(time - m_oceanTime + 3600.0, 3600.0), 1e3);
+    m_oceanTime = time;
+    m_oceanKey[0] = settings.waveHeight;
+    m_oceanKey[1] = settings.windDirection;
+
+    // Vent équivalent, part de mer couverte d'écume, puis seuil d'une loi normale qui laisse passer cette part.
+    const double wind = qSqrt(qMax(0.03, double(settings.waveHeight)) * 9.81 / 0.21);
+    const double cover = qBound(1e-7, 3.84e-6 * qPow(wind, 3.41), 0.2);
+    const double tail = qSqrt(-2.0 * qLn(cover)), z = tail - (2.30753 + 0.27061 * tail) / (1.0 + 0.99229 * tail + 0.04481 * tail * tail);
+    constexpr double kSteepness = 0.12;   // écart type du resserrement dans les deux premiers océans
+
+    gl.UseProgram(m_oceanSpectrum.id);
+    set(m_oceanSpectrum, "uTime", float(time));
+    set(m_oceanSpectrum, "uWaveHeight", settings.waveHeight);
+    // Le vent vient de l'azimut donné ; les vagues avancent à l'opposé.
+    set(m_oceanSpectrum, "uWindAngle", float((270.0 - double(settings.windDirection)) * kDeg));
+    gl.BindImageTexture(0, m_oceanField, 0, 1, 0, glc::READ_WRITE, glc::RGBA32F);
+    gl.DispatchCompute(kOceanSize / 8, kOceanSize / 8, 3);
+    gl.UseProgram(m_oceanFft.id);
+    for (int columns = 0; columns < 2; ++columns) {
+        gl.Barrier(glc::SHADER_IMAGE_ACCESS_BARRIER_BIT);
+        set(m_oceanFft, "uColumns", columns);
+        gl.DispatchCompute(1, kOceanSize, 3);
+    }
+    gl.Barrier(glc::SHADER_IMAGE_ACCESS_BARRIER_BIT);
+    gl.UseProgram(m_oceanMaps.id);
+    set(m_oceanMaps, "uFoamThreshold", float(z * kSteepness));
+    set(m_oceanMaps, "uFoamKeep", float(qExp(-step / 1.5)));
+    gl.BindImageTexture(1, m_oceanWaves, 0, 1, 0, glc::WRITE_ONLY, glc::RGBA16F);
+    gl.BindImageTexture(2, m_oceanMoments, 0, 1, 0, glc::READ_WRITE, glc::RGBA16F);
+    gl.DispatchCompute(kOceanSize / 8, kOceanSize / 8, 3);
+    gl.Barrier(glc::SHADER_IMAGE_ACCESS_BARRIER_BIT | glc::TEXTURE_FETCH_BARRIER_BIT | glc::TEXTURE_UPDATE_BARRIER_BIT);
+    gl.GenerateTextureMipmap(m_oceanWaves);
+    gl.GenerateTextureMipmap(m_oceanMoments);
+}
+
 /**
  * @brief Dessine les cascades d'ombre.
  *
@@ -893,7 +1090,7 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     sp.texelError = settings.texelError;
     int top = 0;
     for (const auto& l : m_layers)
-        if (l.active()) {
+        if (l.active() && l.type != LayerType::Water) {
             if (l.world) top = qMax(top, l.maxLevel);
             for (const Coverage& c : l.local) top = qMax(top, c.maxLevel);
         }
@@ -901,7 +1098,7 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     sp.maxLevelAt = [&](const TileId& id) {
         int z = 0;
         for (const LayerDesc& l : m_layers)
-            if (l.active()) z = qMax(z, l.finestLevel(id) + 1);
+            if (l.active() && l.type != LayerType::Water) z = qMax(z, l.finestLevel(id) + 1);
         return z;
     };
     sp.heights = [&](const TileId& id) {
@@ -911,17 +1108,43 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     };
     const QList<VisibleTile> tiles = selectTiles(sp);
 
+    const int relief = reliefLayer();
     // Demandes : la tuile voulue, plus un ancêtre lointain pour un affichage progressif.
+    const auto ask = [&](int layer, const TileId& id, int coarser) {
+        const LayerDesc& l = m_layers[layer];
+        const int z = l.servedLevel(id);
+        if (z < 0) return;
+        const int fine = l.servedLevel(id.ancestor(qMax(0, z - coarser))) == z - coarser ? z - coarser : z;
+        request(layer, id.ancestor(fine));
+        if (fine > 3 && l.servedLevel(id.ancestor(fine - 3)) == fine - 3) request(layer, id.ancestor(fine - 3));
+    };
     for (int s = 0; s < int(m_layers.size()); ++s) {
         const LayerDesc& l = m_layers[s];
-        if (!l.active() || (l.type == LayerType::Elevation && s != m_elevation)) continue;
-        if (l.servedLevel({0, 0, 0}) == 0) request(s, {0, 0, 0});
+        const bool needed = l.type == LayerType::Imagery || s == relief;
+        if (needed && l.active() && l.servedLevel({0, 0, 0}) == 0) request(s, {0, 0, 0});
+    }
+    if (relief >= 0)
+        for (const auto& t : tiles) ask(relief, t.id, 0);
+    int active = 0;
+    for (const LayerDesc& l : std::as_const(m_layers)) active += l.type == LayerType::Imagery && l.active();
+    // Peu de couches : toutes sont chargées, et changer leur ordre est immédiat. Au-delà, celles qui sont cachées
+    // attendent, et la finesse baisse si les images restantes ne tiennent pas dans le cache.
+    constexpr int kFewLayers = 12, kBudget = 2200;
+    if (active <= kFewLayers) {
+        for (int s : std::as_const(m_order))
+            if (m_layers[s].active() && m_layers[s].type == LayerType::Imagery)
+                for (const auto& t : tiles) ask(s, t.id, 0);
+    } else {
+        QList<TileKey> needed;
         for (const auto& t : tiles) {
-            const int z = l.servedLevel(t.id);
-            if (z < 0) continue;
-            request(s, t.id.ancestor(z));
-            if (z > 3 && l.servedLevel(t.id.ancestor(z - 3)) == z - 3) request(s, t.id.ancestor(z - 3));
+            int slot = 0;
+            QList<int> useful;
+            drapes(t.id, -1, slot, &useful);
+            for (int s : std::as_const(useful)) needed.append(TileKey{s, t.id});
         }
+        int coarser = 0;
+        while ((needed.size() >> (2 * coarser)) > kBudget && coarser < 4) ++coarser;
+        for (const auto& n : std::as_const(needed)) ask(n.source, n.id, coarser);
     }
     std::stable_sort(m_wanted.begin(), m_wanted.end(),
                      [](const TileKey& a, const TileKey& b) { return a.id.z < b.id.z; });
@@ -946,6 +1169,8 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     gl.Enable(glc::DEPTH_TEST);
     gl.DepthMask(1);
     stats = {};
+    const int water = waterLayer();
+    if (water >= 0) simulateOcean();
     renderShadows(cam, sun, sp);
     gl.DepthFunc(glc::GREATER);
     gl.BindFramebuffer(glc::FRAMEBUFFER, m_fbo);
@@ -966,14 +1191,28 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     set(P, "uSlopeOverlay", settings.slopeOverlay);
     set(P, "uContours", settings.contours);
     set(P, "uContourInterval", settings.contourInterval);
-    set(P, "uWater", settings.water ? 1 : 0);
-    set(P, "uTime", float(std::fmod(timeSec, 3600.0)));
+    // Eau. Ses deux textures suivent les réserves d'images : 30 unités en tout, contre 32 sur les cartes courantes.
+    constexpr int kWaveUnit = 4 + kPools;
+    set(P, "uWaves", kWaveUnit);
+    set(P, "uMoments", kWaveUnit + 1);
+    gl.BindTextureUnit(unsigned(kWaveUnit), m_oceanWaves);
+    gl.BindTextureUnit(unsigned(kWaveUnit + 1), m_oceanMoments);
+    set(P, "uWaterOpacity", water >= 0 ? m_layers[water].opacity : 0.f);
+    set(P, "uWaveHeight", settings.waveHeight);
+    set(P, "uFoam", settings.foam);
+    set(P, "uClarity", qMax(1.f, settings.waterClarity));
+    // Mercator dilate les distances vers les pôles : le motif double de taille quand elles ont doublé.
+    const double waveScale = qPow(2.0, qRound(-std::log2(qMax(0.05, qCos(cam.lat)))));
+    set(P, "uWaveScale", float(waveScale));
     set(P, "uHeightTex", 0);
     set(P, "uDerivedTex", 1);
     set(P, "uTransmittance", 2);
     gl.BindTextureUnit(2, m_lut);
 
-    for (int i = 0; i < kMaxImagery; ++i) set(P, m_layerNames[i * 3].constData(), 4 + i);
+    for (int i = 0; i < kPools; ++i) {
+        set(P, QByteArray("uPool[").append(QByteArray::number(i)).append("]").constData(), 4 + i);
+        gl.BindTextureUnit(unsigned(4 + i), m_pools[i].tex);
+    }
 
     static const char* kShadowMat[] = {"uShadowMat[0]", "uShadowMat[1]", "uShadowMat[2]"};
     static const char* kShadowBias[] = {"uShadowBias[0]", "uShadowBias[1]", "uShadowBias[2]"};
@@ -991,24 +1230,32 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
 
     for (const auto& t : tiles) {
         const Mesh& m = meshFor(t.id);
-        TileId src;
         bindHeights(P, t.id);
-        int count = 0;
-        // La dernière de la liste est mélangée en dernier : elle apparaît au-dessus.
-        for (int s : std::as_const(m_order)) {
-            if (count == kMaxImagery) break;
-            const LayerDesc& l = m_layers[s];
-            if (!l.active()) continue;
-            const Texture* x = best(s, t.id, l.servedLevel(t.id), src);
-            if (!x) continue;
-            gl.BindTextureUnit(unsigned(4 + count), x->color);
+        int count = 0, slot = -1;
+        const QList<Drape> images = drapes(t.id, water, slot);
+        for (const Drape& d : images) {
+            const LayerDesc& l = m_layers[d.layer];
             float uv[4];
-            uvTransform(t.id, src, uv);
+            uvTransform(t.id, d.source, uv);
+            gl.ProgramUniform4f(P.id, loc(P, m_layerNames[count * 3].constData()), float(d.texture->pool), float(d.texture->slice), 0.f, 0.f);
             gl.ProgramUniform4f(P.id, loc(P, m_layerNames[count * 3 + 1].constData()), uv[0], uv[1], uv[2], uv[3]);
             gl.ProgramUniform4f(P.id, loc(P, m_layerNames[count * 3 + 2].constData()), l.opacity, float(int(l.blend)), l.heightMin, l.heightMax);
             ++count;
         }
         set(P, "uLayerCount", count);
+        set(P, "uWaterSlot", slot);
+        if (slot >= 0) {
+            // Position de la tuile dans chaque motif, calculée en double : les vagues restent fixées au globe. Le nombre
+            // de motifs autour de la Terre est entier, donc sans raccord au 180e méridien.
+            static const char* kNames[] = {"uWaveOrigin[0]", "uWaveOrigin[1]", "uWaveOrigin[2]", "uWaveOrigin[3]"};
+            const double span = qPow(2.0, -t.id.z);
+            for (int i = 0; i < 4; ++i) {
+                const double patch = i < 3 ? kOceanPatch[i] * waveScale : kGustPatch;
+                const double turns = qMax(1.0, std::floor(2 * kPi * kWgsA / patch / 1024.0 + 0.5) * 1024.0);
+                const double x = t.id.x * span * turns, y = t.id.y * span * turns;
+                set(P, kNames[i], Vec3d{x - std::floor(x), y - std::floor(y), span * turns});
+            }
+        }
         set(P, "uTileOffset", m.center - c.position);
         const double size = metersPerPixel(t.id.z, tileLat(t.id.y + 0.5, t.id.z), 1);
         set(P, "uSkirt", float(size * 0.03));
@@ -1047,7 +1294,7 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     // Remet l'état attendu par le code appelant (Qt).
     gl.BindVertexArray(0);
     gl.UseProgram(0);
-    for (unsigned i = 0; i < unsigned(4 + kMaxImagery); ++i) gl.BindTextureUnit(i, 0);
+    for (unsigned i = 0; i < unsigned(4 + kPools + 2); ++i) gl.BindTextureUnit(i, 0);
     gl.DepthMask(1);
     gl.DepthFunc(glc::LESS);
     gl.ClipControl(glc::LOWER_LEFT, glc::NEGATIVE_ONE_TO_ONE);

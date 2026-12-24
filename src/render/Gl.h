@@ -79,6 +79,9 @@ namespace gf {
     X(void, BindFramebuffer, (unsigned, unsigned)) \
     X(void, ClearNamedFramebufferfv, (unsigned, unsigned, int, const float*)) \
     X(void, TextureStorage3D, (unsigned, int, unsigned, int, int, int)) \
+    X(void, TextureSubImage3D, (unsigned, int, int, int, int, int, int, int, unsigned, unsigned, const void*)) \
+    X(void, GenTextures, (int, unsigned*)) \
+    X(void, TextureView, (unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned)) \
     X(void, NamedFramebufferTextureLayer, (unsigned, unsigned, unsigned, int, int)) \
     X(void, NamedFramebufferDrawBuffer, (unsigned, unsigned)) \
     X(void, NamedFramebufferReadBuffer, (unsigned, unsigned)) \
@@ -134,11 +137,11 @@ enum : unsigned {
     LOWER_LEFT = 0x8CA1, NEGATIVE_ONE_TO_ONE = 0x935E, ZERO_TO_ONE = 0x935F,
     VERTEX_SHADER = 0x8B31, FRAGMENT_SHADER = 0x8B30, COMPUTE_SHADER = 0x91B9,
     COMPILE_STATUS = 0x8B81, LINK_STATUS = 0x8B82,
-    TEXTURE_2D = 0x0DE1, TEXTURE_MIN_FILTER = 0x2801, TEXTURE_MAG_FILTER = 0x2800,
+    TEXTURE_2D = 0x0DE1, MAX_TEXTURE_IMAGE_UNITS = 0x8872, TEXTURE_MIN_FILTER = 0x2801, TEXTURE_MAG_FILTER = 0x2800,
     TEXTURE_WRAP_S = 0x2802, TEXTURE_WRAP_T = 0x2803, CLAMP_TO_EDGE = 0x812F,
     NEAREST = 0x2600, LINEAR = 0x2601, LINEAR_MIPMAP_LINEAR = 0x2703, TEXTURE_MAX_ANISOTROPY = 0x84FE,
     RGBA = 0x1908, RED = 0x1903, SRGB8_ALPHA8 = 0x8C43, R32F = 0x822E, RGBA16F = 0x881A, DEPTH_COMPONENT32F = 0x8CAC,
-    UNPACK_ALIGNMENT = 0x0CF5, PACK_ALIGNMENT = 0x0D05, WRITE_ONLY = 0x88B9,
+    UNPACK_ALIGNMENT = 0x0CF5, PACK_ALIGNMENT = 0x0D05, WRITE_ONLY = 0x88B9, READ_WRITE = 0x88BA, RGBA32F = 0x8814, TEXTURE_UPDATE_BARRIER_BIT = 0x100,
     SHADER_IMAGE_ACCESS_BARRIER_BIT = 0x20, TEXTURE_FETCH_BARRIER_BIT = 0x8,
     FRAMEBUFFER = 0x8D40, COLOR_ATTACHMENT0 = 0x8CE0, DEPTH_ATTACHMENT = 0x8D00,
     FRAMEBUFFER_COMPLETE = 0x8CD5, COLOR = 0x1800, DEPTH = 0x1801,

@@ -127,9 +127,9 @@ void TileFetcher::start(const gf::TileKey& key) {
                                                   .arg(west + size, 0, 'f', 6).arg(north, 0, 'f', 6));
     }
     QNetworkRequest request{QUrl(url)};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.5 (open source, Qt)"));
-    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
-    request.setTransferTimeout(20000);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.6 (open source, Qt)"));
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, m_offline ? QNetworkRequest::AlwaysCache : QNetworkRequest::PreferCache);
+    request.setTransferTimeout(m_timeout);
     QNetworkReply* reply = m_net.get(request);
     connect(reply, &QNetworkReply::finished, this, [this, reply, key, source, base, local, generation] {
         reply->deleteLater();
@@ -139,13 +139,22 @@ void TileFetcher::start(const gf::TileKey& key) {
             bytes = reply->readAll();
         } else {
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            // 404, 400, 403 : la tuile n'existe pas. Le reste est réessayé plus tard.
-            const bool permanent = status == 404 || status == 400 || status == 403;
+            // 404, 400, 403 : la tuile n'existe pas. Le reste est réessayé plus tard. Un service WMS n'a pas de tuiles :
+            // ces codes y signalent un refus, donc une panne de la source.
+            const bool wms = source.url.contains(QStringLiteral("{bbox}"));
+            const bool permanent = !wms && (status == 404 || status == 400 || status == 403);
             if (!permanent || !local) { fail(key, permanent); return; }
         }
         m_pool.start([this, key, bytes, source, base, generation] {
             gf::TilePayload p;
             p.key = key;
+            if (source.encoding.raw16 && source.desc.type == gf::LayerType::Elevation) {
+                // Altitudes brutes ; une réponse d'une autre taille est un message d'erreur du serveur.
+                const int side = gf::HeightEncoding::rawSide(bytes.size());
+                if (side || bytes.isEmpty()) assemble(source, m_relief, base, QByteArray(side ? bytes : QByteArray()), side, side, p);
+                deliver(std::move(p), generation);
+                return;
+            }
             const QImage image = QImage::fromData(bytes).convertToFormat(QImage::Format_RGBA8888);
             QByteArray rgba;
             if (!image.isNull()) rgba = QByteArray(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());

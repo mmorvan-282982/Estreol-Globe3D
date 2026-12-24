@@ -109,6 +109,12 @@ private:
      */
     QWidget* buildShading();
     /**
+     * @brief Construit la section « Eau ».
+     *
+     * @return la section créée
+     */
+    QWidget* buildWater();
+    /**
      * @brief Construit la section « Capture vidéo ».
      *
      * @return la section créée

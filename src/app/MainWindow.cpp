@@ -33,12 +33,14 @@
  * vue, puis charge le catalogue.
  *
  * @param catalogPath chemin du catalogue
+ * @param config réglages de départ
  */
-MainWindow::MainWindow(const QString& catalogPath) {
-    setWindowTitle(QStringLiteral("GlobeFusion"));
+MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config) {
+    setWindowTitle(QStringLiteral("GlobeFusion %1").arg(QCoreApplication::applicationVersion()));
     resize(1500, 900);
     m_globe = new GlobeWidget(this);
     setCentralWidget(m_globe);
+    m_globe->applyConfig(config);   // avant les panneaux, qui lisent les réglages
 
     auto* panel = new QWidget;
     auto* column = new QVBoxLayout(panel);
@@ -81,7 +83,7 @@ MainWindow::MainWindow(const QString& catalogPath) {
         go->addAction(QString::fromUtf8(p.name), this, [this, p] { m_globe->flyTo(p.lat, p.lon, p.range); });
 
     connect(m_globe, &GlobeWidget::statusChanged, this, [this](const QString& t) { statusBar()->showMessage(t); });
-    connect(m_globe, &GlobeWidget::initialized, this, [this](const QString& d) { setWindowTitle(QStringLiteral("GlobeFusion - ") + d); });
+    connect(m_globe, &GlobeWidget::initialized, this, [this](const QString& d) { setWindowTitle(QStringLiteral("GlobeFusion %1 - %2").arg(QCoreApplication::applicationVersion(), d)); });
     connect(m_globe, &GlobeWidget::errorOccurred, this, [this](const QString& m) { QMessageBox::warning(this, tr("Rendu"), m); });
     m_data = new DataPanel(m_globe);
     auto* tools = new ToolPanel(m_globe, m_data);
@@ -100,7 +102,8 @@ MainWindow::MainWindow(const QString& catalogPath) {
  * @brief Charge un catalogue et affiche les erreurs éventuelles.
  *
  * @details Lit le catalogue, affiche les fichiers ignorés, puis reconstruit la liste des couches et transmet les
- * sources à la vue. En cas d'échec, le catalogue précédent reste affiché.
+ * sources à la vue. En cas d'échec, le catalogue précédent reste affiché ; au
+ * démarrage, le catalogue intégré à l'exécutable prend le relais, pour que la liste ne soit jamais vide.
  *
  * @param path chemin du catalogue
  */
@@ -108,9 +111,11 @@ void MainWindow::openCatalog(const QString& path) {
     QString error;
     QStringList warnings;
     const QList<LayerSource> sources = loadCatalog(path, error, warnings);
-    if (!warnings.isEmpty()) QMessageBox::warning(this, tr("Fichiers locaux ignorés"), warnings.mid(0, 10).join(QStringLiteral("\n")));
+    if (!warnings.isEmpty()) QMessageBox::warning(this, tr("Données ignorées"), warnings.mid(0, 10).join(QStringLiteral("\n")));
     if (sources.isEmpty()) {
         QMessageBox::warning(this, tr("Catalogue"), error);
+        const QString builtIn = QStringLiteral(":/data/worldwind.json");
+        if (m_globe->sources().isEmpty() && path != builtIn) openCatalog(builtIn);
         return;
     }
     m_globe->setSources(sources);

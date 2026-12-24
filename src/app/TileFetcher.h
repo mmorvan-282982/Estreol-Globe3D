@@ -33,6 +33,16 @@ public:
      */
     void setSources(const QList<LayerSource>& sources);
     /**
+     * @brief Règle l'accès au réseau.
+     *
+     * @details Mémorise les valeurs, appliquées aux requêtes suivantes. Hors ligne, seules les tuiles déjà présentes dans
+     * le cache disque sont disponibles.
+     *
+     * @param timeout délai sans réponse avant abandon (ms)
+     * @param offline vrai pour n'utiliser que le cache disque
+     */
+    void setNetwork(int timeout, bool offline) { m_timeout = timeout; m_offline = offline; }
+    /**
      * @brief Lance les premières tuiles de la liste, dans la limite des téléchargements simultanés.
      *
      * @param wanted tuiles manquantes, par ordre de priorité
@@ -109,6 +119,8 @@ private:
     QNetworkAccessManager m_net;   ///< Accès réseau et cache disque
     QThreadPool m_pool;   ///< Threads de décodage
     QList<LayerSource> m_sources;   ///< Sources actives
+    int m_timeout = 10000;   ///< Délai sans réponse avant abandon (ms)
+    bool m_offline = false;   ///< Vrai pour n'utiliser que le cache disque
     QHash<int, int> m_failures;   ///< Échecs consécutifs par source
     QSet<gf::TileKey> m_inFlight;   ///< Tuiles en cours
     int m_generation = 0;   ///< Rend caduques les réponses d'un ancien catalogue

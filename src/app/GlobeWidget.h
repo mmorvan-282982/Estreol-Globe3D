@@ -5,6 +5,7 @@
 #pragma once
 #include "TileFetcher.h"
 #include "VideoRecorder.h"
+#include "data/WorldWindConfig.h"
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QOpenGLWidget>
@@ -52,6 +53,18 @@ public:
      * @param visible vrai pour l'afficher
      */
     void setLayerVisible(int layer, bool visible);
+    /**
+     * @brief Choisit le relief affiché.
+     *
+     * @param layer indice d'une couche de relief, ou -1 pour un globe lisse
+     */
+    void setRelief(int layer);
+    /**
+     * @brief Applique les réglages d'un fichier worldwind.xml.
+     *
+     * @param config réglages lus
+     */
+    void applyConfig(const gf::WorldWindConfig& config);
     /**
      * @brief Change l'ordre de dessin des couches d'imagerie.
      *
@@ -172,6 +185,8 @@ signals:
      * @param available vrai si la source répond
      */
     void sourceStatus(int layer, bool available);
+    /** @brief Émis quand le relief affiché change, y compris par remplacement automatique. */
+    void reliefChanged();
     /**
      * @brief Émis en cas d'erreur de rendu.
      *
@@ -213,6 +228,13 @@ private:
     /** @brief Transmet les sources au réseau et au moteur ; contexte OpenGL courant requis. */
     void applySources();
     /**
+     * @brief Réagit à la panne ou au retour d'une source.
+     *
+     * @param layer indice de la couche
+     * @param available vrai si la source répond
+     */
+    void watchSource(int layer, bool available);
+    /**
      * @brief Direction de la lumière pour l'image en cours.
      *
      * @return un vecteur unitaire, en repère terrestre
@@ -231,7 +253,15 @@ private:
     gf::GlobeRenderer m_renderer;   ///< Moteur de rendu
     gf::ReliefProcessor m_relief;   ///< Calcul du relief
     QScopedPointer<TileFetcher> m_fetcher;   ///< Détruit avant le moteur
+    /**
+     * @brief Altitude du sol telle qu'elle est affichée.
+     *
+     * @return une fonction de la latitude et de la longitude (rad)
+     */
+    gf::Camera::Ground ground() const;
+
     gf::Camera m_camera;   ///< Caméra
+    QSet<int> m_down;   ///< Sources injoignables
     QList<int> m_order;   ///< Ordre de dessin des couches d'imagerie
     QList<LayerSource> m_sources;   ///< Sources actives
     gf::Vec3d m_sun;   ///< Direction du Soleil réel

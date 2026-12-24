@@ -67,7 +67,15 @@ int main(int argc, char** argv) {
     const int demBase = layers[0].maxLevel;
     layers[0].local = dem.coverage();
     if (!ortho.isEmpty()) { layers.push_back({QStringLiteral("Ortho"), LayerType::Imagery, BlendMode::Normal, 0, 0}); layers.last().world = false; layers.last().local = ortho.coverage(); }
+    LayerDesc water;
+    water.name = QStringLiteral("Eau");
+    water.type = LayerType::Water;
+    layers.push_back(water);
     r.setLayers(layers);
+    auto option = [](const char* name, float value) { return qgetenv(name).isEmpty() ? value : qgetenv(name).toFloat(); };
+    r.settings.waveHeight = option("GF_VAGUES", 1.5f);
+    r.settings.windDirection = option("GF_VENT", 300.f);
+    r.layers().last().opacity = option("GF_EAU", 1.f);
     ReliefProcessor relief;
     unsigned fbo = 0, tex = 0;
     gl.CreateTextures(glc::TEXTURE_2D, 1, &tex);
@@ -136,7 +144,7 @@ int main(int argc, char** argv) {
         RenderSettings& s = r.settings;
         s.exaggeration = float(at(t, 8)); s.contours = float(at(t, 9)); s.hypsometry = float(at(t, 10)); s.slopeOverlay = float(at(t, 11)); s.contourInterval = 200;
         if (!qgetenv("GF_TEXEL").isEmpty()) s.texelError = qgetenv("GF_TEXEL").toFloat();
-        if (r.layers().size() > 3) r.layers()[3].opacity = float(at(t, 12));
+        if (r.layers()[3].type == LayerType::Imagery) r.layers()[3].opacity = float(at(t, 12));
         const bool first = ground < 0;
         for (int pass = 0; pass < (first ? 80 : 1); ++pass) {
             const double g = qMax(0.0, r.groundHeight(c.lat, c.lon)) * s.exaggeration;
@@ -145,7 +153,10 @@ int main(int argc, char** argv) {
             const Geodetic eye = toGeodetic(c.frame(1).position);
             const double floor = qMax(0.0, r.groundHeight(eye.lat, eye.lon)) * s.exaggeration + 250;
             if (eye.h < floor) { ground += (floor - eye.h) * (first ? 1 : 0.2); c.targetHeight = ground; }
-            r.render(fbo, W, H, c, sun, 20 + t);
+            const double raise = double(option("GF_REGARD", 0.f)) * kDeg;   // relève le regard sans bouger la caméra
+            Camera view = c;
+            if (raise > 0) view.turn(0, raise, [&](double la, double lo) { return qMax(0.0, r.groundHeight(la, lo)) * s.exaggeration; });
+            r.render(fbo, W, H, view, sun, 20 + t);
             const qsizetype todo = loadWanted();
             if (first && !todo && !r.uploadsPending()) break;
         }

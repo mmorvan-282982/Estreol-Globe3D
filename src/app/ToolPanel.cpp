@@ -133,14 +133,14 @@ void LightDial::paintEvent(QPaintEvent*) {
 /**
  * @brief Construit le panneau au-dessus de la vue.
  *
- * @details Assemble les trois sections dans le panneau de base, sous le panneau indiqué. Suit ensuite la fin des enregistrements
+ * @details Assemble les quatre sections dans le panneau de base, sous le panneau indiqué. Suit ensuite la fin des enregistrements
  * et rafraîchit la durée affichée deux fois par seconde.
  *
  * @param globe vue pilotée, qui devient le parent
  * @param above panneau situé juste au-dessus, ou nullptr
  */
 ToolPanel::ToolPanel(GlobeWidget* globe, OverlayPanel* above) : OverlayPanel(globe, above, tr("Outils"), QStringLiteral("panneau/opacite")) {
-    setSections({buildLight(), buildShading(), buildCapture()});
+    setSections({buildLight(), buildShading(), buildWater(), buildCapture()});
     connect(globe, &GlobeWidget::lightMoved, this, &ToolPanel::showLight);
     connect(&globe->recorder(), &VideoRecorder::finished, this, [this](const QString& path, const QString& error) {
         updateCapture();
@@ -255,7 +255,49 @@ QWidget* ToolPanel::buildShading() {
     f->addRow(tr("Pentes"), realSlider(0, 4, double(s.reliefShading), bind(s.reliefShading)));
     f->addRow(tr("Creux"), realSlider(0, 1, double(s.skyOcclusion), bind(s.skyOcclusion)));
     f->addRow(tr("Exposition"), realSlider(1, 12, double(s.exposure), bind(s.exposure)));
-    f->addRow(check(tr("Océan animé"), s.water));
+    return box;
+}
+
+/**
+ * @brief Construit la section « Eau ».
+ *
+ * @details Règle la hauteur des vagues, la direction du vent, l'écume et la limpidité. L'affichage, l'ordre et la
+ * transparence de l'eau se règlent dans le panneau « Données », comme pour les autres couches. Le texte de la hauteur
+ * donne aussi l'état de la mer selon l'échelle de Douglas.
+ *
+ * @return la section créée
+ */
+QWidget* ToolPanel::buildWater() {
+    auto* box = new QWidget;
+    auto* f = new QFormLayout(box);
+    f->setContentsMargins(0, 0, 0, 0);
+    gf::RenderSettings& s = m_globe->settings();
+    f->addRow(title(tr("Eau")));
+    auto* state = new QLabel;
+    const auto describe = [state](float metres) {
+        static const struct { float limit; const char* name; } kSea[] = {
+            {0.05f, QT_TR_NOOP("calme")}, {0.1f, QT_TR_NOOP("ridée")}, {0.5f, QT_TR_NOOP("belle")}, {1.25f, QT_TR_NOOP("peu agitée")},
+            {2.5f, QT_TR_NOOP("agitée")}, {4.f, QT_TR_NOOP("forte")}, {6.f, QT_TR_NOOP("très forte")}, {9.f, QT_TR_NOOP("grosse")}, {14.f, QT_TR_NOOP("très grosse")}};
+        const char* name = kSea[0].name;
+        for (const auto& level : kSea) {
+            name = level.name;
+            if (metres <= level.limit) break;
+        }
+        state->setText(tr("Vagues : %1 m, mer %2").arg(double(metres), 0, 'f', 1).arg(tr(name)));
+    };
+    describe(s.waveHeight);
+    f->addRow(state);
+    f->addRow(tr("Vagues"), realSlider(0, 12, double(s.waveHeight), [this, describe](float v) {
+        m_globe->settings().waveHeight = v;
+        describe(v);
+        m_globe->update();
+    }));
+    auto bind = [this](float& target) { return [this, &target](float v) { target = v; m_globe->update(); }; };
+    auto* wind = realSlider(0, 360, double(s.windDirection), bind(s.windDirection));
+    wind->setToolTip(tr("Direction d'où vient le vent, comptée depuis le nord vers l'est"));
+    f->addRow(tr("Vent"), wind);
+    f->addRow(tr("Écume"), realSlider(0, 2, double(s.foam), bind(s.foam)));
+    f->addRow(tr("Limpidité"), realSlider(3, 60, double(s.waterClarity), bind(s.waterClarity)));
     return box;
 }
 

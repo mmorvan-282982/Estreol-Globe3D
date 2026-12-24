@@ -6,8 +6,10 @@
 #include <QCoreApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QNetworkProxy>
 #include <QOpenGLContext>
 #include <QWheelEvent>
+#include <utility>
 
 /**
  * @brief Construit la vue.
@@ -18,13 +20,14 @@
  * @param parent widget parent
  */
 GlobeWidget::GlobeWidget(QWidget* parent) : QOpenGLWidget(parent) {
+    setContextMenuPolicy(Qt::PreventContextMenu);   // le clic droit oriente la caméra
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     setMinimumSize(480, 320);
     m_sun = gf::sunDirection(double(QDateTime::currentSecsSinceEpoch()));
     m_fetcher.reset(new TileFetcher(
         m_relief, [this](gf::TilePayload&& p) { m_renderer.submit(std::move(p)); }));
-    connect(m_fetcher.get(), &TileFetcher::sourceStatus, this, &GlobeWidget::sourceStatus);
+    connect(m_fetcher.get(), &TileFetcher::sourceStatus, this, &GlobeWidget::watchSource);
     connect(m_fetcher.get(), &TileFetcher::tileReady, this, [this] { update(); });
     m_clock.start();
     m_statusClock.start();
@@ -79,8 +82,9 @@ void GlobeWidget::initializeGL() {
 void GlobeWidget::setSources(const QList<LayerSource>& sources) {
     m_sources = sources;
     m_order.clear();
+    m_down.clear();
     for (int i = 0; i < int(sources.size()); ++i)
-        if (sources.at(i).desc.type == gf::LayerType::Imagery) m_order.append(i);
+        if (sources.at(i).desc.type != gf::LayerType::Elevation) m_order.append(i);
     if (!m_ready) return;   // initializeGL() s'en chargera
     makeCurrent();
     applySources();
@@ -133,6 +137,59 @@ void GlobeWidget::setLayerVisible(int layer, bool visible) {
     m_sources[layer].desc.visible = visible;
     if (layer < int(m_renderer.layers().size())) m_renderer.layers()[layer].visible = visible;
     update();
+}
+
+/**
+ * @brief Choisit le relief affiché.
+ *
+ * @details Rend visible la couche demandée et masque les autres reliefs, car deux terrains ne peuvent pas se superposer.
+ * Les tuiles déjà chargées de chaque relief restent en cache.
+ *
+ * @param layer indice d'une couche de relief, ou -1 pour un globe lisse
+ */
+void GlobeWidget::setRelief(int layer) {
+    for (int i = 0; i < int(m_sources.size()); ++i)
+        if (m_sources.at(i).desc.type == gf::LayerType::Elevation) setLayerVisible(i, i == layer);
+    emit reliefChanged();
+}
+
+/**
+ * @brief Réagit à la panne ou au retour d'une source.
+ *
+ * @details Transmet l'information au panneau. Si la source en panne est le relief affiché, passe au premier autre relief
+ * qui n'est pas lui-même en panne, pour ne pas laisser un globe lisse. Le relief d'origine n'est pas rétabli de lui-même
+ * s'il revient : l'utilisateur garde le choix.
+ *
+ * @param layer indice de la couche
+ * @param available vrai si la source répond
+ */
+void GlobeWidget::watchSource(int layer, bool available) {
+    if (available) m_down.remove(layer);
+    else m_down.insert(layer);
+    emit sourceStatus(layer, available);
+    if (available || layer >= m_sources.size()) return;
+    const gf::LayerDesc& lost = m_sources.at(layer).desc;
+    if (lost.type != gf::LayerType::Elevation || !lost.visible) return;
+    for (int i = 0; i < int(m_sources.size()); ++i)
+        if (m_sources.at(i).desc.type == gf::LayerType::Elevation && !m_down.contains(i)) { setRelief(i); return; }
+}
+
+/**
+ * @brief Applique les réglages d'un fichier worldwind.xml.
+ *
+ * @details Place la caméra à la verticale du point de départ, à l'altitude indiquée. Si le fichier ne fixe pas la
+ * longitude, elle est déduite du fuseau horaire, à raison de 15° par heure : le globe s'ouvre du côté de l'utilisateur.
+ * Règle ensuite l'exagération, le délai du réseau, le mode hors ligne et le serveur mandataire.
+ *
+ * @param config réglages lus
+ */
+void GlobeWidget::applyConfig(const gf::WorldWindConfig& config) {
+    const double zone = double(QDateTime::currentDateTime().offsetFromUtc()) / 3600.0 * 15.0;
+    flyTo(qBound(-89.0, config.latitude, 89.0), config.hasLongitude ? config.longitude : qBound(-180.0, zone, 180.0), config.altitude);
+    m_renderer.settings.exaggeration = float(config.exaggeration);
+    m_fetcher->setNetwork(config.readTimeout, config.offline);
+    if (!config.proxyHost.isEmpty() && config.proxyPort > 0)
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, config.proxyHost, quint16(config.proxyPort)));
 }
 
 /**
@@ -244,6 +301,7 @@ void GlobeWidget::flyTo(double latDeg, double lonDeg, double range) {
     m_camera.lat = latDeg * gf::kDeg;
     m_camera.lon = lonDeg * gf::kDeg;
     m_camera.range = range;
+    m_camera.look = 0;
     update();
 }
 
@@ -289,7 +347,9 @@ void GlobeWidget::paintGL() {
     updateStatus();
 
     // Rendu continu seulement si quelque chose bouge : batterie et bruit du portable.
-    const bool waves = m_renderer.settings.water && m_camera.range < 2.0e5;
+    bool waves = false;
+    for (const gf::LayerDesc& l : std::as_const(m_renderer.layers())) waves |= l.type == gf::LayerType::Water && l.active();
+    waves &= m_camera.range < 2.0e5;
     if (m_recorder.isRecording() || waves || m_renderer.uploadsPending() || !m_renderer.wanted().empty()) update();
 }
 
@@ -331,6 +391,19 @@ void GlobeWidget::updateStatus() {
 }
 
 /**
+ * @brief Altitude du sol telle qu'elle est affichée.
+ *
+ * @details Applique au relief en cache la même exagération et le même plancher, l'altitude 0, que les shaders.
+ *
+ * @return une fonction de la latitude et de la longitude (rad)
+ */
+gf::Camera::Ground GlobeWidget::ground() const {
+    return [this](double lat, double lon) {
+        return qMax(0.0, m_renderer.groundHeight(lat, lon)) * double(m_renderer.settings.exaggeration);
+    };
+}
+
+/**
  * @brief Mémorise le début d'un geste.
  *
  * @details Mémorise la position, qui servira de référence au premier déplacement.
@@ -340,9 +413,10 @@ void GlobeWidget::updateStatus() {
 void GlobeWidget::mousePressEvent(QMouseEvent* e) { m_lastMouse = e->position(); }
 
 /**
- * @brief Déplace la vue (bouton gauche) ou l'oriente (bouton droit ou central).
+ * @brief Déplace la vue (gauche), oriente la caméra (droit) ou tourne autour du point visé (central).
  *
- * @details Calcule l'écart depuis la dernière position, puis le transmet à la caméra selon le bouton enfoncé. La
+ * @details Calcule l'écart depuis la dernière position, puis le transmet à la caméra selon le bouton enfoncé. Un
+ * glissement sur toute la hauteur de la vue tourne la caméra de 2,5 fois son champ. La
  * position sert aussi à afficher les coordonnées sous le curseur.
  *
  * @param e évènement de souris
@@ -351,19 +425,23 @@ void GlobeWidget::mouseMoveEvent(QMouseEvent* e) {
     const QPointF d = e->position() - m_lastMouse;
     m_lastMouse = m_cursor = e->position();
     if (e->buttons() & Qt::LeftButton) m_camera.pan(d.x(), d.y(), height());
-    else if (e->buttons() & (Qt::RightButton | Qt::MiddleButton)) m_camera.rotate(d.x() * 0.005, -d.y() * 0.005);
+    else if (e->buttons() & Qt::RightButton) {
+        const double k = 2.5 * m_camera.fovY / qMax(1, height());
+        m_camera.turn(d.x() * k, -d.y() * k, ground());
+    } else if (e->buttons() & Qt::MiddleButton) m_camera.rotate(d.x() * 0.005, -d.y() * 0.005);
     update();
 }
 
 /**
  * @brief Zoome.
  *
- * @details Convertit la rotation de la molette en crans, un cran valant 120 unités, et les transmet à la caméra.
+ * @details Convertit la rotation de la molette en crans, un cran valant 120 unités, et les transmet à la caméra, qui
+ * avance dans la direction du regard.
  *
  * @param e évènement de molette
  */
 void GlobeWidget::wheelEvent(QWheelEvent* e) {
-    m_camera.zoom(e->angleDelta().y() / 120.0);
+    m_camera.zoom(e->angleDelta().y() / 120.0, ground());
     update();
 }
 
@@ -378,9 +456,9 @@ void GlobeWidget::wheelEvent(QWheelEvent* e) {
 void GlobeWidget::keyPressEvent(QKeyEvent* e) {
     switch (e->key()) {
         case Qt::Key_N: m_camera.heading = 0; break;
-        case Qt::Key_Space: m_camera.heading = 0; m_camera.tilt = 0; break;
-        case Qt::Key_Plus: m_camera.zoom(1); break;
-        case Qt::Key_Minus: m_camera.zoom(-1); break;
+        case Qt::Key_Space: m_camera.heading = 0; m_camera.tilt = 0; m_camera.look = 0; break;
+        case Qt::Key_Plus: m_camera.zoom(1, ground()); break;
+        case Qt::Key_Minus: m_camera.zoom(-1, ground()); break;
         default: QOpenGLWidget::keyPressEvent(e); return;
     }
     update();

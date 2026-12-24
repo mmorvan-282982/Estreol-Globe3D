@@ -17,7 +17,11 @@
 namespace gf {
 
 /** @brief Nature d'une couche. */
-enum class LayerType { Imagery, Elevation };
+enum class LayerType {
+    Imagery,     ///< Images drapées sur le terrain
+    Elevation,   ///< Relief
+    Water        ///< Mer calculée par les shaders, à l'altitude 0
+};
 /** @brief Mode de fusion d'une couche d'imagerie ; les valeurs sont reprises dans terrain.frag. */
 enum class BlendMode { Normal = 0, Multiply = 1, Screen = 2, Night = 3 };
 
@@ -25,7 +29,7 @@ enum class BlendMode { Normal = 0, Multiply = 1, Screen = 2, Night = 3 };
 struct LayerDesc {
     /** @brief Nom affiché. */
     QString name;
-    LayerType type = LayerType::Imagery;   ///< Relief ou imagerie
+    LayerType type = LayerType::Imagery;   ///< Imagerie, relief ou eau
     BlendMode blend = BlendMode::Normal;   ///< Mode de fusion
     int minLevel = 0, maxLevel = 8;       ///< MinLevel : la couche n'apparaît qu'à partir de ce niveau
     bool visible = true;   ///< Affichée ou non ; une couche masquée ne télécharge rien
@@ -78,8 +82,10 @@ struct RenderSettings {
     bool stars = true;   ///< Étoiles, hors de l'atmosphère
     /** @brief Diffusion atmosphérique et ciel. */
     bool atmosphere = true;
-    /** @brief Reflets et vagues de l'océan. */
-    bool water = true;
+    float waveHeight = 1.5f;     ///< Hauteur significative des vagues (m) ; 0 = mer d'huile
+    float windDirection = 300.f; ///< Direction d'où viennent le vent et les vagues (degrés depuis le nord)
+    float foam = 1.f;            ///< Quantité d'écume, 0 = aucune
+    float waterClarity = 30.f;   ///< Limpidité de l'eau : plus grand = fond visible plus profond (m)
     /** @brief Affiche le maillage. */
     bool wireframe = false;
     /** @brief Taille maximale d'un texel à l'écran (pixels) ; plus grand = moins de tuiles. */
@@ -105,7 +111,7 @@ public:
     Q_DISABLE_COPY(GlobeRenderer)
 
     /** @brief Nombre maximal de couches d'imagerie. */
-    static constexpr int kMaxImagery = 12;
+    static constexpr int kMaxImagery = 100;
 
     /**
      * @brief Charge OpenGL, les shaders et les ressources communes.
@@ -228,7 +234,9 @@ private:
     /** @brief Tuile en cache GPU, ou souvenir d'un échec. */
     struct Texture {
         bool ready = false, failed = false, permanent = false;   ///< Chargée ; en échec ; échec définitif
-        unsigned color = 0, height = 0, derived = 0;   ///< Textures : couleur, altitudes, grandeurs dérivées
+        int pool = -1, slice = 0;   ///< Image : réserve et place, -1 si absente
+        bool opaque = false;   ///< Image sans aucun pixel transparent
+        unsigned height = 0, derived = 0;   ///< Textures : altitudes, grandeurs dérivées
         int width = 0, heightPx = 0;   ///< Dimensions (pixels)
         QList<float> heights;   ///< Altitudes gardées côté CPU, pour groundHeight()
         float lo = 0, hi = 0;   ///< Altitudes extrêmes (m)
@@ -260,11 +268,15 @@ private:
     /**
      * @brief Couche de relief à utiliser.
      *
-     * @details Tient compte de la visibilité : un relief masqué donne un globe lisse.
+     * @details Prend la première couche de relief visible ; si toutes sont masquées, le globe est lisse.
      *
      * @return l'indice de la couche, ou -1 s'il n'y a pas de relief visible
      */
-    int reliefLayer() const { return m_elevation >= 0 && m_layers[m_elevation].active() ? m_elevation : -1; }
+    int reliefLayer() const {
+        for (int i : m_reliefs)
+            if (m_layers[i].active()) return i;
+        return -1;
+    }
     /**
      * @brief Attache les textures de relief d'une tuile, ou un relief plat à défaut.
      *
@@ -272,6 +284,16 @@ private:
      * @param tile tuile à dessiner
      */
     void bindHeights(Program& p, const TileId& tile);
+    /**
+     * @brief Calcule la houle de l'image en cours.
+     */
+    void simulateOcean();
+    /**
+     * @brief Couche d'eau à dessiner.
+     *
+     * @return son indice, ou -1 si elle est absente ou masquée
+     */
+    int waterLayer() const;
     /**
      * @brief Dessine les cascades d'ombre.
      *
@@ -388,11 +410,12 @@ private:
     /** @brief Dossier des shaders. */
     QString m_shaderDir;
     /** @brief Nombre de programmes, nombre de cascades et taille d'une carte d'ombre (texels). */
-    static constexpr int kPrograms = 4, kCascades = 3, kShadowSize = 2048;
+    static constexpr int kPrograms = 7, kCascades = 3, kShadowSize = 2048;
     /** @brief Programmes GLSL. */
     Program m_programs[kPrograms];
     /** @brief Accès nommés aux programmes. */
-    Program &m_terrain = m_programs[0], &m_composite = m_programs[1], &m_lutProg = m_programs[2], &m_shadowProg = m_programs[3];
+    Program &m_terrain = m_programs[0], &m_composite = m_programs[1], &m_lutProg = m_programs[2], &m_shadowProg = m_programs[3],
+            &m_oceanSpectrum = m_programs[4], &m_oceanFft = m_programs[5], &m_oceanMaps = m_programs[6];
     /** @brief Projection et décalage anti-acné (m) d'une cascade d'ombre. */
     struct Cascade { float matrix[16]; float bias; };
     Cascade m_cascades[kCascades];   ///< Cascades de l'image en cours
@@ -405,14 +428,47 @@ private:
     int m_copyHead = 0, m_copyCount = 0;   ///< File circulaire
     /** @brief Sommets, tampons intermédiaires et table de transmittance. */
     unsigned m_vao = 0, m_emptyVao = 0, m_ibo = 0, m_fbo = 0, m_colorTex = 0, m_depthTex = 0, m_lut = 0;
+    static constexpr int kOceanSize = 256, kOceanLevels = 9;   ///< Côté des textures de houle et leurs niveaux
+    unsigned m_oceanField = 0, m_oceanWaves = 0, m_oceanMoments = 0;   ///< Spectre, vagues, rugosité et écume
+    double m_oceanTime = -1;   ///< Instant de la dernière houle calculée (s)
+    float m_oceanKey[2] = {-1, 0};   ///< Hauteur et direction de la dernière houle calculée
+    /** @brief Réserve de tuiles d'images de même taille, rangées dans une texture en tableau. */
+    struct Pool {
+        unsigned tex = 0;   ///< Texture en tableau, 0 si la réserve n'existe pas
+        int width = 0, height = 0, levels = 0;   ///< Dimensions et niveaux réduits de chaque tuile
+        int capacity = 0;   ///< Nombre de places
+        QList<int> free;   ///< Places libres
+    };
+    static constexpr int kPools = 24;   ///< Nombre maximal de réserves, repris dans terrain.frag
+    Pool m_pools[kPools];   ///< Tuiles d'images en cache
+    /**
+     * @brief Réserve une place pour une image.
+     *
+     * @param w largeur (pixels)
+     * @param h hauteur (pixels)
+     * @param[out] slice place obtenue
+     * @return l'indice de la réserve, ou -1 si tout est plein
+     */
+    int takeSlice(int w, int h, int& slice);
+    /** @brief Image à dessiner sur une tuile. */
+    struct Drape { int layer; const Texture* texture; TileId source; };
+    /**
+     * @brief Images utiles pour une tuile, sans celles qui sont entièrement cachées.
+     *
+     * @param id tuile
+     * @param water indice de la couche d'eau, ou -1
+     * @param[out] slot nombre d'images situées sous l'eau, -1 si l'eau est absente ou cachée
+     * @param[out] missing couches utiles, chargées ou non
+     * @return les images, de la première dessinée à la dernière
+     */
+    QList<Drape> drapes(const TileId& id, int water, int& slot, QList<int>* missing = nullptr);
     unsigned m_flatHeight = 0, m_flatDerived = 0;   ///< Relief plat, utilisé faute de données
     int m_indexCount = 0, m_w = 0, m_h = 0;   ///< Nombre d'indices du maillage, puis taille des tampons
     quint64 m_frame = 0;   ///< Numéro de l'image
     double m_time = 0;   ///< Temps de l'image (s)
 
     QList<LayerDesc> m_layers;   ///< Couches actives
-    /** @brief Indice de la couche de relief, ou -1. */
-    int m_elevation = -1;
+    QList<int> m_reliefs;   ///< Indices des couches de relief
     QList<int> m_order;   ///< Ordre de dessin des couches d'imagerie
     QList<QByteArray> m_layerNames;   ///< Noms des variables uniformes, trois par couche
     QHash<TileKey, Texture> m_textures;   ///< Tuiles en cache GPU

@@ -17,8 +17,9 @@ public:
      * @brief Construit la fenêtre et charge un catalogue.
      *
      * @param catalogPath chemin du catalogue
+     * @param config réglages de départ
      */
-    explicit MainWindow(const QString& catalogPath);
+    MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config);
 
 private:
     /**

@@ -5,10 +5,11 @@
       "name": "GlobeFusion (CUDA, offline)",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${command:cmake.launchTargetPath}",
+      "program": "${workspaceFolder}\\out\\build\\debug\\GlobeFusion.exe",
       "args": ["--offline"],
       "stopAtEntry": false,
-      "cwd": "${command:cmake.launchTargetDirectory}",
+      "cwd": "${workspaceFolder}\\out\\build\\debug",
+      "preLaunchTask": "CMake: Build Debug",
       "environment": [
         {
           "name": "CUDA_PATH",
