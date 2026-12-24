@@ -1,9 +1,9 @@
 {
-  "version": 6,
+  "version": 5,
   "configurePresets": [
-    { "name": "release", "displayName": "Release (Ninja)", "generator": "Ninja", "binaryDir": "${sourceDir}/build",
+    { "name": "release", "displayName": "Release (Ninja)", "generator": "Ninja", "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
-    { "name": "sans-cuda", "displayName": "Release sans CUDA", "inherits": "release", "binaryDir": "${sourceDir}/build-cpu",
+    { "name": "sans-cuda", "displayName": "Release sans CUDA", "inherits": "release", "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": { "GF_ENABLE_CUDA": "OFF" } }
   ],
   "buildPresets": [

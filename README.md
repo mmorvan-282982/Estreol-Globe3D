@@ -16,15 +16,15 @@ Dans une invite « x64 Native Tools Command Prompt for VS 2022 », en adaptant l
 set CMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
 cmake --preset release
 cmake --build --preset release
-build\core_tests.exe
-build\GlobeFusion.exe --offline
-build\GlobeFusion.exe
+out\build\release\core_tests.exe
+out\build\release\GlobeFusion.exe --offline
+out\build\release\GlobeFusion.exe
 ```
 
 - GDAL 3 ou plus récent est facultatif : s'il est trouvé par CMake, il ajoute JPEG 2000, VRT, HGT et
   toutes les projections. Il lui faut sa base `proj.db` à l'exécution (variable `PROJ_DATA`).
 - `--offline` affiche une planète procédurale : utile pour valider le GPU avant le réseau.
-- `cmake --preset sans-cuda` construit sans CUDA (dossier `build-cpu`).
+- `cmake --preset sans-cuda` construit sans CUDA (dossier `out\build\sans-cuda`).
 - Autre carte NVIDIA : `cmake --preset release -DCMAKE_CUDA_ARCHITECTURES=89` (RTX 40), `86` (RTX 30).
 
 ## Commandes

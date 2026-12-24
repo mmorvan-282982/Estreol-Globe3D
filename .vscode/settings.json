@@ -1,9 +1,11 @@
 {
   "cmake.useCMakePresets": "always",
   "cmake.configureOnOpen": true,
+  "cmake.configurePreset": "release",
+  "cmake.buildPreset": "release",
   "cmake.buildBeforeRun": true,
-  "cmake.buildDirectory": "${workspaceFolder}/build",
   "cmake.environment": {
+    "CMAKE_PREFIX_PATH": "C:\\Qt\\6.12.1\\msvc2022_64",
     "CUDA_PATH": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5",
     "PATH": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5\\bin;${env:PATH}"
   },
