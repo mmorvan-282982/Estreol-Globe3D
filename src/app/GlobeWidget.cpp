@@ -187,7 +187,7 @@ void GlobeWidget::applyConfig(const gf::WorldWindConfig& config) {
     const double zone = double(QDateTime::currentDateTime().offsetFromUtc()) / 3600.0 * 15.0;
     flyTo(qBound(-89.0, config.latitude, 89.0), config.hasLongitude ? config.longitude : qBound(-180.0, zone, 180.0), config.altitude);
     m_renderer.settings.exaggeration = float(config.exaggeration);
-    m_fetcher->setNetwork(config.readTimeout, config.offline);
+    m_fetcher->setNetwork(qMax(20000, config.readTimeout), config.offline);   // les serveurs d'images sont parfois lents
     if (!config.proxyHost.isEmpty() && config.proxyPort > 0)
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, config.proxyHost, quint16(config.proxyPort)));
 }

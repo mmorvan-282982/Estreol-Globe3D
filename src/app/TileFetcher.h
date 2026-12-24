@@ -3,6 +3,7 @@
  * @brief Téléchargement, décodage et prétraitement des tuiles, hors du thread de rendu.
  */
 #pragma once
+#include "FetchQueue.h"
 #include "LayerCatalog.h"
 #include <QNetworkAccessManager>
 #include <QObject>
@@ -48,15 +49,29 @@ public:
      * @param wanted tuiles manquantes, par ordre de priorité
      */
     void update(const QList<gf::TileKey>& wanted);
+    /** @brief Avancement des téléchargements. */
+    struct Progress {
+        int active = 0;    ///< Tuiles en cours
+        int waiting = 0;   ///< Tuiles en attente
+        int percent = 100;   ///< Avancement de la série en cours
+        int down = 0;      ///< Sources injoignables
+        qint64 received = 0;   ///< Volume reçu du réseau depuis le lancement (octets)
+    };
     /**
-     * @brief Nombre de tuiles en cours.
+     * @brief Avancement des téléchargements.
      *
-     * @details Rend la taille de l'ensemble des tuiles demandées ; une tuile en sort quand elle est remise ou en
-     * échec.
-     *
-     * @return le nombre de tuiles demandées et pas encore remises
+     * @return un instantané des compteurs
      */
-    int inFlight() const { return int(m_inFlight.size()); }
+    Progress progress();
+    /**
+     * @brief Dernière erreur d'une source.
+     *
+     * @details Le texte nomme le serveur et la cause ; il est effacé dès qu'une tuile arrive.
+     *
+     * @param source indice de la couche
+     * @return la cause, ou un texte vide
+     */
+    QString lastError(int source) const { return m_errors.value(source); }
 
 signals:
     /** @brief Émis quand une tuile a été remise au moteur. */
@@ -105,15 +120,13 @@ private:
     void fail(const gf::TileKey& key, bool permanent);
 
     /**
-     * @brief Suit la santé d'une source et signale ses changements d'état.
+     * @brief Termine une tuile et signale un changement d'état de sa source.
      *
-     * @param source indice de la couche
-     * @param ok vrai si une tuile vient d'être reçue
+     * @param key tuile
+     * @param outcome résultat
      */
-    void report(int source, bool ok);
+    void finish(const gf::TileKey& key, FetchQueue::Outcome outcome);
 
-    /** @brief Nombre maximal de tuiles en cours. */
-    static constexpr int kMaxInFlight = 24;
     gf::ReliefProcessor& m_relief;   ///< Calcul du relief
     std::function<void(gf::TilePayload&&)> m_sink;   ///< Destination des tuiles
     QNetworkAccessManager m_net;   ///< Accès réseau et cache disque
@@ -121,7 +134,10 @@ private:
     QList<LayerSource> m_sources;   ///< Sources actives
     int m_timeout = 10000;   ///< Délai sans réponse avant abandon (ms)
     bool m_offline = false;   ///< Vrai pour n'utiliser que le cache disque
-    QHash<int, int> m_failures;   ///< Échecs consécutifs par source
-    QSet<gf::TileKey> m_inFlight;   ///< Tuiles en cours
+    FetchQueue m_queue;   ///< Tuiles en cours, places par serveur et pannes
+    QStringList m_hosts;   ///< Serveur de chaque source, vide si elle n'est pas en ligne
+    QHash<int, QString> m_errors;   ///< Dernière erreur de chaque source
+    int m_waiting = 0;   ///< Tuiles demandées mais pas encore lancées
+    qint64 m_received = 0;   ///< Volume reçu du réseau (octets)
     int m_generation = 0;   ///< Rend caduques les réponses d'un ancien catalogue
 };

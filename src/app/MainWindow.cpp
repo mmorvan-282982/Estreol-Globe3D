@@ -20,8 +20,11 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QScrollArea>
+#include <QSslSocket>
 #include <QStatusBar>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <functional>
 
@@ -95,7 +98,59 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     connect(m_data, &DataPanel::visibilityChanged, this, &MainWindow::updateCredits);
     QAction* data = view->addAction(tr("Panneau des données"), this, [this] { m_data->setExpanded(!m_data->isExpanded()); });
     data->setShortcut(QKeySequence(Qt::Key_D));
+    tools->setExpanded(false);   // laisse toute la hauteur aux couches ; touche P pour l'ouvrir
+    buildDownloads();
     openCatalog(catalogPath);
+    if (!QSslSocket::supportsSsl())
+        QMessageBox::warning(this, tr("Téléchargement impossible"),
+            tr("Qt ne trouve pas son module de connexion sécurisée (HTTPS) : aucune donnée en ligne ne peut être chargée.\n"
+               "Copie le dossier « plugins/tls » de Qt dans un dossier « tls » à côté de l'exécutable, ou lance windeployqt."));
+}
+
+/**
+ * @brief Ajoute l'avancement des téléchargements au bas de la fenêtre.
+ *
+ * @details Place une barre et un texte à droite de la barre d'état, où les messages passagers ne les recouvrent pas. Ils
+ * sont relus deux fois par seconde : le chargement des tuiles n'a pas à prévenir l'interface à chaque réponse.
+ */
+void MainWindow::buildDownloads() {
+    m_downloads = new QLabel;
+    m_progress = new QProgressBar;
+    m_progress->setRange(0, 100);
+    m_progress->setFixedWidth(160);
+    statusBar()->addPermanentWidget(m_downloads);
+    statusBar()->addPermanentWidget(m_progress);
+    auto* tick = new QTimer(this);
+    connect(tick, &QTimer::timeout, this, &MainWindow::updateDownloads);
+    tick->start(500);
+    updateDownloads();
+}
+
+/**
+ * @brief Met à jour l'avancement des téléchargements.
+ *
+ * @details Le débit est lissé sur quelques secondes pour rester lisible. Quand tout est chargé, le texte donne le volume
+ * reçu depuis le lancement ; le cache disque n'est pas compté. Les pannes sont détaillées dans l'infobulle et dans la
+ * liste des couches.
+ */
+void MainWindow::updateDownloads() {
+    const TileFetcher::Progress p = m_globe->downloads();
+    m_rate = 0.7 * m_rate + 0.3 * double(p.received - m_lastReceived) * 2.0;
+    m_lastReceived = p.received;
+    const double megabytes = double(p.received) / 1048576.0;
+    QString text = p.active + p.waiting > 0
+        ? tr("Téléchargement : %1 en cours, %2 en attente, %3 Mo/s").arg(p.active).arg(p.waiting).arg(m_rate / 1048576.0, 0, 'f', 1)
+        : tr("Données chargées, %1 Mo reçus").arg(megabytes, 0, 'f', 1);
+    QStringList causes;
+    const QList<LayerSource>& sources = m_globe->sources();
+    for (int i = 0; i < int(sources.size()); ++i) {
+        const QString cause = m_globe->lastError(i);
+        if (!cause.isEmpty()) causes << sources.at(i).desc.name + QStringLiteral(" : ") + cause;
+    }
+    if (p.down > 0) text += tr("  ⚠ %1 source(s) injoignable(s)").arg(p.down);
+    m_downloads->setText(text);
+    m_downloads->setToolTip(causes.join(QStringLiteral("\n")));
+    m_progress->setValue(p.percent);
 }
 
 /**

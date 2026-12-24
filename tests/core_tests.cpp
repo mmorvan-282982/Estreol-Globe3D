@@ -7,6 +7,7 @@
 #include "core/Synthetic.h"
 #include "Check.h"
 #include "app/ColumnLayout.h"
+#include "app/FetchQueue.h"
 #include "data/WorldWindConfig.h"
 #include <QFile>
 #include <QTemporaryDir>
@@ -67,6 +68,31 @@ int main() {
         CHECK(qFabs(a - az * kDeg) < 1e-9 && qFabs(e - el * kDeg) < 1e-9);
     }
     CHECK(lightDirection(0, 0, 0, 0).z > 0.999999 && lightDirection(0, 0, kPi / 2, 0).y > 0.999999);
+
+    // File de téléchargement : un serveur en panne ne prive pas les autres, et l'avancement est juste.
+    {
+        FetchQueue q;
+        const QString dead = QStringLiteral("panne"), good = QStringLiteral("bon");
+        int started = 0;
+        for (int i = 0; i < 100; ++i) started += q.admit({0, {9, i, 0}}, dead);
+        CHECK(started == FetchQueue::kPerHost);
+        CHECK(q.admit({1, {9, 0, 0}}, good) && !q.admit({1, {9, 0, 0}}, good));
+        CHECK(q.finish({1, {9, 0, 0}}, FetchQueue::Outcome::Received) == 0);
+        int changes = 0;
+        for (int i = 0; i < 6; ++i) changes += q.finish({0, {9, i, 0}}, FetchQueue::Outcome::Failed);
+        CHECK(changes == -1 && q.isDown(0) && !q.isDown(1) && q.active() == 0);
+        CHECK(q.admit({0, {9, 7, 0}}, dead) && !q.admit({0, {9, 8, 0}}, dead));   // une seule tentative à la fois
+        for (int i = 0; i < 6; ++i) CHECK(q.admit({1, {8, i, 0}}, good));
+        CHECK(!q.admit({1, {8, 6, 0}}, good));
+        q.release({1, {8, 0, 0}});   // réponse reçue, décodage en cours : la place est libre
+        CHECK(q.admit({1, {8, 6, 0}}, good) && q.contains({1, {8, 0, 0}}));
+        CHECK(q.finish({0, {9, 7, 0}}, FetchQueue::Outcome::Received) == 1 && !q.isDown(0));
+        for (int i = 0; i < 7; ++i) q.finish({1, {8, i, 0}}, FetchQueue::Outcome::Absent);
+        CHECK(!q.isDown(1) && q.active() == 0 && q.percent(15) == 50);   // 15 terminées, 15 restantes
+        CHECK(q.percent(0) == 100 && q.percent(5) == 0);
+        for (int i = 0; i < 100; ++i) q.admit({2, {9, i, 0}}, QString());
+        CHECK(q.full() && q.active() == FetchQueue::kTotal);
+    }
 
     // Orientation libre : la caméra ne bouge pas, la molette suit le regard, la vue ne penche jamais.
     {

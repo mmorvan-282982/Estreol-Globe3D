@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QApplication::setOrganizationName(QStringLiteral("GlobeFusion"));
     QApplication::setApplicationName(QStringLiteral("GlobeFusion"));
-    QApplication::setApplicationVersion(QStringLiteral("0.6.2"));
+    QApplication::setApplicationVersion(QStringLiteral("0.6.3"));
 
     QCommandLineParser parser;
     parser.addHelpOption();

@@ -54,6 +54,23 @@ public:
      */
     void setLayerVisible(int layer, bool visible);
     /**
+     * @brief Avancement des téléchargements.
+     *
+     * @details Interroge le chargeur de tuiles.
+     *
+     * @return un instantané des compteurs
+     */
+    TileFetcher::Progress downloads() { return m_fetcher->progress(); }
+    /**
+     * @brief Dernière erreur d'une source.
+     *
+     * @details Interroge le chargeur de tuiles.
+     *
+     * @param layer indice de la couche
+     * @return la cause, ou un texte vide
+     */
+    QString lastError(int layer) const { return m_fetcher->lastError(layer); }
+    /**
      * @brief Choisit le relief affiché.
      *
      * @param layer indice d'une couche de relief, ou -1 pour un globe lisse

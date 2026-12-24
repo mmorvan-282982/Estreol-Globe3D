@@ -58,15 +58,23 @@ void TileFetcher::setSources(const QList<LayerSource>& sources) {
     ++m_generation;
     m_pool.clear();
     m_pool.waitForDone();
-    m_inFlight.clear();
-    m_failures.clear();
+    m_queue.clear();
+    m_errors.clear();
+    m_waiting = 0;
+    for (QNetworkReply* reply : m_net.findChildren<QNetworkReply*>()) reply->abort();   // libère les connexions
     m_sources = sources;
+    m_hosts.clear();
+    for (const LayerSource& s : sources) {
+        const bool online = !s.url.isEmpty() && !s.url.startsWith(QLatin1String("synthetic://"));
+        m_hosts.append(online ? QUrl(s.url).host() : QString());
+    }
 }
 
 /**
  * @brief Lance les premières tuiles de la liste, dans la limite des téléchargements simultanés.
  *
- * @details Parcourt les demandes dans l'ordre et lance celles qui ne sont pas déjà en cours, jusqu'à la limite.
+ * @details Parcourt les demandes dans l'ordre et lance celles que la file accepte : un serveur lent ou en panne n'occupe
+ * que ses propres places.
  * Rappelée à chaque image, elle n'a pas besoin de file d'attente : une tuile devenue inutile n'est simplement plus
  * demandée.
  *
@@ -74,11 +82,12 @@ void TileFetcher::setSources(const QList<LayerSource>& sources) {
  */
 void TileFetcher::update(const QList<gf::TileKey>& wanted) {
     for (const gf::TileKey& key : wanted) {
-        if (int(m_inFlight.size()) >= kMaxInFlight) break;
-        if (key.source < 0 || key.source >= m_sources.size() || m_inFlight.contains(key)) continue;
-        m_inFlight.insert(key);
-        start(key);
+        if (m_queue.full()) break;
+        if (key.source < 0 || key.source >= m_sources.size()) continue;
+        if (m_queue.admit(key, m_hosts.at(key.source))) start(key);
     }
+    m_waiting = 0;
+    for (const gf::TileKey& key : wanted) m_waiting += !m_queue.contains(key);
 }
 
 /**
@@ -134,15 +143,18 @@ void TileFetcher::start(const gf::TileKey& key) {
     connect(reply, &QNetworkReply::finished, this, [this, reply, key, source, base, local, generation] {
         reply->deleteLater();
         if (generation != m_generation) return;
+        m_queue.release(key);
         QByteArray bytes;
         if (reply->error() == QNetworkReply::NoError) {
             bytes = reply->readAll();
+            if (!reply->attribute(QNetworkRequest::SourceIsFromCacheAttribute).toBool()) m_received += bytes.size();
         } else {
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            // 404, 400, 403 : la tuile n'existe pas. Le reste est réessayé plus tard. Un service WMS n'a pas de tuiles :
-            // ces codes y signalent un refus, donc une panne de la source.
+            // 404 à un niveau fin : la tuile n'existe pas. Partout ailleurs, c'est une panne ou un refus du serveur, qu'il
+            // faut signaler : adresse erronée, accès interdit, ou service WMS, qui n'a pas de tuiles manquantes.
             const bool wms = source.url.contains(QStringLiteral("{bbox}"));
-            const bool permanent = !wms && (status == 404 || status == 400 || status == 403);
+            const bool permanent = !wms && status == 404 && base.z > 3;
+            if (!permanent) m_errors[key.source] = status ? QStringLiteral("%1 : erreur HTTP %2").arg(m_hosts.at(key.source)).arg(status) : QStringLiteral("%1 : %2").arg(m_hosts.at(key.source), reply->errorString());
             if (!permanent || !local) { fail(key, permanent); return; }
         }
         m_pool.start([this, key, bytes, source, base, generation] {
@@ -231,8 +243,8 @@ void TileFetcher::deliver(gf::TilePayload&& payload, int generation) {
     m_sink(std::move(payload));
     QMetaObject::invokeMethod(this, [this, key, generation, ok, failed] {
         if (generation == m_generation) {
-            m_inFlight.remove(key);
-            if (ok || failed) report(key.source, ok);
+            if (failed) m_errors[key.source] = QStringLiteral("%1 : réponse illisible").arg(m_hosts.at(key.source));
+            finish(key, ok ? FetchQueue::Outcome::Received : failed ? FetchQueue::Outcome::Failed : FetchQueue::Outcome::Absent);
         }
         emit tileReady();
     }, Qt::QueuedConnection);
@@ -252,26 +264,40 @@ void TileFetcher::fail(const gf::TileKey& key, bool permanent) {
     p.key = key;
     p.permanentFailure = permanent;
     m_sink(std::move(p));
-    m_inFlight.remove(key);
-    if (!permanent) report(key.source, false);
+    finish(key, permanent ? FetchQueue::Outcome::Absent : FetchQueue::Outcome::Failed);
     emit tileReady();
     // Réveille l'affichage quand le moteur acceptera un nouvel essai.
     if (!permanent) QTimer::singleShot(16000, this, &TileFetcher::tileReady);
 }
 
 /**
- * @brief Suit la santé d'une source et signale ses changements d'état.
+ * @brief Termine une tuile et signale un changement d'état de sa source.
  *
- * @details Compte les échecs consécutifs. Au quatrième, la source est déclarée injoignable ; la première tuile reçue
- * ensuite la rétablit. Une tuile absente du serveur n'est pas un échec, et un incident isolé ne déclenche rien.
+ * @details La file compte les échecs consécutifs. Le signal n'est émis que si la source devient injoignable ou répond de
+ * nouveau ; un incident isolé ne déclenche rien.
  *
- * @param source indice de la couche
- * @param ok vrai si une tuile vient d'être reçue
+ * @param key tuile
+ * @param outcome résultat
  */
-void TileFetcher::report(int source, bool ok) {
-    constexpr int kLimit = 4;
-    int& count = m_failures[source];
-    const bool wasDown = count >= kLimit;
-    count = ok ? 0 : count + 1;
-    if (wasDown != (count >= kLimit)) emit sourceStatus(source, wasDown);
+void TileFetcher::finish(const gf::TileKey& key, FetchQueue::Outcome outcome) {
+    const int change = m_queue.finish(key, outcome);
+    if (outcome == FetchQueue::Outcome::Received) m_errors.remove(key.source);
+    if (change) emit sourceStatus(key.source, change > 0);
+}
+
+/**
+ * @brief Avancement des téléchargements.
+ *
+ * @details Rassemble les compteurs de la file, le volume reçu du réseau et le nombre de sources en panne.
+ *
+ * @return un instantané des compteurs
+ */
+TileFetcher::Progress TileFetcher::progress() {
+    Progress p;
+    p.active = m_queue.active();
+    p.waiting = m_waiting;
+    p.percent = m_queue.percent(m_waiting);
+    p.received = m_received;
+    for (int i = 0; i < int(m_sources.size()); ++i) p.down += m_queue.isDown(i);
+    return p;
 }
