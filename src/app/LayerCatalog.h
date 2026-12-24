@@ -1,0 +1,50 @@
+/**
+ * @file
+ * @brief Catalogue de couches : lecture du JSON et ajout de fichiers locaux.
+ */
+#pragma once
+#include "render/GlobeRenderer.h"
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+/** @brief Couche et origine de ses données. */
+struct LayerSource {
+    /** @brief Description transmise au moteur. */
+    gf::LayerDesc desc;
+    QString url;            ///< {z} {x} {y}, ou synthetic://elevation|imagery|night
+    /** @brief Mention à afficher, imposée par la licence des données. */
+    QString attribution;
+    /** @brief Codage des altitudes d'un relief en ligne. */
+    gf::HeightEncoding encoding;
+    QSharedPointer<gf::LocalLayer> local;   ///< Fichiers locaux, en plus ou à la place de l'url
+};
+
+/**
+ * @brief Lit un catalogue JSON.
+ *
+ * @param path chemin du catalogue
+ * @param[out] error raison de l'échec
+ * @param[in,out] warnings reçoit les fichiers locaux ignorés
+ * @return les couches, ou une liste vide en cas d'échec
+ */
+QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList& warnings);
+
+/**
+ * @brief Ajoute des fichiers locaux.
+ *
+ * L'imagerie forme une nouvelle couche au-dessus des autres ; le relief se fond dans la couche de relief
+ * existante.
+ *
+ * @param[in,out] sources couches à compléter
+ * @param type relief ou imagerie
+ * @param files chemins des fichiers
+ * @param name nom d'une éventuelle nouvelle couche
+ * @param options projection et valeur « pas de donnée » imposées
+ * @param feather largeur du fondu des bords, en pixels du fichier
+ * @param offset valeur ajoutée aux altitudes (m)
+ * @param[in,out] warnings reçoit les fichiers ignorés
+ * @return l'indice de la couche concernée, ou -1 si aucun fichier n'est utilisable
+ */
+int addLocalFiles(QList<LayerSource>& sources, gf::LayerType type, const QStringList& files, const QString& name,
+                  const gf::RasterOptions& options, float feather, float offset, QStringList& warnings);

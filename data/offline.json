@@ -1,0 +1,7 @@
+{
+  "layers": [
+    { "name": "Relief procédural", "type": "elevation", "url": "synthetic://elevation", "maxLevel": 13 },
+    { "name": "Imagerie procédurale", "type": "imagery", "url": "synthetic://imagery", "maxLevel": 12 },
+    { "name": "Lumières procédurales", "type": "imagery", "url": "synthetic://night", "maxLevel": 8, "blend": "night" }
+  ]
+}

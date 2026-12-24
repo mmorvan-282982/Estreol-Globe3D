@@ -1,0 +1,26 @@
+# Documentation du code : lancer « doxygen » à la racine, puis ouvrir docs/doxygen/html/index.html
+PROJECT_NAME           = GlobeFusion
+PROJECT_BRIEF          = "Globe 3D : fusion de relief et d'imagerie"
+PROJECT_NUMBER         = 0.4.0
+OUTPUT_DIRECTORY       = docs/doxygen
+OUTPUT_LANGUAGE        = French
+INPUT                  = README.md src tests
+USE_MDFILE_AS_MAINPAGE = README.md
+RECURSIVE              = YES
+FILE_PATTERNS          = *.h *.cpp *.c *.cu *.md
+EXTENSION_MAPPING      = cu=C++
+STRIP_FROM_INC_PATH    = src
+EXTRACT_PRIVATE        = YES
+EXTRACT_STATIC         = YES
+EXTRACT_LOCAL_CLASSES  = YES
+EXTRACT_ANON_NSPACES   = YES
+SORT_MEMBER_DOCS       = NO
+WARN_IF_UNDOCUMENTED   = YES
+WARN_NO_PARAMDOC       = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = GF_WITH_CUDA GF_WITH_GDAL GF_GLAPI= Q_OBJECT= "Q_DISABLE_COPY(x)=" __global__= "GF_HD=static inline"
+SOURCE_BROWSER         = YES
+GENERATE_LATEX         = NO
+GENERATE_TREEVIEW      = YES
+HAVE_DOT               = NO

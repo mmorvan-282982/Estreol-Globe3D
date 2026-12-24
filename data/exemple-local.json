@@ -1,0 +1,14 @@
+{
+  "layers": [
+    { "name": "Relief mondial", "type": "elevation", "maxLevel": 15,
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      "attribution": "Relief : Terrain Tiles (Mapzen / AWS Open Data), sources : github.com/tilezen/joerd/blob/master/docs/attribution.md" },
+    { "name": "Blue Marble (NASA)", "type": "imagery", "maxLevel": 8,
+      "url": "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_NextGeneration/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg",
+      "attribution": "NASA EOSDIS GIBS, Blue Marble Next Generation" },
+
+    { "name": "MNT local 5 m", "type": "elevation", "files": ["mes-donnees/mnt-5m"], "epsg": 2154, "feather": 32 },
+    { "name": "MNT local 1 m", "type": "elevation", "files": ["mes-donnees/mnt-1m/*.asc"], "epsg": 2154 },
+    { "name": "Orthophotos", "type": "imagery", "files": ["mes-donnees/ortho/*.tif"], "attribution": "À compléter" }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "layers": [
+    {
+      "name": "Relief mondial (Terrain Tiles)",
+      "type": "elevation",
+      "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+      "encoding": "terrarium",
+      "maxLevel": 15,
+      "attribution": "Relief : Terrain Tiles (Mapzen / AWS Open Data), sources : github.com/tilezen/joerd/blob/master/docs/attribution.md"
+    },
+    {
+      "name": "Blue Marble (NASA)",
+      "type": "imagery",
+      "url": "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_NextGeneration/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg",
+      "maxLevel": 8,
+      "opacity": 1.0,
+      "attribution": "NASA EOSDIS GIBS, Blue Marble Next Generation"
+    },
+    {
+      "name": "Sentinel-2 cloudless 2016 (EOX)",
+      "type": "imagery",
+      "url": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg",
+      "minLevel": 7,
+      "maxLevel": 14,
+      "opacity": 1.0,
+      "attribution": "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017), CC BY 4.0"
+    },
+    {
+      "name": "Lumières nocturnes 2012 (NASA)",
+      "type": "imagery",
+      "url": "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_CityLights_2012/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpg",
+      "maxLevel": 8,
+      "blend": "night",
+      "opacity": 1.0,
+      "attribution": "NASA EOSDIS GIBS, VIIRS City Lights 2012"
+    }
+  ]
+}

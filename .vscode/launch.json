@@ -1,0 +1,25 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "GlobeFusion (CUDA, offline)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${command:cmake.launchTargetPath}",
+      "args": ["--offline"],
+      "stopAtEntry": false,
+      "cwd": "${command:cmake.launchTargetDirectory}",
+      "environment": [
+        {
+          "name": "CUDA_PATH",
+          "value": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5"
+        },
+        {
+          "name": "PATH",
+          "value": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5\\bin;${env:PATH}"
+        }
+      ],
+      "console": "integratedTerminal"
+    }
+  ]
+}

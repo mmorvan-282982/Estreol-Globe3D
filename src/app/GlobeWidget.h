@@ -1,0 +1,207 @@
+/**
+ * @file
+ * @brief Vue 3D du globe et liaison entre le moteur, le réseau et la capture.
+ */
+#pragma once
+#include "TileFetcher.h"
+#include "VideoRecorder.h"
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QOpenGLWidget>
+#include <QScopedPointer>
+#include <utility>
+
+/** @brief Source de lumière : direction libre au-dessus du point visé, ou Soleil réel. */
+struct LightSettings {
+    double azimuth = 315, elevation = 40;   ///< Degrés ; 0 = nord, sens horaire
+    bool followCamera = false;              ///< Azimut compté depuis le haut de l'écran
+    /** @brief Suit le Soleil à la date choisie ; les angles sont alors ignorés. */
+    bool realSun = false;
+};
+
+/** @brief Widget OpenGL affichant le globe. */
+class GlobeWidget : public QOpenGLWidget {
+    Q_OBJECT
+public:
+    /**
+     * @brief Construit la vue.
+     *
+     * @param parent widget parent
+     */
+    explicit GlobeWidget(QWidget* parent = nullptr);
+    /** @brief Termine l'enregistrement et les téléchargements, puis libère le GPU. */
+    ~GlobeWidget() override;
+
+    /**
+     * @brief Remplace les sources de données.
+     *
+     * @param sources couches à afficher
+     */
+    void setSources(const QList<LayerSource>& sources);
+    /**
+     * @brief Change l'opacité d'une couche.
+     *
+     * @param layer indice de la couche
+     * @param opacity opacité, de 0 à 1
+     */
+    void setOpacity(int layer, float opacity);
+    /**
+     * @brief Fixe la date du Soleil réel.
+     *
+     * @param utc date et heure UTC
+     */
+    void setSunTime(const QDateTime& utc);
+    /**
+     * @brief Sources actives.
+     *
+     * @return la liste des couches
+     */
+    const QList<LayerSource>& sources() const { return m_sources; }
+    /**
+     * @brief Cadre la vue sur un point.
+     *
+     * @param latDeg latitude (degrés)
+     * @param lonDeg longitude (degrés)
+     * @param range distance de la caméra (m)
+     */
+    void flyTo(double latDeg, double lonDeg, double range);
+    /**
+     * @brief Réglages du rendu.
+     *
+     * @return une référence modifiable ; appeler update() ensuite
+     */
+    gf::RenderSettings& settings() { return m_renderer.settings; }
+    /**
+     * @brief Moteur de calcul du relief.
+     *
+     * @return une référence modifiable
+     */
+    gf::ReliefProcessor& relief() { return m_relief; }
+    /**
+     * @brief Réglages de la lumière.
+     *
+     * @return une référence modifiable ; appeler update() ensuite
+     */
+    LightSettings& light() { return m_light; }
+    /**
+     * @brief Enregistreur vidéo.
+     *
+     * @return une référence, pour connaître son état et ses signaux
+     */
+    VideoRecorder& recorder() { return m_recorder; }
+    /**
+     * @brief Commence à enregistrer l'image 3D seule, sans le panneau ni les menus.
+     *
+     * @param directory dossier de destination, créé au besoin
+     * @param format format de sortie
+     * @param fps images par seconde
+     * @param[out] error raison de l'échec
+     * @return faux si l'enregistrement ne peut pas démarrer
+     */
+    bool startRecording(const QString& directory, VideoRecorder::Format format, int fps, QString& error);
+    /** @brief Arrête l'enregistrement après avoir récupéré les dernières images du GPU. */
+    void stopRecording();
+    /**
+     * @brief Durée de l'enregistrement en cours.
+     *
+     * @return la durée (s), ou 0 si rien n'est enregistré
+     */
+    double recordedSeconds() const { return m_recorder.isRecording() ? double(m_recordClock.elapsed()) / 1000.0 : 0.0; }
+
+public slots:
+    /** @brief Recompile les shaders et signale une éventuelle erreur. */
+    void reloadShaders();
+
+signals:
+    /**
+     * @brief Texte de la barre d'état, émis environ quatre fois par seconde.
+     *
+     * @param text texte à afficher
+     */
+    void statusChanged(const QString& text);
+    /**
+     * @brief Position du Soleil dans le ciel du point visé, en mode Soleil réel.
+     *
+     * @param azimuth azimut (degrés)
+     * @param elevation hauteur (degrés)
+     */
+    void lightMoved(double azimuth, double elevation);   ///< En mode Soleil réel
+    /**
+     * @brief Émis quand OpenGL est prêt.
+     *
+     * @param device carte graphique et version d'OpenGL
+     */
+    void initialized(const QString& device);
+    /**
+     * @brief Émis en cas d'erreur de rendu.
+     *
+     * @param message texte à afficher
+     */
+    void errorOccurred(const QString& message);
+
+protected:
+    /** @brief Initialise le moteur. */
+    void initializeGL() override;
+    /** @brief Dessine une image, puis demande les tuiles manquantes. */
+    void paintGL() override;
+    /**
+     * @brief Mémorise le début d'un geste.
+     *
+     * @param e évènement de souris
+     */
+    void mousePressEvent(QMouseEvent* e) override;
+    /**
+     * @brief Déplace la vue (bouton gauche) ou l'oriente (bouton droit ou central).
+     *
+     * @param e évènement de souris
+     */
+    void mouseMoveEvent(QMouseEvent* e) override;
+    /**
+     * @brief Zoome.
+     *
+     * @param e évènement de molette
+     */
+    void wheelEvent(QWheelEvent* e) override;
+    /**
+     * @brief Gère N, Espace, + et -.
+     *
+     * @param e évènement clavier
+     */
+    void keyPressEvent(QKeyEvent* e) override;
+
+private:
+    /** @brief Transmet les sources au réseau et au moteur ; contexte OpenGL courant requis. */
+    void applySources();
+    /**
+     * @brief Direction de la lumière pour l'image en cours.
+     *
+     * @return un vecteur unitaire, en repère terrestre
+     */
+    gf::Vec3d currentLight() const;
+    /**
+     * @brief Copie l'image affichée quand la vidéo en attend une.
+     *
+     * @param width largeur (pixels)
+     * @param height hauteur (pixels)
+     */
+    void captureFrame(int width, int height);
+    /** @brief Calcule et émet le texte de la barre d'état. */
+    void updateStatus();
+
+    gf::GlobeRenderer m_renderer;   ///< Moteur de rendu
+    gf::ReliefProcessor m_relief;   ///< Calcul du relief
+    QScopedPointer<TileFetcher> m_fetcher;   ///< Détruit avant le moteur
+    gf::Camera m_camera;   ///< Caméra
+    QList<LayerSource> m_sources;   ///< Sources actives
+    gf::Vec3d m_sun;   ///< Direction du Soleil réel
+    LightSettings m_light;   ///< Réglages de la lumière
+    VideoRecorder m_recorder;   ///< Enregistreur vidéo
+    QElapsedTimer m_recordClock;   ///< Horloge de l'enregistrement
+    /** @brief Nombre d'images de la vidéo déjà demandées. */
+    int m_framesDue = 0;
+    QPointF m_lastMouse, m_cursor;   ///< Dernier geste et position du curseur
+    QElapsedTimer m_clock, m_statusClock;   ///< Horloges du rendu et de la barre d'état
+    int m_frames = 0;   ///< Images dessinées depuis la dernière mesure
+    double m_fps = 0;   ///< Images par seconde
+    bool m_ready = false;   ///< Vrai si le moteur est initialisé
+};

@@ -1,0 +1,26 @@
+#version 460 core
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(rgba16f, binding = 0) uniform writeonly image2D uOut;
+//#include "atmosphere.glsl"
+
+void main() {
+    ivec2 size = imageSize(uOut);
+    vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5) / vec2(size);
+    float rho = H_MAX * uv.y;
+    float r = sqrt(rho * rho + R_GROUND * R_GROUND);
+    float dMin = R_TOP - r, dMax = rho + H_MAX;
+    float d = dMin + uv.x * (dMax - dMin);
+    float mu = d > 0.0 ? clamp((H_MAX * H_MAX - rho * rho - d * d) / (2.0 * r * d), -1.0, 1.0) : 1.0;
+
+    const int STEPS = 64;
+    float dt = d / float(STEPS);
+    vec3 depth = vec3(0.0);
+    for (int i = 0; i < STEPS; ++i) {
+        float t = (float(i) + 0.5) * dt;
+        float ri = sqrt(t * t + 2.0 * r * mu * t + r * r);
+        vec3 sr, ext; float sm;
+        atmosphereAt(ri - R_GROUND, sr, sm, ext);
+        depth += ext * dt;
+    }
+    imageStore(uOut, ivec2(gl_GlobalInvocationID.xy), vec4(exp(-depth), 1.0));
+}
