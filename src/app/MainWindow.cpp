@@ -4,12 +4,18 @@
  */
 #include "MainWindow.h"
 #include "Controls.h"
+#include "AppConfig.h"
+#include "Coordinates.h"
 #include "DataPanel.h"
+#include "PlaceSearch.h"
 #include "ToolPanel.h"
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QCoreApplication>
+#include <QDesktopServices>
+#include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -17,14 +23,18 @@
 #include <QGroupBox>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QScrollArea>
+#include <QSettings>
 #include <QSslSocket>
 #include <QStatusBar>
 #include <QTimer>
+#include <QToolBar>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <functional>
 
@@ -38,13 +48,16 @@
  * @param catalogPath chemin du catalogue
  * @param config réglages de départ
  * @param procedural vrai pour cocher la planète procédurale au lieu des données en ligne
+ * @param explicitCatalog vrai si le catalogue est imposé au lancement ; l'état enregistré des couches est alors ignoré
  */
-MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool procedural) {
+MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool procedural, bool explicitCatalog) {
+    m_defaultCatalog = catalogPath;
     setWindowTitle(QStringLiteral("GlobeFusion %1").arg(QCoreApplication::applicationVersion()));
     resize(1500, 900);
     m_globe = new GlobeWidget(this);
     setCentralWidget(m_globe);
     m_globe->applyConfig(config);   // avant les panneaux, qui lisent les réglages
+    restoreSettings();   // la dernière session l'emporte sur worldwind.xml
 
     auto* panel = new QWidget;
     auto* column = new QVBoxLayout(panel);
@@ -55,6 +68,7 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     scroll->setWidgetResizable(true);
     auto* dock = new QDockWidget(tr("Réglages"), this);
     dock->setWidget(scroll);
+    dock->setObjectName(QStringLiteral("reglages"));   // noms utilisés pour retrouver la disposition
     dock->setMinimumWidth(300);
     addDockWidget(Qt::RightDockWidgetArea, dock);
 
@@ -64,6 +78,7 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     m_attribution->setMargin(4);
     auto* credits = new QDockWidget(tr("Sources des données"), this);
     credits->setFeatures(QDockWidget::NoDockWidgetFeatures);
+    credits->setObjectName(QStringLiteral("sources"));
     credits->setWidget(m_attribution);
     addDockWidget(Qt::BottomDockWidgetArea, credits);
 
@@ -101,13 +116,257 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     connect(m_data, &DataPanel::visibilityChanged, this, &MainWindow::updateCredits);
     QAction* data = view->addAction(tr("Panneau des données"), this, [this] { m_data->setExpanded(!m_data->isExpanded()); });
     data->setShortcut(QKeySequence(Qt::Key_D));
+    m_tools = tools;
     tools->setExpanded(false);   // laisse toute la hauteur aux couches ; touche P pour l'ouvrir
+    buildSearch();
     buildDownloads();
     openCatalog(catalogPath, procedural);
+    if (!procedural && !explicitCatalog) restoreLayers();
     if (!QSslSocket::supportsSsl())
         QMessageBox::warning(this, tr("Téléchargement impossible"),
             tr("Qt ne trouve pas son module de connexion sécurisée (HTTPS) : aucune donnée en ligne ne peut être chargée.\n"
                "Copie le dossier « plugins/tls » de Qt dans un dossier « tls » à côté de l'exécutable, ou lance windeployqt."));
+}
+
+/**
+ * @brief Relit les réglages du rendu, la lumière et la vue ; à appeler avant de créer les panneaux.
+ *
+ * @details Les contrôles prennent leur valeur dans les réglages à leur création : les lire avant évite d'avoir à les
+ * mettre à jour. Une valeur absente ou hors limites laisse le réglage d'origine.
+ */
+void MainWindow::restoreSettings() {
+    QSettings file(configPath(), QSettings::IniFormat);
+    const auto read = [&file](const QString& key, double& value, double lo, double hi) {
+        bool ok = false;
+        const double v = file.value(key).toDouble(&ok);
+        if (ok && v >= lo && v <= hi) value = v;
+        return ok && v >= lo && v <= hi;
+    };
+    eachSetting(m_globe->settings(),
+        [&](const char* key, float& value, float lo, float hi) {
+            double v = double(value);
+            if (read(QStringLiteral("rendu/") + QLatin1String(key), v, double(lo), double(hi))) value = float(v);
+        },
+        [&](const char* key, bool& value) { value = file.value(QStringLiteral("rendu/") + QLatin1String(key), value).toBool(); });
+    LightSettings& light = m_globe->light();
+    read(QStringLiteral("lumiere/azimut"), light.azimuth, 0, 360);
+    read(QStringLiteral("lumiere/hauteur"), light.elevation, -15, 90);
+    light.followCamera = file.value(QStringLiteral("lumiere/suit_camera"), light.followCamera).toBool();
+    light.realSun = file.value(QStringLiteral("lumiere/soleil_reel"), light.realSun).toBool();
+    gf::Camera view = m_globe->camera();
+    double lat = 0, lon = 0;
+    if (read(QStringLiteral("vue/latitude"), lat, -89, 89) && read(QStringLiteral("vue/longitude"), lon, -180, 180)
+        && read(QStringLiteral("vue/distance"), view.range, 1, gf::Camera::kMaxRange)) {
+        view.lat = lat * gf::kDeg;
+        view.lon = lon * gf::kDeg;
+        read(QStringLiteral("vue/cap"), view.heading, -7, 7);
+        read(QStringLiteral("vue/inclinaison"), view.tilt, 0, 85 * gf::kDeg);
+        read(QStringLiteral("vue/regard"), view.look, 0, 175 * gf::kDeg);
+        m_globe->setCamera(view);
+    }
+}
+
+/**
+ * @brief Relit les couches, les fichiers locaux et la fenêtre ; à appeler quand tout est créé.
+ *
+ * @details Rouvre le dernier catalogue s'il existe encore, rajoute les fichiers locaux, puis rend à chaque couche sa case,
+ * sa transparence et son rang. Un fichier local déplacé est signalé sans bloquer les autres. Rétablit enfin la taille de la
+ * fenêtre et l'état des panneaux.
+ */
+void MainWindow::restoreLayers() {
+    QSettings file(configPath(), QSettings::IniFormat);
+    const QString catalog = file.value(QStringLiteral("couches/catalogue")).toString();
+    if (!catalog.isEmpty() && catalog != m_catalog && QFileInfo::exists(catalog)) openCatalog(catalog);
+
+    QList<LayerSource> sources = m_globe->sources();
+    QStringList warnings;
+    const int locals = file.beginReadArray(QStringLiteral("fichiers_locaux"));
+    for (int i = 0; i < locals; ++i) {
+        file.setArrayIndex(i);
+        LocalFiles l;
+        l.type = file.value(QStringLiteral("relief")).toBool() ? gf::LayerType::Elevation : gf::LayerType::Imagery;
+        l.files = file.value(QStringLiteral("chemins")).toStringList();
+        l.epsg = file.value(QStringLiteral("epsg"), 0).toInt();
+        if (l.files.isEmpty()) continue;
+        gf::RasterOptions options;
+        options.epsg = l.epsg;
+        const bool relief = l.type == gf::LayerType::Elevation;
+        if (addLocalFiles(sources, l.type, l.files, QFileInfo(l.files.first()).completeBaseName(), options, relief ? 32.f : 8.f, 0.f, warnings) >= 0)
+            m_locals.append(l);
+    }
+    file.endArray();
+
+    QList<LayerState> states;
+    const int count = file.beginReadArray(QStringLiteral("couches"));
+    for (int i = 0; i < count; ++i) {
+        file.setArrayIndex(i);
+        states.append(LayerState{file.value(QStringLiteral("nom")).toString(), file.value(QStringLiteral("visible"), true).toBool(),
+                                 file.value(QStringLiteral("opacite"), 1.0).toFloat()});
+    }
+    file.endArray();
+    if (!states.isEmpty() || !m_locals.isEmpty()) {
+        const QList<int> order = applyLayerStates(sources, states);
+        m_globe->setSources(sources);
+        m_globe->setOrder(order);
+        m_data->rebuild();
+        updateCredits();
+    }
+    restoreGeometry(file.value(QStringLiteral("fenetre/taille")).toByteArray());
+    restoreState(file.value(QStringLiteral("fenetre/disposition")).toByteArray());
+    m_data->setExpanded(file.value(QStringLiteral("fenetre/donnees_deplie"), true).toBool());
+    m_tools->setExpanded(file.value(QStringLiteral("fenetre/outils_deplie"), false).toBool());
+    if (!warnings.isEmpty()) QMessageBox::warning(this, tr("Données ignorées"), warnings.mid(0, 10).join(QStringLiteral("\n")));
+}
+
+/**
+ * @brief Écrit toute la configuration.
+ *
+ * @details Enregistre les réglages, la lumière, la vue, le catalogue, les fichiers locaux, puis la case, la transparence et
+ * le rang de chaque couche, et enfin la fenêtre. Les anciennes listes sont effacées d'abord, car la nouvelle peut être plus
+ * courte. Un échec d'écriture est signalé.
+ */
+void MainWindow::saveConfig() {
+    QSettings file(configPath(), QSettings::IniFormat);
+    eachSetting(m_globe->settings(),
+        [&](const char* key, float& value, float, float) { file.setValue(QStringLiteral("rendu/") + QLatin1String(key), double(value)); },
+        [&](const char* key, bool& value) { file.setValue(QStringLiteral("rendu/") + QLatin1String(key), value); });
+    const LightSettings& light = m_globe->light();
+    file.setValue(QStringLiteral("lumiere/azimut"), light.azimuth);
+    file.setValue(QStringLiteral("lumiere/hauteur"), light.elevation);
+    file.setValue(QStringLiteral("lumiere/suit_camera"), light.followCamera);
+    file.setValue(QStringLiteral("lumiere/soleil_reel"), light.realSun);
+    const gf::Camera& view = m_globe->camera();
+    file.setValue(QStringLiteral("vue/latitude"), view.lat / gf::kDeg);
+    file.setValue(QStringLiteral("vue/longitude"), view.lon / gf::kDeg);
+    file.setValue(QStringLiteral("vue/distance"), view.range);
+    file.setValue(QStringLiteral("vue/cap"), view.heading);
+    file.setValue(QStringLiteral("vue/inclinaison"), view.tilt);
+    file.setValue(QStringLiteral("vue/regard"), view.look);
+
+    file.remove(QStringLiteral("fichiers_locaux"));
+    file.beginWriteArray(QStringLiteral("fichiers_locaux"), int(m_locals.size()));
+    for (int i = 0; i < int(m_locals.size()); ++i) {
+        file.setArrayIndex(i);
+        file.setValue(QStringLiteral("relief"), m_locals.at(i).type == gf::LayerType::Elevation);
+        file.setValue(QStringLiteral("chemins"), m_locals.at(i).files);
+        file.setValue(QStringLiteral("epsg"), m_locals.at(i).epsg);
+    }
+    file.endArray();
+    file.remove(QStringLiteral("couches"));
+    const QList<LayerState> states = layerStates(m_globe->sources(), m_globe->order());
+    file.beginWriteArray(QStringLiteral("couches"), int(states.size()));
+    for (int i = 0; i < int(states.size()); ++i) {
+        file.setArrayIndex(i);
+        file.setValue(QStringLiteral("nom"), states.at(i).name);
+        file.setValue(QStringLiteral("visible"), states.at(i).visible);
+        file.setValue(QStringLiteral("opacite"), double(states.at(i).opacity));
+    }
+    file.endArray();
+    // Vide pour le catalogue par défaut : le dossier de l'application peut ainsi être déplacé.
+    const bool standard = m_catalog == m_defaultCatalog || m_catalog.startsWith(QLatin1String(":/"));
+    file.setValue(QStringLiteral("couches/catalogue"), standard ? QString() : m_catalog);
+
+    file.setValue(QStringLiteral("fenetre/taille"), saveGeometry());
+    file.setValue(QStringLiteral("fenetre/disposition"), saveState());
+    file.setValue(QStringLiteral("fenetre/donnees_deplie"), m_data->isExpanded());
+    file.setValue(QStringLiteral("fenetre/outils_deplie"), m_tools->isExpanded());
+    file.sync();
+    if (file.status() != QSettings::NoError)
+        QMessageBox::warning(this, tr("Configuration"), tr("Impossible d'enregistrer la configuration dans %1").arg(QDir::toNativeSeparators(configPath())));
+}
+
+/**
+ * @brief Enregistre la configuration à la fermeture.
+ *
+ * @details Appelée par Qt pour la croix, le menu Quitter et l'arrêt de la session Windows, avant la destruction de la vue.
+ *
+ * @param e évènement de fermeture
+ */
+void MainWindow::closeEvent(QCloseEvent* e) {
+    saveConfig();
+    QMainWindow::closeEvent(e);
+}
+
+/**
+ * @brief Ajoute la barre de recherche en haut de la fenêtre.
+ *
+ * @details La recherche ne part qu'à la touche Entrée ou au bouton, jamais pendant la frappe, comme l'exige le serveur. Le
+ * bouton Google Maps ouvre le navigateur : on y copie les coordonnées, que le champ sait lire. Ctrl+F place le curseur dans
+ * le champ.
+ */
+void MainWindow::buildSearch() {
+    m_search = new PlaceSearch(this);
+    connect(m_search, &PlaceSearch::found, this, &MainWindow::showPlaces);
+    connect(m_search, &PlaceSearch::failed, this, [this](const QString& reason) {
+        QMessageBox::warning(this, tr("Recherche"), tr("Le service de recherche ne répond pas : %1").arg(reason));
+    });
+    auto* bar = new QToolBar(tr("Recherche"), this);
+    bar->setObjectName(QStringLiteral("recherche"));
+    bar->setMovable(false);
+    addToolBar(bar);
+    m_place = new QLineEdit;
+    m_place->setPlaceholderText(tr("Rechercher un lieu, une adresse ou des coordonnées GPS (48.8584, 2.2945)"));
+    m_place->setClearButtonEnabled(true);
+    m_place->setToolTip(tr("Le texte est envoyé à nominatim.openstreetmap.org ; des coordonnées sont lues sans réseau"));
+    connect(m_place, &QLineEdit::returnPressed, this, &MainWindow::startSearch);
+    bar->addWidget(m_place);
+    bar->addAction(tr("Rechercher"), this, &MainWindow::startSearch);
+    QAction* google = bar->addAction(tr("Google Maps"), this, [this] {
+        const QString text = m_place->text().trimmed();
+        if (text.isEmpty()) return;
+        QDesktopServices::openUrl(QUrl(QStringLiteral("https://www.google.com/maps/search/?api=1&query=") + QString::fromLatin1(QUrl::toPercentEncoding(text))));
+    });
+    google->setToolTip(tr("Ouvre la recherche dans Google Maps. Clic droit sur le lieu, clic sur les coordonnées pour les copier, puis colle-les ici."));
+    auto* focus = new QAction(tr("Rechercher un lieu"), this);
+    focus->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_F));
+    connect(focus, &QAction::triggered, this, [this] { m_place->setFocus(); m_place->selectAll(); });
+    addAction(focus);
+}
+
+/**
+ * @brief Va aux coordonnées saisies, ou lance la recherche du lieu.
+ *
+ * @details Des coordonnées, ou un lien Google Maps qui en contient, sont lues sur place, sans requête. Un autre texte est
+ * envoyé au service de recherche.
+ */
+void MainWindow::startSearch() {
+    const QString text = m_place->text();
+    double lat = 0, lon = 0;
+    if (parseCoordinates(text, lat, lon)) {
+        m_globe->flyTo(qBound(-89.0, lat, 89.0), lon, 3000);
+        m_globe->setFocus();
+    } else if (!text.trimmed().isEmpty()) {
+        statusBar()->showMessage(tr("Recherche de « %1 »...").arg(text.trimmed()));
+        m_search->search(text);
+    }
+}
+
+/**
+ * @brief Va au lieu trouvé, ou propose les lieux si plusieurs conviennent.
+ *
+ * @details Un résultat unique est affiché directement. Sinon, un menu s'ouvre sous le champ, du plus au moins pertinent. La
+ * mention d'OpenStreetMap, obligatoire, est ajoutée aux sources de données.
+ *
+ * @param places lieux trouvés
+ */
+void MainWindow::showPlaces(const QList<Place>& places) {
+    m_searched = true;
+    updateCredits();
+    const auto go = [this](const Place& p) {
+        m_globe->flyTo(qBound(-89.0, p.lat, 89.0), p.lon, p.range);
+        m_globe->setFocus();
+    };
+    if (places.isEmpty()) QMessageBox::information(this, tr("Recherche"), tr("Aucun lieu trouvé. Essaie une autre orthographe, ou le bouton Google Maps."));
+    else if (places.size() == 1) go(places.at(0));
+    else {
+        auto* menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        for (const Place& p : places) {
+            QString label = p.name;
+            menu->addAction(label.replace(QStringLiteral("&"), QStringLiteral("&&")), this, [go, p] { go(p); });
+        }
+        menu->popup(m_place->mapToGlobal(QPoint(0, m_place->height())));
+    }
 }
 
 /**
@@ -177,6 +436,8 @@ void MainWindow::openCatalog(const QString& path, bool procedural) {
         if (m_globe->sources().isEmpty() && path != builtIn) openCatalog(builtIn, procedural);
         return;
     }
+    m_catalog = path;
+    m_locals.clear();
     if (procedural) showProcedural(sources);
     m_globe->setSources(sources);
     m_data->rebuild();
@@ -217,6 +478,7 @@ void MainWindow::addLocal(gf::LayerType type) {
     QApplication::restoreOverrideCursor();
     if (!warnings.isEmpty()) QMessageBox::warning(this, tr("Fichiers locaux ignorés"), warnings.mid(0, 10).join(QStringLiteral("\n")));
     if (index < 0) return;
+    m_locals.append(LocalFiles{type, files, options.epsg});
     QList<int> order = m_globe->order();   // l'ordre choisi est conservé, la nouvelle image passe au-dessus
     if (!relief) order.append(index);
     m_globe->setSources(sources);
@@ -234,7 +496,11 @@ void MainWindow::addLocal(gf::LayerType type) {
  * @details Demande la liste au panneau des données et la réunit dans le bandeau du bas. Appelée à chaque changement de
  * visibilité, car les licences l'imposent pour toute donnée affichée.
  */
-void MainWindow::updateCredits() { m_attribution->setText(m_data->credits().join(QStringLiteral("  |  "))); }
+void MainWindow::updateCredits() {
+    QStringList credits = m_data->credits();
+    if (m_searched) credits << tr("Recherche de lieux : Nominatim, © les contributeurs d'OpenStreetMap");
+    m_attribution->setText(credits.join(QStringLiteral("  |  ")));
+}
 
 /**
  * @brief Construit les réglages du relief et de la fusion.

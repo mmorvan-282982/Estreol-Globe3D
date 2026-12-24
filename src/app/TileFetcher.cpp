@@ -136,7 +136,7 @@ void TileFetcher::start(const gf::TileKey& key) {
                                                   .arg(west + size, 0, 'f', 6).arg(north, 0, 'f', 6));
     }
     QNetworkRequest request{QUrl(url)};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.6 (open source, Qt)"));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.7 (open source, Qt)"));
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, m_offline ? QNetworkRequest::AlwaysCache : QNetworkRequest::PreferCache);
     request.setTransferTimeout(m_timeout);
     QNetworkReply* reply = m_net.get(request);

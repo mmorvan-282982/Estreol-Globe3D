@@ -6,7 +6,9 @@
 #include "core/Quadtree.h"
 #include "core/Synthetic.h"
 #include "Check.h"
+#include "app/AppConfig.h"
 #include "app/ColumnLayout.h"
+#include "app/Coordinates.h"
 #include "app/FetchQueue.h"
 #include "data/WorldWindConfig.h"
 #include <QFile>
@@ -68,6 +70,64 @@ int main() {
         CHECK(qFabs(a - az * kDeg) < 1e-9 && qFabs(e - el * kDeg) < 1e-9);
     }
     CHECK(lightDirection(0, 0, 0, 0).z > 0.999999 && lightDirection(0, 0, kPi / 2, 0).y > 0.999999);
+
+    // Configuration : l'ordre, les cases et la transparence sont retrouvés, même si le catalogue a changé.
+    {
+        const auto layer = [](const char* name, LayerType type, bool visible) {
+            LayerSource s;
+            s.desc.name = QString::fromUtf8(name);
+            s.desc.type = type;
+            s.desc.visible = visible;
+            return s;
+        };
+        const LayerType image = LayerType::Imagery, relief = LayerType::Elevation;
+        QList<LayerSource> a = {layer("R1", relief, true), layer("R2", relief, false), layer("A", image, true), layer("Mer", LayerType::Water, true), layer("B", image, false)};
+        a[0].desc.visible = false;
+        a[1].desc.visible = true;
+        a[2].desc.opacity = 0.25f;
+        a[4].desc.visible = true;
+        const QList<LayerState> saved = layerStates(a, {4, 2, 3});
+        CHECK(saved.size() == 5 && saved.at(2).name == QStringLiteral("B"));
+        // Même catalogue.
+        QList<LayerSource> b = {layer("R1", relief, true), layer("R2", relief, false), layer("A", image, true), layer("Mer", LayerType::Water, true), layer("B", image, false)};
+        CHECK(applyLayerStates(b, saved) == QList<int>({4, 2, 3}));
+        CHECK(!b[0].desc.visible && b[1].desc.visible && b[2].desc.opacity == 0.25f && b[4].desc.visible);
+        // Couche ajoutée, couche supprimée, nouveau relief coché d'origine.
+        QList<LayerSource> c = {layer("R0", relief, true), layer("R1", relief, true), layer("R2", relief, false), layer("Zéro", image, true), layer("A", image, true), layer("Neuve", image, true), layer("Mer", LayerType::Water, true)};
+        CHECK(applyLayerStates(c, saved) == QList<int>({3, 4, 5, 6}));
+        CHECK(!c[0].desc.visible && !c[1].desc.visible && c[2].desc.visible && c[5].desc.visible);
+        // Rien d'enregistré : ordre du catalogue et un seul relief.
+        QList<LayerSource> d = {layer("R1", relief, true), layer("R2", relief, true), layer("A", image, true), layer("B", image, false)};
+        CHECK(applyLayerStates(d, {}) == QList<int>({2, 3}) && d[0].desc.visible && !d[1].desc.visible);
+        // Chaque réglage a une clé unique et une valeur d'origine dans ses bornes.
+        RenderSettings s;
+        QStringList keys;
+        eachSetting(s, [&](const char* k, float& v, float lo, float hi) { CHECK(v >= lo && v <= hi && !keys.contains(QString::fromUtf8(k))); keys.append(QString::fromUtf8(k)); },
+                    [&](const char* k, bool&) { CHECK(!keys.contains(QString::fromUtf8(k))); keys.append(QString::fromUtf8(k)); });
+        CHECK(keys.size() == 19);
+    }
+
+    // Coordonnées GPS : formats acceptés, puis textes qui n'en sont pas.
+    {
+        const struct { const char* text; double lat, lon; } good[] = {
+            {"48.8584, 2.2945", 48.8584, 2.2945}, {" 48.8584 2.2945 ", 48.8584, 2.2945}, {"48,8584 2,2945", 48.8584, 2.2945},
+            {"48,8584, 2,2945", 48.8584, 2.2945}, {"48,2", 48, 2}, {"-33.8567,151.2152", -33.8567, 151.2152},
+            {"48°51'30.24\"N 2°17'40.2\"E", 48.8584, 2.2945}, {"48°51′30.24″ N, 2°17′40.2″ O", 48.8584, -2.2945},
+            {"2.2945E 48.8584N", 48.8584, 2.2945}, {"S 33 51.402 E 151 12.912", -33.8567, 151.2152},
+            {"https://www.google.com/maps/@48.8584,2.2945,15z", 48.8584, 2.2945},
+            {"https://www.google.com/maps/place/X/@48.1,2.1,17z/data=!3m1!8m2!3d48.8584!4d2.2945", 48.8584, 2.2945},
+            {"https://www.google.com/maps/search/?api=1&query=-33.8567%2C151.2152", -33.8567, 151.2152}};
+        for (const auto& g : good) {
+            double lat = 0, lon = 0;
+            CHECK(parseCoordinates(QString::fromUtf8(g.text), lat, lon));
+            CHECK(qAbs(lat - g.lat) < 1e-6 && qAbs(lon - g.lon) < 1e-6);
+        }
+        for (const char* bad : {"", "Paris", "12 rue de la Paix", "75002", "91.5, 2", "48.85, 200", "48 75 0 N 2 0 0 E", "48N 2N", "1 2 3",
+                                "Évry 2", "https://www.google.com/maps/place/Paris", "nes 4 5"}) {
+            double lat = 7, lon = 7;
+            CHECK(!parseCoordinates(QString::fromUtf8(bad), lat, lon) && lat == 7 && lon == 7);
+        }
+    }
 
     // File de téléchargement : un serveur en panne ne prive pas les autres, et l'avancement est juste.
     {

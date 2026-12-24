@@ -7,7 +7,12 @@
 #include <QMainWindow>
 
 class DataPanel;
+class PlaceSearch;
+class ToolPanel;
+class QCloseEvent;
 class QLabel;
+class QLineEdit;
+struct Place;
 class QProgressBar;
 
 /** @brief Fenêtre principale : menus, panneaux, réglages et attributions. */
@@ -20,10 +25,31 @@ public:
      * @param catalogPath chemin du catalogue
      * @param config réglages de départ
      * @param procedural vrai pour cocher la planète procédurale au lieu des données en ligne
+     * @param explicitCatalog vrai si le catalogue est imposé au lancement ; l'état enregistré des couches est alors ignoré
      */
-    MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool procedural);
+    MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool procedural, bool explicitCatalog);
+
+protected:
+    /**
+     * @brief Enregistre la configuration à la fermeture.
+     *
+     * @param e évènement de fermeture
+     */
+    void closeEvent(QCloseEvent* e) override;
 
 private:
+    /** @brief Fichiers locaux ajoutés par l'utilisateur. */
+    struct LocalFiles {
+        gf::LayerType type;   ///< Relief ou imagerie
+        QStringList files;   ///< Chemins
+        int epsg;   ///< Projection imposée, 0 sinon
+    };
+    /** @brief Relit les réglages du rendu, la lumière et la vue ; à appeler avant de créer les panneaux. */
+    void restoreSettings();
+    /** @brief Relit les couches, les fichiers locaux et la fenêtre ; à appeler quand tout est créé. */
+    void restoreLayers();
+    /** @brief Écrit toute la configuration. */
+    void saveConfig();
     /**
      * @brief Charge un catalogue et affiche les erreurs éventuelles.
      *
@@ -37,6 +63,16 @@ private:
      * @param type relief ou imagerie
      */
     void addLocal(gf::LayerType type);
+    /** @brief Ajoute la barre de recherche en haut de la fenêtre. */
+    void buildSearch();
+    /** @brief Va aux coordonnées saisies, ou lance la recherche du lieu. */
+    void startSearch();
+    /**
+     * @brief Va au lieu trouvé, ou propose les lieux si plusieurs conviennent.
+     *
+     * @param places lieux trouvés
+     */
+    void showPlaces(const QList<Place>& places);
     /** @brief Ajoute l'avancement des téléchargements au bas de la fenêtre. */
     void buildDownloads();
     /** @brief Met à jour l'avancement des téléchargements. */
@@ -52,6 +88,13 @@ private:
 
     GlobeWidget* m_globe = nullptr;   ///< Vue 3D
     DataPanel* m_data = nullptr;   ///< Panneau des données
+    ToolPanel* m_tools = nullptr;   ///< Panneau d'outils
+    QString m_defaultCatalog;   ///< Catalogue par défaut
+    QString m_catalog;   ///< Catalogue affiché
+    QList<LocalFiles> m_locals;   ///< Fichiers ajoutés depuis l'ouverture du catalogue
+    PlaceSearch* m_search = nullptr;   ///< Recherche de lieux
+    QLineEdit* m_place = nullptr;   ///< Champ de recherche
+    bool m_searched = false;   ///< Vrai après une recherche : la mention d'OpenStreetMap est alors affichée
     QProgressBar* m_progress = nullptr;   ///< Avancement des téléchargements
     QLabel* m_downloads = nullptr;   ///< Détail des téléchargements
     qint64 m_lastReceived = 0;   ///< Volume reçu à la dernière mise à jour (octets)

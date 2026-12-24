@@ -54,6 +54,22 @@ public:
      */
     void setLayerVisible(int layer, bool visible);
     /**
+     * @brief Caméra courante.
+     *
+     * @details Rend l'objet utilisé pour l'affichage, sans copie.
+     *
+     * @return la caméra
+     */
+    const gf::Camera& camera() const { return m_camera; }
+    /**
+     * @brief Remplace la caméra.
+     *
+     * @details Utilisée pour retrouver la vue de la session précédente ; demande un affichage.
+     *
+     * @param camera nouvelle caméra
+     */
+    void setCamera(const gf::Camera& camera) { m_camera = camera; update(); }
+    /**
      * @brief Avancement des téléchargements.
      *
      * @details Interroge le chargeur de tuiles.

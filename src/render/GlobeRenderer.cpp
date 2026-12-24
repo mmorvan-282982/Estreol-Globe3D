@@ -1201,9 +1201,15 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     set(P, "uWaveHeight", settings.waveHeight);
     set(P, "uFoam", settings.foam);
     set(P, "uClarity", qMax(1.f, settings.waterClarity));
-    // Mercator dilate les distances vers les pôles : le motif double de taille quand elles ont doublé.
-    const double waveScale = qPow(2.0, qRound(-std::log2(qMax(0.05, qCos(cam.lat)))));
-    set(P, "uWaveScale", float(waveScale));
+    // Au-dessus de kWaveAltitude, le motif grandit avec l'altitude : il occupe toujours la même place à l'écran. Il grandit
+    // aussi vers les pôles, où Mercator dilate les distances. L'altitude varie sans saut, même quand le regard se libère.
+    constexpr double kWaveAltitude = 1200.0;
+    const double zoomed = settings.wavesAtAnyZoom ? qMax(1.0, toGeodetic(c.position).h / kWaveAltitude) : 1.0;
+    const double octave = std::log2(zoomed / qMax(0.05, qCos(cam.lat)));
+    const double waveScale = qPow(2.0, std::floor(octave));
+    set(P, "uWaveScale[0]", float(waveScale));
+    set(P, "uWaveScale[1]", float(2 * waveScale));
+    set(P, "uWaveBlend", float(octave - std::floor(octave)));
     set(P, "uHeightTex", 0);
     set(P, "uDerivedTex", 1);
     set(P, "uTransmittance", 2);
@@ -1247,11 +1253,12 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
         if (slot >= 0) {
             // Position de la tuile dans chaque motif, calculée en double : les vagues restent fixées au globe. Le nombre
             // de motifs autour de la Terre est entier, donc sans raccord au 180e méridien.
-            static const char* kNames[] = {"uWaveOrigin[0]", "uWaveOrigin[1]", "uWaveOrigin[2]", "uWaveOrigin[3]"};
+            static const char* kNames[] = {"uWaveOrigin[0]", "uWaveOrigin[1]", "uWaveOrigin[2]", "uWaveOrigin[3]",
+                                          "uWaveOrigin[4]", "uWaveOrigin[5]", "uWaveOrigin[6]"};
             const double span = qPow(2.0, -t.id.z);
-            for (int i = 0; i < 4; ++i) {
-                const double patch = i < 3 ? kOceanPatch[i] * waveScale : kGustPatch;
-                const double turns = qMax(1.0, std::floor(2 * kPi * kWgsA / patch / 1024.0 + 0.5) * 1024.0);
+            for (int i = 0; i < 7; ++i) {
+                const double patch = i < 6 ? kOceanPatch[i % 3] * waveScale * (1 + i / 3) : kGustPatch;
+                const double turns = qMax(1.0, std::floor(2 * kPi * kWgsA / patch + 0.5));
                 const double x = t.id.x * span * turns, y = t.id.y * span * turns;
                 set(P, kNames[i], Vec3d{x - std::floor(x), y - std::floor(y), span * turns});
             }

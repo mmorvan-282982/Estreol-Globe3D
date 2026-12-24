@@ -349,7 +349,7 @@ void GlobeWidget::paintGL() {
     // Rendu continu seulement si quelque chose bouge : batterie et bruit du portable.
     bool waves = false;
     for (const gf::LayerDesc& l : std::as_const(m_renderer.layers())) waves |= l.type == gf::LayerType::Water && l.active();
-    waves &= m_camera.range < 2.0e5;
+    waves &= m_renderer.settings.wavesAtAnyZoom || m_camera.range < 2.0e5;   // de loin, les vraies vagues sont invisibles
     if (m_recorder.isRecording() || waves || m_renderer.uploadsPending() || !m_renderer.wanted().empty()) update();
 }
 

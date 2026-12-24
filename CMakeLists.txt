@@ -15,6 +15,53 @@ endif()
 if(MSVC)
   add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8> $<$<COMPILE_LANGUAGE:C,CXX>:/W3>)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+  file(GLOB _gf_msvc_include_dirs
+    "C:/Program Files (x86)/Microsoft Visual Studio/2022/*/VC/Tools/MSVC/*/include")
+  list(SORT _gf_msvc_include_dirs COMPARE NATURAL ORDER DESCENDING)
+  foreach(_gf_msvc_include_dir IN LISTS _gf_msvc_include_dirs)
+    if(EXISTS "${_gf_msvc_include_dir}")
+      include_directories("${_gf_msvc_include_dir}")
+    endif()
+  endforeach()
+
+  file(GLOB _gf_windows_sdk_include_dirs
+    "C:/Program Files (x86)/Windows Kits/10/Include/*/ucrt"
+    "C:/Program Files (x86)/Windows Kits/10/Include/*/shared"
+    "C:/Program Files (x86)/Windows Kits/10/Include/*/um"
+    "C:/Program Files (x86)/Windows Kits/10/Include/*/winrt"
+    "C:/Program Files (x86)/Windows Kits/10/Include/*/cppwinrt")
+  list(SORT _gf_windows_sdk_include_dirs COMPARE NATURAL ORDER DESCENDING)
+  foreach(_gf_windows_sdk_include_dir IN LISTS _gf_windows_sdk_include_dirs)
+    if(EXISTS "${_gf_windows_sdk_include_dir}")
+      include_directories("${_gf_windows_sdk_include_dir}")
+    endif()
+  endforeach()
+
+  file(GLOB _gf_msvc_lib_dirs
+    "C:/Program Files (x86)/Microsoft Visual Studio/2022/*/VC/Tools/MSVC/*/lib/x64")
+  list(SORT _gf_msvc_lib_dirs COMPARE NATURAL ORDER DESCENDING)
+  if(_gf_msvc_lib_dirs)
+    list(GET _gf_msvc_lib_dirs 0 _gf_msvc_lib_dir)
+    link_directories("${_gf_msvc_lib_dir}")
+  endif()
+
+  file(GLOB _gf_windows_sdk_lib_dirs
+    "C:/Program Files (x86)/Windows Kits/10/Lib/*/*/x64"
+    "C:/Program Files (x86)/Windows Kits/10/Lib/*/um/x64")
+  list(SORT _gf_windows_sdk_lib_dirs COMPARE NATURAL ORDER DESCENDING)
+  foreach(_gf_windows_sdk_lib_dir IN LISTS _gf_windows_sdk_lib_dirs)
+    if(EXISTS "${_gf_windows_sdk_lib_dir}")
+      link_directories("${_gf_windows_sdk_lib_dir}")
+    endif()
+  endforeach()
+  file(GLOB _gf_windows_ucrt_lib_dirs
+    "C:/Program Files (x86)/Windows Kits/10/Lib/*/ucrt/x64")
+  list(SORT _gf_windows_ucrt_lib_dirs COMPARE NATURAL ORDER DESCENDING)
+  foreach(_gf_windows_ucrt_lib_dir IN LISTS _gf_windows_ucrt_lib_dirs)
+    if(EXISTS "${_gf_windows_ucrt_lib_dir}")
+      link_directories("${_gf_windows_ucrt_lib_dir}")
+    endif()
+  endforeach()
 else()
   add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-Wall> $<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>)
 endif()
@@ -25,6 +72,7 @@ add_library(gf_engine STATIC
   src/core/Quadtree.cpp src/core/Synthetic.cpp
   src/capture/AviWriter.cpp
   src/data/Codecs.cpp src/data/Tiff.cpp src/data/Raster.cpp src/data/LocalLayer.cpp src/data/WorldWindConfig.cpp
+  src/app/LayerState.cpp
   src/compute/relief_cpu.c src/compute/ReliefProcessor.cpp
   src/render/GlobeRenderer.cpp)
 target_include_directories(gf_engine PUBLIC src)
@@ -73,6 +121,8 @@ if(GF_BUILD_APP)
   qt_standard_project_setup()
   qt_add_executable(GlobeFusion WIN32
     src/app/main.cpp
+    src/app/AppConfig.h src/app/AppConfig.cpp
+    src/app/PlaceSearch.h src/app/PlaceSearch.cpp
     src/app/LayerCatalog.h src/app/LayerCatalog.cpp
     src/app/TileFetcher.h src/app/TileFetcher.cpp
     src/app/GlobeWidget.h src/app/GlobeWidget.cpp

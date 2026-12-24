@@ -84,6 +84,7 @@ struct RenderSettings {
     bool atmosphere = true;
     float waveHeight = 1.5f;     ///< Hauteur significative des vagues (m) ; 0 = mer d'huile
     float windDirection = 300.f; ///< Direction d'où viennent le vent et les vagues (degrés depuis le nord)
+    bool wavesAtAnyZoom = true;  ///< Vagues de même taille à l'écran à tout zoom ; sinon, taille réelle
     float foam = 1.f;            ///< Quantité d'écume, 0 = aucune
     float waterClarity = 30.f;   ///< Limpidité de l'eau : plus grand = fond visible plus profond (m)
     /** @brief Affiche le maillage. */

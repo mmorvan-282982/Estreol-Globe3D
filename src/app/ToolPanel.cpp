@@ -3,6 +3,7 @@
  * @brief Implémentation du panneau d'outils et du cadran de lumière.
  */
 #include "ToolPanel.h"
+#include "AppConfig.h"
 #include "Controls.h"
 #include "GlobeWidget.h"
 #include <QCheckBox>
@@ -292,6 +293,11 @@ QWidget* ToolPanel::buildWater() {
         describe(v);
         m_globe->update();
     }));
+    auto* anyZoom = new QCheckBox(tr("Même rendu à tout zoom"));
+    anyZoom->setChecked(s.wavesAtAnyZoom);
+    anyZoom->setToolTip(tr("Les vagues grandissent avec l'altitude pour rester visibles ; sinon, elles gardent leur taille réelle"));
+    connect(anyZoom, &QCheckBox::toggled, this, [this](bool on) { m_globe->settings().wavesAtAnyZoom = on; m_globe->update(); });
+    f->addRow(anyZoom);
     auto bind = [this](float& target) { return [this, &target](float v) { target = v; m_globe->update(); }; };
     auto* wind = realSlider(0, 360, double(s.windDirection), bind(s.windDirection));
     wind->setToolTip(tr("Direction d'où vient le vent, comptée depuis le nord vers l'est"));
@@ -313,18 +319,18 @@ QWidget* ToolPanel::buildCapture() {
     auto* box = new QWidget;
     auto* v = new QVBoxLayout(box);
     v->setContentsMargins(0, 0, 0, 0);
-    QSettings settings;
+    QSettings settings(configPath(), QSettings::IniFormat);
     v->addWidget(title(tr("Capture vidéo")));
 
     m_directory = new QLineEdit(QDir::toNativeSeparators(settings.value(QStringLiteral("capture/dossier"), VideoRecorder::defaultDirectory()).toString()));
     m_directory->setToolTip(tr("Dossier d'enregistrement"));
-    connect(m_directory, &QLineEdit::editingFinished, this, [this] { QSettings().setValue(QStringLiteral("capture/dossier"), m_directory->text()); });
+    connect(m_directory, &QLineEdit::editingFinished, this, [this] { QSettings(configPath(), QSettings::IniFormat).setValue(QStringLiteral("capture/dossier"), m_directory->text()); });
     m_browse = new QPushButton(tr("Choisir..."));
     connect(m_browse, &QPushButton::clicked, this, [this] {
         const QString d = QFileDialog::getExistingDirectory(window(), tr("Dossier d'enregistrement"), m_directory->text());
         if (d.isEmpty()) return;
         m_directory->setText(QDir::toNativeSeparators(d));
-        QSettings().setValue(QStringLiteral("capture/dossier"), d);
+        QSettings(configPath(), QSettings::IniFormat).setValue(QStringLiteral("capture/dossier"), d);
     });
     auto* open = new QPushButton(tr("Ouvrir"));
     connect(open, &QPushButton::clicked, this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(m_directory->text())); });
@@ -376,7 +382,7 @@ void ToolPanel::toggleRecording() {
         const int fps = m_fps->currentIndex() == 1 ? 60 : 30;
         QString error;
         if (m_globe->startRecording(m_directory->text(), VideoRecorder::Format(m_format->currentIndex()), fps, error)) {
-            QSettings settings;
+            QSettings settings(configPath(), QSettings::IniFormat);
             settings.setValue(QStringLiteral("capture/format"), m_format->currentIndex());
             settings.setValue(QStringLiteral("capture/ips"), fps);
             m_captureText->clear();
