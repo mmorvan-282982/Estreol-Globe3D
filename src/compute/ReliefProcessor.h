@@ -4,6 +4,7 @@
  */
 #pragma once
 #include "../data/LocalLayer.h"
+#include "../data/VectorTile.h"
 #include "relief.h"
 #include <QAtomicInt>
 #include <QByteArray>
@@ -27,6 +28,8 @@ struct TilePayload {
     QByteArray rgba;            ///< Imagerie
     QList<float> heights;         ///< Élévation (m)
     QList<float> derived;         ///< Pentes, vue du ciel, courbure
+    QSharedPointer<BuildingMesh> buildings;   ///< Bâtiments en volume
+    bool surface = false;   ///< Le relief contient déjà les bâtiments et la végétation
     /** @brief Altitudes extrêmes (m). */
     float minHeight = 0, maxHeight = 0;
 };
@@ -100,6 +103,22 @@ struct HeightEncoding {
         return heights;
     }
 };
+
+/**
+ * @brief Lit une grille d'altitudes flottantes sur 32 bits (BIL petit-boutiste), avec ses trous.
+ *
+ * @details Les valeurs absurdes, et le zéro exact que certains serveurs rendent hors de leur zone, comptent comme absentes. Le
+ * poids croît de 0 à 1 en s'éloignant des trous, sur 16 pixels, pour un raccord sans marche avec le relief mondial. Le bord de
+ * la tuile n'est pas un trou.
+ *
+ * @param bytes réponse du serveur
+ * @param n côté attendu de la grille
+ * @param[out] heights altitudes (m)
+ * @param[out] weights poids de 0 à 1
+ * @param[out] any vrai si au moins une altitude est présente
+ * @return faux si la réponse n'a pas la taille attendue
+ */
+bool decodeRaw32(const QByteArray& bytes, int n, QList<float>& heights, QList<float>& weights, bool& any);
 
 /** @brief Fusionne les reliefs d'une tuile et en calcule les grandeurs dérivées. */
 class ReliefProcessor {

@@ -18,6 +18,8 @@ constexpr qsizetype kMaxMeshes = 1600;
 /** @brief Dimensions de la texture de transmittance. */
 constexpr int kLutW = 256, kLutH = 64;
 constexpr double kRetryDelay = 15.0;      ///< S
+/** @brief Mémoire graphique réservée aux bâtiments (octets). */
+constexpr qsizetype kMaxBuildingBytes = qsizetype(512) << 20;
 
 /** @brief Sommet d'une tuile : position relative, normale, coordonnée de texture, indicateur de jupe. */
 struct Vertex { float pos[3], up[3], uv[2], skirt; };
@@ -119,8 +121,8 @@ unsigned GlobeRenderer::compile(unsigned type, const QString& file, QString& err
 /**
  * @brief Compile et lie tous les programmes.
  *
- * @details Compile puis lie les programmes : terrain, composition, transmittance, ombre et les trois étapes de
- * la houle. Au premier
+ * @details Compile puis lie les programmes : terrain, composition, transmittance, ombre, les trois étapes de
+ * la houle, les bâtiments et les trois effets de qualité d'image. Au premier
  * échec, détruit tout ce qui a été créé pour ne rien laisser à moitié prêt.
  *
  * @param[out] out tableau de @c kPrograms programmes
@@ -156,7 +158,12 @@ bool GlobeRenderer::buildPrograms(Program* out, QString& error) {
                     link({{glc::VERTEX_SHADER, "terrain.vert"}, {glc::FRAGMENT_SHADER, "shadow.frag"}}, out[3]) &&
                     link({{glc::COMPUTE_SHADER, "ocean_spectrum.comp"}}, out[4]) &&
                     link({{glc::COMPUTE_SHADER, "ocean_fft.comp"}}, out[5]) &&
-                    link({{glc::COMPUTE_SHADER, "ocean_maps.comp"}}, out[6]);
+                    link({{glc::COMPUTE_SHADER, "ocean_maps.comp"}}, out[6]) &&
+                    link({{glc::VERTEX_SHADER, "building.vert"}, {glc::FRAGMENT_SHADER, "building.frag"}}, out[7]) &&
+                    link({{glc::VERTEX_SHADER, "building.vert"}, {glc::FRAGMENT_SHADER, "shadow.frag"}}, out[8]) &&
+                    link({{glc::VERTEX_SHADER, "fullscreen.vert"}, {glc::FRAGMENT_SHADER, "contact.frag"}}, out[9]) &&
+                    link({{glc::VERTEX_SHADER, "fullscreen.vert"}, {glc::FRAGMENT_SHADER, "smooth.frag"}}, out[10]) &&
+                    link({{glc::VERTEX_SHADER, "fullscreen.vert"}, {glc::FRAGMENT_SHADER, "sharpen.frag"}}, out[11]);
     if (!ok)
         for (int i = 0; i < kPrograms; ++i)
             if (out[i].id) { gl.DeleteProgram(out[i].id); out[i].id = 0; }
@@ -287,6 +294,16 @@ bool GlobeRenderer::init(GlApi::Loader loader, const QString& shaderDir, QString
         gl.VertexArrayAttribFormat(m_vao, a, attrs[a].count, glc::FLOAT_, 0, unsigned(attrs[a].offset));
         gl.VertexArrayAttribBinding(m_vao, a, 0);
     }
+    gl.CreateVertexArrays(1, &m_buildingVao);
+    const struct { int count; unsigned type; size_t offset; } parts[] = {
+        {3, glc::FLOAT_, offsetof(BuildingVertex, pos)}, {3, glc::BYTE_, offsetof(BuildingVertex, normal)},
+        {1, glc::FLOAT_, offsetof(BuildingVertex, height)}, {1, glc::FLOAT_, offsetof(BuildingVertex, index)},
+        {2, glc::UNSIGNED_SHORT, offsetof(BuildingVertex, place)}};
+    for (unsigned a = 0; a < 5; ++a) {
+        gl.EnableVertexArrayAttrib(m_buildingVao, a);
+        gl.VertexArrayAttribFormat(m_buildingVao, a, parts[a].count, parts[a].type, parts[a].type != glc::FLOAT_, unsigned(parts[a].offset));
+        gl.VertexArrayAttribBinding(m_buildingVao, a, 0);
+    }
 
     auto tex = [&](unsigned fmt, int w, int h) {
         unsigned t = 0;
@@ -305,6 +322,12 @@ bool GlobeRenderer::init(GlApi::Loader loader, const QString& shaderDir, QString
     gl.TextureSubImage2D(m_flatHeight, 0, 0, 0, 1, 1, glc::RED, glc::FLOAT_, &one);
     gl.TextureSubImage2D(m_flatDerived, 0, 0, 0, 1, 1, glc::RGBA, glc::FLOAT_, flat);
     gl.CreateFramebuffers(1, &m_fbo);
+    gl.CreateFramebuffers(1, &m_contactFbo);
+    gl.CreateFramebuffers(2, m_screenFbo);
+    m_photos = QList<Photo>(qsizetype(kPhotoSide) * kPhotoSide);
+    m_sentPhotos = m_photos;
+    gl.CreateBuffers(1, &m_photoBuffer);
+    gl.NamedBufferStorage(m_photoBuffer, m_photos.size() * qsizetype(sizeof(Photo)), m_photos.constData(), glc::DYNAMIC_STORAGE_BIT);
 
     gl.CreateTextures(glc::TEXTURE_2D_ARRAY, 1, &m_shadowTex);
     gl.TextureStorage3D(m_shadowTex, 1, glc::DEPTH_COMPONENT32F, kShadowSize, kShadowSize, kCascades);
@@ -369,14 +392,19 @@ void GlobeRenderer::shutdown() {
     m_copyCount = 0;
     gl.DeleteFramebuffers(kCascades, m_shadowFbo);
     for (unsigned* t : {&m_lut, &m_flatHeight, &m_flatDerived, &m_colorTex, &m_depthTex, &m_shadowTex,
-                        &m_oceanField, &m_oceanWaves, &m_oceanMoments})
+                        &m_oceanField, &m_oceanWaves, &m_oceanMoments,
+                        &m_contactTex, &m_screenTex[0], &m_screenTex[1]})
         if (*t) { gl.DeleteTextures(1, t); *t = 0; }
     for (Pool& p : m_pools) {
         if (p.tex) gl.DeleteTextures(1, &p.tex);
         p = {};
     }
     gl.DeleteFramebuffers(1, &m_fbo);
+    gl.DeleteFramebuffers(1, &m_contactFbo);
+    gl.DeleteFramebuffers(2, m_screenFbo);
+    gl.DeleteBuffers(1, &m_photoBuffer);
     gl.DeleteVertexArrays(1, &m_vao);
+    gl.DeleteVertexArrays(1, &m_buildingVao);
     gl.DeleteVertexArrays(1, &m_emptyVao);
     gl.DeleteBuffers(1, &m_ibo);
 }
@@ -397,9 +425,11 @@ void GlobeRenderer::setLayers(QList<LayerDesc> layers) {
     m_layers = std::move(layers);
     m_reliefs.clear();
     m_order.clear();
+    m_blocks.clear();
+    ++m_reliefEpoch;
     for (int i = 0; i < int(m_layers.size()); ++i) {
-        if (m_layers[i].type != LayerType::Elevation) m_order.append(i);
-        else m_reliefs.append(i);
+        if (isDrape(m_layers[i].type)) m_order.append(i);
+        else if (m_layers[i].type == LayerType::Elevation) m_reliefs.append(i);
     }
 }
 
@@ -414,7 +444,7 @@ void GlobeRenderer::setLayers(QList<LayerDesc> layers) {
 void GlobeRenderer::setOrder(const QList<int>& order) {
     QList<int> known;
     for (int i : order)
-        if (i >= 0 && i < int(m_layers.size()) && m_layers[i].type != LayerType::Elevation && !known.contains(i)) known.append(i);
+        if (i >= 0 && i < int(m_layers.size()) && isDrape(m_layers[i].type) && !known.contains(i)) known.append(i);
     QList<int> missing;
     for (int i : std::as_const(m_order))
         if (!known.contains(i)) missing.append(i);
@@ -440,13 +470,36 @@ void GlobeRenderer::submit(TilePayload&& p) {
 /**
  * @brief Indique si des tuiles reçues attendent leur transfert vers le GPU.
  *
- * @details Consulte la file sous verrou.
+ * @details Consulte la file sous verrou. Des bâtiments à poser sur le relief demandent aussi une nouvelle image.
  *
  * @return vrai s'il en reste
  */
 bool GlobeRenderer::uploadsPending() {
     QMutexLocker g(&m_inboxLock);
-    return !m_inbox.isEmpty();
+    return m_unsettled || !m_inbox.isEmpty();
+}
+
+/**
+ * @brief Recharge le relief sans toucher aux images ; contexte OpenGL courant requis.
+ *
+ * @details Copie les nouvelles emprises, puis libère les tuiles de relief, chargées ou en attente. Les images et les bâtiments
+ * restent en cache ; ces derniers seront reposés sur le nouveau relief.
+ *
+ * @param layers mêmes couches, dont les emprises du relief fin ont changé
+ */
+void GlobeRenderer::resetRelief(const QList<LayerDesc>& layers) {
+    if (layers.size() != m_layers.size()) return;
+    for (qsizetype i = 0; i < layers.size(); ++i) m_layers[i].local = layers[i].local;
+    const auto isRelief = [this](const TileKey& k) { return m_layers[k.source].type == LayerType::Elevation; };
+    for (auto it = m_textures.begin(); it != m_textures.end();)
+        if (isRelief(it.key())) { freeTexture(it.value()); it = m_textures.erase(it); } else ++it;
+    m_wanted.clear();
+    ++m_reliefEpoch;
+    QMutexLocker g(&m_inboxLock);
+    QList<TilePayload> kept;
+    for (TilePayload& p : m_inbox)
+        if (!isRelief(p.key)) kept.append(std::move(p));
+    m_inbox = std::move(kept);
 }
 
 /**
@@ -461,6 +514,10 @@ void GlobeRenderer::freeTexture(Texture& t) {
     if (t.pool >= 0) { m_pools[t.pool].free.append(t.slice); t.pool = -1; }
     for (unsigned* id : {&t.height, &t.derived})
         if (*id) { gl.DeleteTextures(1, id); *id = 0; }
+    for (unsigned* id : {&t.vertices, &t.bases})
+        if (*id) { gl.DeleteBuffers(1, id); *id = 0; }
+    t.mesh.reset();
+    t.bytes = 0;
 }
 
 /**
@@ -542,6 +599,22 @@ void GlobeRenderer::upload(TilePayload& p) {
         }
         return id;
     };
+    if (p.buildings) {
+        t.mesh = p.buildings;
+        BuildingMesh& m = *t.mesh;
+        if (!m.vertices.isEmpty()) {
+            t.bytes = m.vertices.size() * qsizetype(sizeof(BuildingVertex));
+            gl.CreateBuffers(1, &t.vertices);
+            gl.NamedBufferStorage(t.vertices, t.bytes, m.vertices.constData(), 0);
+            gl.CreateBuffers(1, &t.bases);
+            gl.NamedBufferStorage(t.bases, m.feet.size() * qsizetype(sizeof(float)), nullptr, glc::DYNAMIC_STORAGE_BIT);
+            m.vertices = {};   // seuls les points au sol restent utiles
+        }
+        t.epoch = 0;
+        t.ready = true;
+        t.failed = false;
+        return;
+    }
     int levels = 1;
     while ((qMax(p.width, p.height) >> levels) > 0) ++levels;
     gl.PixelStorei(glc::UNPACK_ALIGNMENT, 4);
@@ -551,6 +624,8 @@ void GlobeRenderer::upload(TilePayload& p) {
         t.heights = std::move(p.heights);
         t.lo = p.minHeight;
         t.hi = p.maxHeight;
+        t.surface = p.surface;
+        ++m_reliefEpoch;
     } else {
         t.pool = takeSlice(p.width, p.height, t.slice);
         if (t.pool < 0) {   // tout est occupé par les images affichées : nouvel essai plus tard
@@ -707,6 +782,18 @@ void GlobeRenderer::evict() {
     };
     purge(m_textures, kMaxTextures, [this](Texture& t) { freeTexture(t); });
     purge(m_meshes, kMaxMeshes, [this](Mesh& m) { gl.DeleteBuffers(1, &m.vbo); });
+    // Les bâtiments d'une ville dense pèsent bien plus qu'une image : ils ont leur propre limite.
+    qsizetype bytes = 0;
+    for (const Texture& t : std::as_const(m_textures)) bytes += t.bytes;
+    while (bytes > kMaxBuildingBytes) {
+        auto oldest = m_textures.end();
+        for (auto it = m_textures.begin(); it != m_textures.end(); ++it)
+            if (it->bytes && it->lastUse + 2 < m_frame && (oldest == m_textures.end() || it->lastUse < oldest->lastUse)) oldest = it;
+        if (oldest == m_textures.end()) break;
+        bytes -= oldest->bytes;
+        freeTexture(oldest.value());
+        m_textures.erase(oldest);
+    }
 }
 
 // --- Géométrie -------------------------------------------------------------------
@@ -764,7 +851,7 @@ const GlobeRenderer::Mesh& GlobeRenderer::meshFor(const TileId& id) {
  */
 void GlobeRenderer::resizeTargets(int w, int h) {
     if (w == m_w && h == m_h) return;
-    for (unsigned* t : {&m_colorTex, &m_depthTex})
+    for (unsigned* t : {&m_colorTex, &m_depthTex, &m_contactTex, &m_screenTex[0], &m_screenTex[1]})
         if (*t) gl.DeleteTextures(1, t);
     auto make = [&](unsigned& t, unsigned fmt) {
         gl.CreateTextures(glc::TEXTURE_2D, 1, &t);
@@ -778,6 +865,13 @@ void GlobeRenderer::resizeTargets(int w, int h) {
     make(m_depthTex, glc::DEPTH_COMPONENT32F);
     gl.NamedFramebufferTexture(m_fbo, glc::COLOR_ATTACHMENT0, m_colorTex, 0);
     gl.NamedFramebufferTexture(m_fbo, glc::DEPTH_ATTACHMENT, m_depthTex, 0);
+    make(m_contactTex, glc::R8);
+    gl.NamedFramebufferTexture(m_contactFbo, glc::COLOR_ATTACHMENT0, m_contactTex, 0);
+    for (int i = 0; i < 2; ++i) {
+        make(m_screenTex[i], glc::RGBA8);
+        for (unsigned f : {glc::TEXTURE_MIN_FILTER, glc::TEXTURE_MAG_FILTER}) gl.TextureParameteri(m_screenTex[i], f, int(glc::LINEAR));
+        gl.NamedFramebufferTexture(m_screenFbo[i], glc::COLOR_ATTACHMENT0, m_screenTex[i], 0);
+    }
     m_w = w;
     m_h = h;
 }
@@ -988,6 +1082,204 @@ void GlobeRenderer::simulateOcean() {
     gl.GenerateTextureMipmap(m_oceanMoments);
 }
 
+// --- Bâtiments ----------------------------------------------------------------------
+
+/**
+ * @brief Choisit la source de bâtiments d'une cellule.
+ *
+ * @details Parcourt les couches de bâtiments dans l'ordre du catalogue et retient la première qui a quelque chose ici. Une tuile
+ * vide, absente ou en échec laisse la place à la source suivante, donc deux sources ne se superposent jamais. Une tuile en
+ * route fait attendre, pour ne pas montrer une source puis l'autre.
+ *
+ * @param cell cellule, au niveau kBuildingCell
+ * @param ask vrai pour demander les tuiles manquantes
+ * @param[out] block bâtiments trouvés
+ * @return faux s'il n'y a rien à dessiner
+ */
+bool GlobeRenderer::pickBlock(const TileId& cell, bool ask, Block& block) {
+    for (int s = 0; s < int(m_layers.size()); ++s) {
+        const LayerDesc& l = m_layers[s];
+        if (l.type != LayerType::Buildings || !l.active() || !l.area.intersects(cell)) continue;
+        block.key = {s, cell.ancestor(l.tileLevel)};
+        if (ask) request(s, block.key.id);
+        const auto it = m_textures.find(block.key);
+        if (it == m_textures.end() || (!it->ready && !it->failed)) return false;
+        if (!it->ready) continue;
+        const int side = 1 << (kBuildingCell - block.key.id.z);
+        const int i = (cell.y - block.key.id.y * side) * side + cell.x - block.key.id.x * side;
+        if (!it->mesh || i + 1 >= it->mesh->first.size()) continue;
+        block.first = it->mesh->first[i];
+        block.count = it->mesh->first[i + 1] - block.first;
+        if (block.count == 0) continue;
+        it->lastUse = m_frame;
+        return true;
+    }
+    return false;
+}
+
+/**
+ * @brief Dresse la liste des bâtiments de l'image et demande ceux qui manquent.
+ *
+ * @details Une cellule est retenue dès qu'une de ses tuiles de terrain atteint le niveau d'activation : les bâtiments
+ * apparaissent donc près de la caméra et pas à l'horizon. Rien n'est dessiné là où le relief affiché est un modèle de surface,
+ * qui contient déjà les bâtiments. Les cellules voisines déjà chargées sont ajoutées pour leurs ombres,
+ * si elles sont hors champ.
+ *
+ * @param tiles tuiles de terrain visibles
+ */
+void GlobeRenderer::collectBlocks(const QList<VisibleTile>& tiles) {
+    m_blocks.clear();
+    int level = 99;
+    for (const LayerDesc& l : std::as_const(m_layers))
+        if (l.type == LayerType::Buildings && l.active()) level = qMin(level, qMax(l.minLevel, kBuildingCell));
+    if (level == 99) return;
+    QList<TileId> cells;
+    QSet<TileId> known, covered, distant;
+    for (const VisibleTile& t : tiles) {   // de la plus proche à la plus lointaine
+        if (t.id.z < level) { distant.insert(t.id.ancestor(kBuildingCell)); continue; }
+        const TileId cell = t.id.ancestor(kBuildingCell);
+        if (!known.contains(cell)) { known.insert(cell); cells.append(cell); }
+        TileId source;
+        const Texture* relief = bestHeights(t.id, source);
+        if (relief && relief->surface) covered.insert(cell);
+    }
+    Block block;
+    for (const TileId& c : std::as_const(cells))
+        if (!covered.contains(c) && pickBlock(c, true, block)) m_blocks.append(block);
+    if (!settings.shadows) return;
+    block.visible = false;
+    for (const TileId& c : std::as_const(cells))
+        for (int k = 0; k < 9; ++k) {
+            const TileId n{c.z, c.x + k % 3 - 1, c.y + k / 3 - 1};
+            if (known.contains(n)) continue;
+            known.insert(n);
+            bool shown = false;   // à l'écran mais trop loin : une ombre sans son bâtiment surprendrait
+            for (int z = 0; z <= n.z && !shown; ++z) shown = distant.contains(n.ancestor(z));
+            if (shown) continue;
+            if (pickBlock(n, false, block)) m_blocks.append(block);
+        }
+}
+
+/**
+ * @brief Pose les bâtiments sur le relief chargé, quelques-uns par image.
+ *
+ * @details L'altitude de la base est la plus basse de quatre points du contour. Elle dépend des tuiles de relief présentes, donc
+ * elle est revue à chaque arrivée. Le travail est réparti sur plusieurs images, en commençant par les tuiles posées sur le
+ * relief le plus ancien, pour que toutes finissent par passer.
+ */
+void GlobeRenderer::settleBlocks() {
+    m_unsettled = false;
+    QList<Texture*> stale;
+    for (const Block& b : std::as_const(m_blocks)) {
+        Texture* t = &m_textures[b.key];
+        if (t->epoch != m_reliefEpoch && !stale.contains(t)) stale.append(t);
+    }
+    std::stable_sort(stale.begin(), stale.end(), [](const Texture* a, const Texture* b) { return a->epoch < b->epoch; });
+    qsizetype budget = 3000;
+    for (Texture* t : std::as_const(stale)) {
+        if (budget <= 0) { m_unsettled = true; break; }
+        const QList<BuildingFoot>& feet = t->mesh->feet;
+        QList<float> bases(feet.size());
+        for (qsizetype i = 0; i < feet.size(); ++i) {
+            double low = 1e9;
+            for (int k = 0; k < BuildingFoot::kPoints; ++k) low = qMin(low, groundHeight(feet[i].lat[k], feet[i].lon[k]));
+            bases[i] = float(low);
+        }
+        gl.NamedBufferSubData(t->bases, 0, bases.size() * qsizetype(sizeof(float)), bases.constData());
+        t->epoch = m_reliefEpoch;
+        budget -= feet.size();
+    }
+}
+
+/**
+ * @brief Remplit la table qui associe à chaque endroit sa photo aérienne, puis l'envoie si elle a changé.
+ *
+ * @details Le terrain est dessiné tuile par tuile, avec ses images. Un bâtiment chevauche plusieurs de ces tuiles : son shader
+ * cherche donc la bonne image dans une table, à raison d'une case par tuile du niveau 19. La photo retenue est l'image normale
+ * la plus haute dans l'ordre des couches, assez opaque et au moins de niveau 15 : au-delà, un toit ne ferait que quelques
+ * pixels. Chaque cellule reçoit d'abord sa photo d'ensemble, utile quand le sol est hors champ mais pas le toit, puis les
+ * tuiles visibles la précisent, de la plus lointaine à la plus proche.
+ *
+ * @param tiles tuiles de terrain visibles
+ */
+void GlobeRenderer::updatePhotos(const QList<VisibleTile>& tiles) {
+    m_photos.fill(Photo());
+    const auto fill = [this](const TileId& wanted) {
+        const TileId id = wanted.ancestor(kPhotoLevel);
+        for (qsizetype i = m_order.size(); i-- > 0;) {
+            const LayerDesc& l = m_layers[m_order.at(i)];
+            if (l.type != LayerType::Imagery || l.blend != BlendMode::Normal || !l.active() || l.opacity < 0.5f) continue;
+            TileId source;
+            const Texture* t = best(m_order.at(i), id, l.servedLevel(id), source);
+            if (!t || t->pool < 0 || source.z < 15) continue;
+            const int down = kPhotoLevel - id.z, up = kPhotoLevel - source.z, side = 1 << down;
+            const double scale = qPow(2.0, -up);
+            for (int y = id.y << down, y1 = y + side; y < y1; ++y)
+                for (int x = id.x << down, x1 = x + side; x < x1; ++x) {
+                    Photo& p = m_photos[qsizetype(y & (kPhotoSide - 1)) * kPhotoSide + (x & (kPhotoSide - 1))];
+                    p.tile = quint32(t->pool + 1) | quint32(t->slice) << 8;
+                    p.key = quint32(up) | quint32(qRound(l.opacity * 255.f)) << 8 | quint32((x >> 8) & 255) << 16 | quint32((y >> 8) & 255) << 24;
+                    p.offset[0] = float(x * scale - source.x);
+                    p.offset[1] = float(y * scale - source.y);
+                }
+            return;
+        }
+    };
+    QSet<TileId> done;
+    for (qsizetype i = tiles.size(); i-- > 0;) {
+        const TileId cell = tiles[i].id.ancestor(kBuildingCell);
+        if (cell.z < kBuildingCell || done.contains(cell)) continue;
+        done.insert(cell);
+        fill(cell);
+    }
+    for (qsizetype i = tiles.size(); i-- > 0;)
+        if (tiles[i].id.z > kBuildingCell) fill(tiles[i].id);
+    const qsizetype bytes = m_photos.size() * qsizetype(sizeof(Photo));
+    if (std::memcmp(m_photos.constData(), m_sentPhotos.constData(), size_t(bytes)) == 0) return;
+    gl.NamedBufferSubData(m_photoBuffer, 0, bytes, m_photos.constData());
+    m_sentPhotos = m_photos;
+}
+
+/**
+ * @brief Dessine les bâtiments.
+ *
+ * @details Les bâtiments jamais posés sur un relief attendent l'image suivante. Pour une carte d'ombre, les cellules hors du
+ * volume éclairé sont écartées.
+ *
+ * @param p programme actif
+ * @param origin origine des coordonnées de rendu (m, ECEF)
+ * @param box volume d'ombre, ou nullptr pour la vue
+ */
+void GlobeRenderer::drawBlocks(Program& p, const Vec3d& origin, const ShadowBox* box) {
+    if (m_blocks.isEmpty()) return;
+    gl.UseProgram(p.id);
+    gl.BindVertexArray(m_buildingVao);
+    set(p, "uExaggeration", settings.exaggeration);
+    for (const Block& b : std::as_const(m_blocks)) {
+        const auto it = m_textures.constFind(b.key);
+        if (it == m_textures.constEnd() || !it->epoch || (!box && !b.visible)) continue;
+        const BuildingMesh& m = *it->mesh;
+        const Vec3d offset = m.center - origin;
+        if (box) {
+            const double reach = box->radius + metersPerPixel(b.key.id.z, tileLat(b.key.id.y + 0.5, b.key.id.z), 1) + 10000;
+            if (qFabs(dot(offset, box->x)) > reach || qFabs(dot(offset, box->y)) > reach) continue;
+        }
+        const Vec3d east = normalize(Vec3d{-m.up.y, m.up.x, 0});
+        set(p, "uTileOffset", offset);
+        set(p, "uUp", m.up);
+        set(p, "uEast", east);
+        set(p, "uNorth", cross(m.up, east));
+        const int cells = 1 << (kPhotoLevel - b.key.id.z);
+        set(p, "uPhotoScale", float(cells));
+        if (!box) gl.ProgramUniform2f(p.id, loc(p, "uPhotoBase"), float(b.key.id.x * cells), float(b.key.id.y * cells));
+        gl.BindBufferBase(glc::SHADER_STORAGE_BUFFER, 0, it->bases);
+        gl.VertexArrayVertexBuffer(m_buildingVao, 0, it->vertices, 0, int(sizeof(BuildingVertex)));
+        gl.DrawArrays(glc::TRIANGLES, b.first, b.count);
+        if (!box) ++stats.buildings;
+    }
+    gl.BindBufferBase(glc::SHADER_STORAGE_BUFFER, 0, 0);
+}
+
 /**
  * @brief Dessine les cascades d'ombre.
  *
@@ -1008,8 +1300,6 @@ void GlobeRenderer::renderShadows(const Camera& cam, const Vec3d& sun, const Sel
     if (!settings.shadows || settings.shadowStrength <= 0 || cam.range > 1.5e6 || sinEl < -0.03 || reliefLayer() < 0) return;
 
     Program& P = m_shadowProg;
-    gl.UseProgram(P.id);
-    gl.BindVertexArray(m_vao);
     set(P, "uHeightTex", 0);
     set(P, "uExaggeration", settings.exaggeration);
     gl.DepthFunc(glc::LESS);
@@ -1039,6 +1329,8 @@ void GlobeRenderer::renderShadows(const Camera& cam, const Vec3d& sun, const Sel
 
         gl.BindFramebuffer(glc::FRAMEBUFFER, m_shadowFbo[i]);
         gl.ClearNamedFramebufferfv(m_shadowFbo[i], glc::DEPTH, 0, &one);
+        gl.UseProgram(P.id);
+        gl.BindVertexArray(m_vao);
         gl.ProgramUniformMatrix4fv(P.id, loc(P, "uViewProj"), 1, 0, m);
         for (const TileId& id : selectShadowTiles(b, sp)) {
             const Mesh& mesh = meshFor(id);
@@ -1049,6 +1341,8 @@ void GlobeRenderer::renderShadows(const Camera& cam, const Vec3d& sun, const Sel
             gl.DrawElements(glc::TRIANGLES, m_indexCount, glc::UNSIGNED_SHORT, nullptr);
             ++stats.shadowTiles;
         }
+        gl.ProgramUniformMatrix4fv(m_buildingShadow.id, loc(m_buildingShadow, "uViewProj"), 1, 0, m);
+        drawBlocks(m_buildingShadow, b.center, &b);
     }
     m_cascadeCount = kCascades;
 }
@@ -1090,7 +1384,7 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     sp.texelError = settings.texelError;
     int top = 0;
     for (const auto& l : m_layers)
-        if (l.active() && l.type != LayerType::Water) {
+        if (l.active() && (l.type == LayerType::Imagery || l.type == LayerType::Elevation)) {
             if (l.world) top = qMax(top, l.maxLevel);
             for (const Coverage& c : l.local) top = qMax(top, c.maxLevel);
         }
@@ -1098,7 +1392,7 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     sp.maxLevelAt = [&](const TileId& id) {
         int z = 0;
         for (const LayerDesc& l : m_layers)
-            if (l.active() && l.type != LayerType::Water) z = qMax(z, l.finestLevel(id) + 1);
+            if (l.active() && (l.type == LayerType::Imagery || l.type == LayerType::Elevation)) z = qMax(z, l.finestLevel(id) + 1);
         return z;
     };
     sp.heights = [&](const TileId& id) {
@@ -1146,6 +1440,9 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
         while ((needed.size() >> (2 * coarser)) > kBudget && coarser < 4) ++coarser;
         for (const auto& n : std::as_const(needed)) ask(n.source, n.id, coarser);
     }
+    if (relief != m_lastRelief) { m_lastRelief = relief; ++m_reliefEpoch; }
+    collectBlocks(tiles);
+    settleBlocks();
     std::stable_sort(m_wanted.begin(), m_wanted.end(),
                      [](const TileKey& a, const TileKey& b) { return a.id.z < b.id.z; });
 
@@ -1222,16 +1519,18 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
 
     static const char* kShadowMat[] = {"uShadowMat[0]", "uShadowMat[1]", "uShadowMat[2]"};
     static const char* kShadowBias[] = {"uShadowBias[0]", "uShadowBias[1]", "uShadowBias[2]"};
-    for (int i = 0; i < m_cascadeCount; ++i) {
-        gl.ProgramUniformMatrix4fv(P.id, loc(P, kShadowMat[i]), 1, 0, m_cascades[i].matrix);
-        set(P, kShadowBias[i], m_cascades[i].bias);
+    for (Program* p : {&m_terrain, &m_buildingProg}) {   // même lumière sur le sol et sur les bâtiments
+        for (int i = 0; i < m_cascadeCount; ++i) {
+            gl.ProgramUniformMatrix4fv(p->id, loc(*p, kShadowMat[i]), 1, 0, m_cascades[i].matrix);
+            set(*p, kShadowBias[i], m_cascades[i].bias);
+        }
+        set(*p, "uShadowCount", m_cascadeCount);
+        set(*p, "uShadowTex", 3);
+        set(*p, "uShadowOffset", c.position - toEcef({cam.lat, cam.lon, cam.targetHeight}));
+        // S'efface en s'éloignant plutôt que de disparaître d'un coup.
+        set(*p, "uShadowStrength", settings.shadowStrength * float(qBound(0.0, (1.5e6 - cam.range) / 7.0e5, 1.0)));
+        set(*p, "uShadowSoftness", settings.shadowSoftness);
     }
-    set(P, "uShadowCount", m_cascadeCount);
-    set(P, "uShadowTex", 3);
-    set(P, "uShadowOffset", c.position - toEcef({cam.lat, cam.lon, cam.targetHeight}));
-    // S'efface en s'éloignant plutôt que de disparaître d'un coup.
-    set(P, "uShadowStrength", settings.shadowStrength * float(qBound(0.0, (1.5e6 - cam.range) / 7.0e5, 1.0)));
-    set(P, "uShadowSoftness", settings.shadowSoftness);
     gl.BindTextureUnit(3, m_shadowTex);
 
     for (const auto& t : tiles) {
@@ -1270,6 +1569,18 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
         gl.DrawElements(glc::TRIANGLES, m_indexCount, glc::UNSIGNED_SHORT, nullptr);
         stats.deepestLevel = qMax(stats.deepestLevel, t.id.z);
     }
+    Program& B = m_buildingProg;
+    gl.ProgramUniformMatrix4fv(B.id, loc(B, "uViewProj"), 1, 0, vp);
+    set(B, "uSunDir", sun);
+    set(B, "uSkyOcclusion", settings.skyOcclusion);
+    set(B, "uTransmittance", 2);
+    for (int i = 0; i < kPools; ++i) set(B, QByteArray("uPool[").append(QByteArray::number(i)).append("]").constData(), 4 + i);
+    const bool photos = settings.roofPhotos && !m_blocks.isEmpty();
+    if (photos) updatePhotos(tiles);
+    set(B, "uRoofPhoto", photos ? 1 : 0);
+    gl.BindBufferBase(glc::SHADER_STORAGE_BUFFER, 1, m_photoBuffer);
+    drawBlocks(B, c.position, nullptr);
+    gl.BindBufferBase(glc::SHADER_STORAGE_BUFFER, 1, 0);
     stats.tiles = int(tiles.size());
     stats.wanted = int(m_wanted.size());
 
@@ -1277,8 +1588,21 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     gl.PolygonMode(glc::FRONT_AND_BACK, glc::FILL);
     gl.Disable(glc::DEPTH_TEST);
     gl.DepthMask(0);
-    gl.BindFramebuffer(glc::FRAMEBUFFER, targetFbo);
     gl.Viewport(0, 0, width, height);
+    gl.BindVertexArray(m_emptyVao);
+    if (settings.contactShadows) {
+        Program& C = m_contactProg;
+        gl.BindFramebuffer(glc::FRAMEBUFFER, m_contactFbo);
+        gl.UseProgram(C.id);
+        gl.BindTextureUnit(1, m_depthTex);
+        set(C, "uDepth", 1);
+        set(C, "uNear", float(nearPlane));
+        gl.ProgramUniform2f(C.id, loc(C, "uTan"), float(c.tanHalfFov * c.aspect), float(c.tanHalfFov));
+        gl.DrawArrays(glc::TRIANGLES, 0, 3);
+    }
+    // Lissage et netteté travaillent sur l'image finie : la composition passe alors par une image intermédiaire.
+    const bool sharpen = settings.sharpen && settings.sharpness > 0;
+    gl.BindFramebuffer(glc::FRAMEBUFFER, settings.smoothEdges || sharpen ? m_screenFbo[0] : targetFbo);
     Program& Q = m_composite;
     gl.UseProgram(Q.id);
     gl.BindTextureUnit(0, m_colorTex);
@@ -1295,8 +1619,27 @@ void GlobeRenderer::render(unsigned targetFbo, int width, int height, const Came
     set(Q, "uExposure", settings.exposure);
     set(Q, "uStars", settings.stars ? 1 : 0);
     set(Q, "uAtmosphere", settings.atmosphere ? 1 : 0);
-    gl.BindVertexArray(m_emptyVao);
+    set(Q, "uContact", 3);
+    set(Q, "uContactShadows", settings.contactShadows ? 1 : 0);
+    gl.BindTextureUnit(3, m_contactTex);
     gl.DrawArrays(glc::TRIANGLES, 0, 3);
+
+    // Le lissage d'abord : la netteté renforcerait sinon les marches d'escalier.
+    if (settings.smoothEdges) {
+        gl.BindFramebuffer(glc::FRAMEBUFFER, sharpen ? m_screenFbo[1] : targetFbo);
+        gl.UseProgram(m_smoothProg.id);
+        gl.BindTextureUnit(0, m_screenTex[0]);
+        set(m_smoothProg, "uImage", 0);
+        gl.DrawArrays(glc::TRIANGLES, 0, 3);
+    }
+    if (sharpen) {
+        gl.BindFramebuffer(glc::FRAMEBUFFER, targetFbo);
+        gl.UseProgram(m_sharpenProg.id);
+        gl.BindTextureUnit(0, m_screenTex[settings.smoothEdges ? 1 : 0]);
+        set(m_sharpenProg, "uImage", 0);
+        set(m_sharpenProg, "uAmount", settings.sharpness);
+        gl.DrawArrays(glc::TRIANGLES, 0, 3);
+    }
 
     // Remet l'état attendu par le code appelant (Qt).
     gl.BindVertexArray(0);

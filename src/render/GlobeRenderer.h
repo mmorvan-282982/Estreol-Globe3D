@@ -20,8 +20,29 @@ namespace gf {
 enum class LayerType {
     Imagery,     ///< Images drapées sur le terrain
     Elevation,   ///< Relief
-    Water        ///< Mer calculée par les shaders, à l'altitude 0
+    Water,       ///< Mer calculée par les shaders, à l'altitude 0
+    Detail,      ///< Relief fin et régional, fondu dans le relief mondial par le chargeur
+    Buildings    ///< Bâtiments en volume
 };
+/**
+ * @brief Indique une couche drapée sur le terrain, donc rangée dans l'ordre de dessin.
+ *
+ * @details Les images et l'eau sont drapées ; les reliefs et les bâtiments ont une géométrie propre.
+ *
+ * @param type nature de la couche
+ * @return vrai pour une image ou l'eau
+ */
+inline bool isDrape(LayerType type) { return type == LayerType::Imagery || type == LayerType::Water; }
+/**
+ * @brief Distance de vue à partir de laquelle un niveau de zoom s'affiche.
+ *
+ * @details Ordre de grandeur pour une vue de 900 pixels de haut, à 46° de latitude, avec la finesse par défaut : une tuile est
+ * remplacée par ses filles dès que ses pixels dépassent 1,4 pixel à l'écran.
+ *
+ * @param level niveau de zoom
+ * @return la distance (m)
+ */
+inline double activationRange(int level) { return metersPerPixel(qMax(0, level - 1), 46 * kDeg, 256) * 776.0; }
 /** @brief Mode de fusion d'une couche d'imagerie ; les valeurs sont reprises dans terrain.frag. */
 enum class BlendMode { Normal = 0, Multiply = 1, Screen = 2, Night = 3 };
 
@@ -32,6 +53,7 @@ struct LayerDesc {
     LayerType type = LayerType::Imagery;   ///< Imagerie, relief ou eau
     BlendMode blend = BlendMode::Normal;   ///< Mode de fusion
     int minLevel = 0, maxLevel = 8;       ///< MinLevel : la couche n'apparaît qu'à partir de ce niveau
+    int tileLevel = kBuildingCell;        ///< Bâtiments : niveau unique des tuiles du serveur
     bool visible = true;   ///< Affichée ou non ; une couche masquée ne télécharge rien
     /** @brief Opacité, de 0 à 1. */
     float opacity = 1.f;
@@ -89,12 +111,17 @@ struct RenderSettings {
     float waterClarity = 30.f;   ///< Limpidité de l'eau : plus grand = fond visible plus profond (m)
     /** @brief Affiche le maillage. */
     bool wireframe = false;
+    bool smoothEdges = true;     ///< Lissage des contours
+    bool contactShadows = true;  ///< Ombres de contact, au pied des murs et dans les creux
+    bool roofPhotos = true;      ///< Photo aérienne sur les toits
+    bool sharpen = true;         ///< Accentuation de l'image
+    float sharpness = 0.4f;      ///< Force de l'accentuation, de 0 à 1
     /** @brief Taille maximale d'un texel à l'écran (pixels) ; plus grand = moins de tuiles. */
     float texelError = 1.4f;
 };
 
 /** @brief Compteurs de la dernière image. */
-struct RenderStats { int shadowTiles = 0, tiles = 0, wanted = 0, textures = 0, deepestLevel = 0; };
+struct RenderStats { int buildings = 0, shadowTiles = 0, tiles = 0, wanted = 0, textures = 0, deepestLevel = 0; };
 
 /**
  * @brief Moteur OpenGL 4.6 du globe.
@@ -160,6 +187,12 @@ public:
      * @return une référence modifiable ; ne pas y ajouter de couche, utiliser setLayers()
      */
     QList<LayerDesc>& layers() { return m_layers; }
+    /**
+     * @brief Recharge le relief sans toucher aux images ; contexte OpenGL courant requis.
+     *
+     * @param layers mêmes couches, dont les emprises du relief fin ont changé
+     */
+    void resetRelief(const QList<LayerDesc>& layers);
 
     /**
      * @brief Dessine une image et met à jour wanted().
@@ -243,6 +276,11 @@ private:
         float lo = 0, hi = 0;   ///< Altitudes extrêmes (m)
         quint64 lastUse = 0;   ///< Dernière image où la tuile a servi
         double retryAt = 0;   ///< Date du prochain essai après un échec (s)
+        bool surface = false;   ///< Relief : contient déjà les bâtiments
+        QSharedPointer<BuildingMesh> mesh;   ///< Bâtiments, sans leurs sommets une fois transférés
+        unsigned vertices = 0, bases = 0;   ///< Tampons : sommets, altitude du sol de chaque bâtiment
+        qsizetype bytes = 0;   ///< Mémoire graphique des bâtiments (octets)
+        quint64 epoch = 0;   ///< Version du relief sur laquelle les bâtiments sont posés, 0 si aucune
     };
     /** @brief Maillage d'une tuile, relatif à son centre. */
     struct Mesh { unsigned vbo = 0; Vec3d center; quint64 lastUse = 0; };
@@ -411,12 +449,14 @@ private:
     /** @brief Dossier des shaders. */
     QString m_shaderDir;
     /** @brief Nombre de programmes, nombre de cascades et taille d'une carte d'ombre (texels). */
-    static constexpr int kPrograms = 7, kCascades = 3, kShadowSize = 2048;
+    static constexpr int kPrograms = 12, kCascades = 3, kShadowSize = 2048;
     /** @brief Programmes GLSL. */
     Program m_programs[kPrograms];
     /** @brief Accès nommés aux programmes. */
     Program &m_terrain = m_programs[0], &m_composite = m_programs[1], &m_lutProg = m_programs[2], &m_shadowProg = m_programs[3],
-            &m_oceanSpectrum = m_programs[4], &m_oceanFft = m_programs[5], &m_oceanMaps = m_programs[6];
+            &m_oceanSpectrum = m_programs[4], &m_oceanFft = m_programs[5], &m_oceanMaps = m_programs[6],
+            &m_buildingProg = m_programs[7], &m_buildingShadow = m_programs[8],
+            &m_contactProg = m_programs[9], &m_smoothProg = m_programs[10], &m_sharpenProg = m_programs[11];
     /** @brief Projection et décalage anti-acné (m) d'une cascade d'ombre. */
     struct Cascade { float matrix[16]; float bias; };
     Cascade m_cascades[kCascades];   ///< Cascades de l'image en cours
@@ -463,6 +503,59 @@ private:
      * @return les images, de la première dessinée à la dernière
      */
     QList<Drape> drapes(const TileId& id, int water, int& slot, QList<int>* missing = nullptr);
+    /** @brief Bâtiments à dessiner : une cellule d'une tuile chargée. */
+    struct Block {
+        TileKey key;   ///< Tuile de bâtiments
+        int first = 0, count = 0;   ///< Sommets de la cellule
+        bool visible = true;   ///< Faux pour une cellule hors champ, dessinée seulement dans les ombres
+    };
+    /**
+     * @brief Choisit la source de bâtiments d'une cellule.
+     *
+     * @param cell cellule, au niveau kBuildingCell
+     * @param ask vrai pour demander les tuiles manquantes
+     * @param[out] block bâtiments trouvés
+     * @return faux s'il n'y a rien à dessiner
+     */
+    bool pickBlock(const TileId& cell, bool ask, Block& block);
+    /**
+     * @brief Dresse la liste des bâtiments de l'image et demande ceux qui manquent.
+     *
+     * @param tiles tuiles de terrain visibles
+     */
+    void collectBlocks(const QList<VisibleTile>& tiles);
+    /** @brief Pose les bâtiments sur le relief chargé, quelques-uns par image. */
+    void settleBlocks();
+    /**
+     * @brief Dessine les bâtiments.
+     *
+     * @param p programme actif
+     * @param origin origine des coordonnées de rendu (m, ECEF)
+     * @param box volume d'ombre, ou nullptr pour la vue
+     */
+    void drawBlocks(Program& p, const Vec3d& origin, const ShadowBox* box);
+    /** @brief Case de la table des photos, lue par building.frag. */
+    struct Photo {
+        quint32 tile = 0;   ///< Réserve + 1, puis place à partir du bit 8 ; 0 si la case est vide
+        quint32 key = 0;   ///< Niveaux d'écart, opacité, puis marque de la zone
+        float offset[2] = {0, 0};   ///< Coin de la case dans l'image
+    };
+    static constexpr int kPhotoLevel = 19, kPhotoSide = 256;   ///< Niveau et côté de la table, repris dans building.frag
+    /**
+     * @brief Remplit la table qui associe à chaque endroit sa photo aérienne, puis l'envoie si elle a changé.
+     *
+     * @param tiles tuiles de terrain visibles
+     */
+    void updatePhotos(const QList<VisibleTile>& tiles);
+    QList<Photo> m_photos, m_sentPhotos;   ///< Table de l'image en cours, et dernière table envoyée
+    unsigned m_photoBuffer = 0;   ///< Table sur la carte graphique
+    unsigned m_contactTex = 0, m_contactFbo = 0;   ///< Ombres de contact
+    unsigned m_screenTex[2] = {}, m_screenFbo[2] = {};   ///< Images intermédiaires, prêtes pour l'écran
+    QList<Block> m_blocks;   ///< Bâtiments de l'image en cours
+    unsigned m_buildingVao = 0;   ///< Description des sommets des bâtiments
+    quint64 m_reliefEpoch = 1;   ///< Augmente à chaque changement du relief chargé
+    int m_lastRelief = -1;   ///< Relief de l'image précédente
+    bool m_unsettled = false;   ///< Vrai s'il reste des bâtiments à poser
     unsigned m_flatHeight = 0, m_flatDerived = 0;   ///< Relief plat, utilisé faute de données
     int m_indexCount = 0, m_w = 0, m_h = 0;   ///< Nombre d'indices du maillage, puis taille des tampons
     quint64 m_frame = 0;   ///< Numéro de l'image

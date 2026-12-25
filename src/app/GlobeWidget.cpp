@@ -81,10 +81,11 @@ void GlobeWidget::initializeGL() {
  */
 void GlobeWidget::setSources(const QList<LayerSource>& sources) {
     m_sources = sources;
+    linkDetails(m_sources);
     m_order.clear();
     m_down.clear();
     for (int i = 0; i < int(sources.size()); ++i)
-        if (sources.at(i).desc.type != gf::LayerType::Elevation) m_order.append(i);
+        if (gf::isDrape(sources.at(i).desc.type)) m_order.append(i);
     if (!m_ready) return;   // initializeGL() s'en chargera
     makeCurrent();
     applySources();
@@ -136,7 +137,28 @@ void GlobeWidget::setLayerVisible(int layer, bool visible) {
     if (layer < 0 || layer >= m_sources.size()) return;
     m_sources[layer].desc.visible = visible;
     if (layer < int(m_renderer.layers().size())) m_renderer.layers()[layer].visible = visible;
+    if (m_sources.at(layer).desc.type == gf::LayerType::Detail) relinkRelief();
     update();
+}
+
+/**
+ * @brief Recharge le relief quand un relief fin est coché ou décoché.
+ *
+ * @details Le relief fin est fondu dans les tuiles du relief mondial : seules celles-ci sont refaites. Les images restent
+ * affichées. Le chargeur repart de zéro, donc les pannes signalées sont oubliées.
+ */
+void GlobeWidget::relinkRelief() {
+    linkDetails(m_sources);
+    if (!m_ready) return;
+    QList<gf::LayerDesc> layers;
+    for (const LayerSource& s : std::as_const(m_sources)) layers.push_back(s.desc);
+    m_fetcher->setSources(m_sources);
+    makeCurrent();
+    m_renderer.resetRelief(layers);
+    doneCurrent();
+    const QSet<int> down = m_down;
+    m_down.clear();
+    for (int layer : down) emit sourceStatus(layer, true);
 }
 
 /**

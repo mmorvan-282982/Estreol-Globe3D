@@ -7,6 +7,7 @@
 #include "AppConfig.h"
 #include "Coordinates.h"
 #include "DataPanel.h"
+#include "GraphicsBackend.h"
 #include "PlaceSearch.h"
 #include "ToolPanel.h"
 #include <QAction>
@@ -105,7 +106,10 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
 
     connect(m_globe, &GlobeWidget::statusChanged, this, [this](const QString& t) { statusBar()->showMessage(t); });
     connect(m_globe, &GlobeWidget::initialized, this, [this](const QString& d) { setWindowTitle(QStringLiteral("GlobeFusion %1 - %2").arg(QCoreApplication::applicationVersion(), d)); });
-    connect(m_globe, &GlobeWidget::errorOccurred, this, [this](const QString& m) { QMessageBox::warning(this, tr("Rendu"), m); });
+    connect(m_globe, &GlobeWidget::errorOccurred, this, [this](const QString& m) {
+        if (preparedBackend() == GraphicsBackend::Vulkan && !m_drawing) leaveVulkan(m);
+        else QMessageBox::warning(this, tr("Rendu"), m);
+    });
     m_data = new DataPanel(m_globe);
     auto* tools = new ToolPanel(m_globe, m_data);
     QAction* fold = view->addAction(tr("Panneau d'outils"), this, [tools] { tools->setExpanded(!tools->isExpanded()); });
@@ -117,6 +121,7 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     QAction* data = view->addAction(tr("Panneau des données"), this, [this] { m_data->setExpanded(!m_data->isExpanded()); });
     data->setShortcut(QKeySequence(Qt::Key_D));
     m_tools = tools;
+    watchGraphics();
     tools->setExpanded(false);   // laisse toute la hauteur aux couches ; touche P pour l'ouvrir
     buildSearch();
     buildDownloads();
@@ -284,7 +289,42 @@ void MainWindow::saveConfig() {
  */
 void MainWindow::closeEvent(QCloseEvent* e) {
     saveConfig();
+    if (m_drawing) confirmGraphics();   // fermeture normale : ce n'était pas une panne du pilote
     QMainWindow::closeEvent(e);
+}
+
+/**
+ * @brief Surveille le démarrage du moteur graphique et revient à OpenGL si Vulkan échoue.
+ *
+ * @details Affiche le moteur réellement actif. Vulkan est confirmé après cinq secondes d'affichage ; s'il n'a toujours pas
+ * démarré au bout de dix, le programme revient à OpenGL.
+ */
+void MainWindow::watchGraphics() {
+    connect(m_tools, &ToolPanel::restartRequested, this, [this] { m_restart = true; close(); });
+    connect(m_globe, &GlobeWidget::initialized, this, [this](const QString& device) {
+        m_drawing = true;
+        m_tools->showDevice(device);
+        QTimer::singleShot(5000, this, [] { confirmGraphics(); });
+    });
+    if (preparedBackend() != GraphicsBackend::Vulkan) return;
+    QTimer::singleShot(10000, this, [this] {
+        if (!m_drawing && !m_restart) leaveVulkan(tr("Le pilote n'a pas créé de contexte de rendu."));
+    });
+}
+
+/**
+ * @brief Revient à OpenGL après un échec de Vulkan, et relance le programme.
+ *
+ * @details Enregistre OpenGL avant tout message, pour que le prochain lancement fonctionne même si celui-ci est interrompu.
+ *
+ * @param cause raison de l'échec
+ */
+void MainWindow::leaveVulkan(const QString& cause) {
+    if (m_restart) return;
+    m_restart = true;
+    saveBackend(GraphicsBackend::OpenGL);
+    QMessageBox::warning(this, tr("Moteur graphique"), tr("Vulkan n'a pas pu démarrer. GlobeFusion va être relancé avec OpenGL.\n\n%1").arg(cause));
+    close();
 }
 
 /**

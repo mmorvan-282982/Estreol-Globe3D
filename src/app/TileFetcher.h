@@ -8,9 +8,13 @@
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QThreadPool>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QSet>
 #include <functional>
+#include <utility>
+
+class QNetworkReply;
 
 /** @brief Fournit au moteur les tuiles qu'il demande. */
 class TileFetcher : public QObject {
@@ -92,6 +96,57 @@ private:
      */
     void start(const gf::TileKey& key);
     /**
+     * @brief Envoie une requête, avec le cache disque en priorité.
+     *
+     * @param url adresse complète
+     * @param fresh vrai pour préférer le réseau au cache
+     * @return la réponse à venir
+     */
+    QNetworkReply* get(const QString& url, bool fresh = false);
+    /**
+     * @brief Adresse d'une tuile.
+     *
+     * @param pattern modèle avec {z} {x} {y} ou {bbox}
+     * @param id tuile
+     * @return l'adresse complète
+     */
+    static QString tileUrl(const QString& pattern, const gf::TileId& id);
+    /**
+     * @brief Demande l'adresse des tuiles d'une source qui la publie dans un document TileJSON.
+     *
+     * @param index indice de la couche
+     */
+    void resolve(int index);
+    /** @brief Relief en cours d'assemblage : fond mondial et reliefs fins attendus. */
+    struct ReliefJob;
+    /**
+     * @brief Télécharge le fond et les reliefs fins d'une tuile, puis les fond.
+     *
+     * @param key tuile
+     * @param details reliefs fins qui la couvrent
+     */
+    void startDetailed(const gf::TileKey& key, const QList<ReliefDetail>& details);
+    /**
+     * @brief Termine un relief dont toutes les réponses sont arrivées.
+     *
+     * @param job relief assemblé
+     */
+    void finishDetailed(const QSharedPointer<ReliefJob>& job);
+    /**
+     * @brief Note la réponse d'un relief fin et signale un changement d'état.
+     *
+     * @param layer indice de la couche
+     * @param ok vrai si le serveur a bien répondu
+     */
+    void noteDetail(int layer, bool ok);
+    /**
+     * @brief Indique si un relief fin peut être demandé.
+     *
+     * @param layer indice de la couche
+     * @return faux si le serveur est en panne et qu'un essai vient d'avoir lieu
+     */
+    bool detailUsable(int layer);
+    /**
      * @brief Assemble une tuile à partir du fond et des fichiers locaux ; exécutée dans le pool de threads.
      *
      * @param source couche concernée
@@ -101,9 +156,11 @@ private:
      * @param width largeur du fond (pixels)
      * @param height hauteur du fond (pixels)
      * @param[in,out] out tuile à compléter ; sa clé est déjà renseignée
+     * @param fine reliefs fins à fondre par-dessus : altitudes et poids, un élément par source
      */
     static void assemble(const LayerSource& source, gf::ReliefProcessor& relief, const gf::TileId& base,
-                         QByteArray&& rgba, int width, int height, gf::TilePayload& out);
+                         QByteArray&& rgba, int width, int height, gf::TilePayload& out,
+                         const QList<std::pair<QList<float>, QList<float>>>& fine = {});
     /**
      * @brief Remet une tuile au moteur, depuis un thread de travail.
      *
@@ -137,6 +194,12 @@ private:
     FetchQueue m_queue;   ///< Tuiles en cours, places par serveur et pannes
     QStringList m_hosts;   ///< Serveur de chaque source, vide si elle n'est pas en ligne
     QHash<int, QString> m_errors;   ///< Dernière erreur de chaque source
+    /** @brief Santé du serveur d'un relief fin. */
+    struct DetailHealth {
+        int failures = 0;   ///< Échecs consécutifs
+        QElapsedTimer probe;   ///< Temps écoulé depuis le dernier essai en panne
+    };
+    QHash<int, DetailHealth> m_details;   ///< Santé de chaque relief fin
     int m_waiting = 0;   ///< Tuiles demandées mais pas encore lancées
     qint64 m_received = 0;   ///< Volume reçu du réseau (octets)
     int m_generation = 0;   ///< Rend caduques les réponses d'un ancien catalogue

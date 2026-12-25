@@ -73,4 +73,45 @@ bool ReliefProcessor::process(const HeightStack& s, const TileId& id, TilePayloa
     return true;
 }
 
+/**
+ * @brief Lit une grille d'altitudes flottantes sur 32 bits, avec ses trous.
+ *
+ * @details Convertit chaque valeur, puis calcule la distance au trou le plus proche en deux balayages, l'un vers le bas et
+ * l'autre vers le haut. Cette distance, adoucie, devient le poids.
+ *
+ * @param bytes réponse du serveur
+ * @param n côté attendu de la grille
+ * @param[out] heights altitudes (m)
+ * @param[out] weights poids de 0 à 1
+ * @param[out] any vrai si au moins une altitude est présente
+ * @return faux si la réponse n'a pas la taille attendue
+ */
+bool decodeRaw32(const QByteArray& bytes, int n, QList<float>& heights, QList<float>& weights, bool& any) {
+    any = false;
+    const qsizetype count = qsizetype(n) * n;
+    if (n < 2 || bytes.size() != count * 4) return false;
+    constexpr float kFade = 16.f;
+    heights.resize(count);
+    weights.resize(count);
+    const char* p = bytes.constData();
+    for (qsizetype i = 0; i < count; ++i, p += 4) {
+        const float h = qFromLittleEndian<float>(p);
+        const bool valid = h > -500.f && h < 9000.f && h != 0.f;   // faux aussi pour NaN
+        heights[i] = valid ? h : 0.f;
+        weights[i] = valid ? kFade : 0.f;
+        any |= valid;
+    }
+    const auto relax = [&](int x, int y, int dx, int dy, float step) {
+        if (x + dx < 0 || x + dx >= n || y + dy < 0 || y + dy >= n) return;
+        float& w = weights[qsizetype(y) * n + x];
+        w = qMin(w, weights[qsizetype(y + dy) * n + x + dx] + step);
+    };
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) { relax(x, y, -1, 0, 1.f); relax(x, y, 0, -1, 1.f); relax(x, y, -1, -1, 1.414f); relax(x, y, 1, -1, 1.414f); }
+    for (int y = n; y-- > 0;)
+        for (int x = n; x-- > 0;) { relax(x, y, 1, 0, 1.f); relax(x, y, 0, 1, 1.f); relax(x, y, 1, 1, 1.414f); relax(x, y, -1, 1, 1.414f); }
+    for (float& w : weights) { const float t = w / kFade; w = t * t * (3.f - 2.f * t); }
+    return true;
+}
+
 } // namespace gf

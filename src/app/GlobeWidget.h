@@ -258,6 +258,8 @@ protected:
     void keyPressEvent(QKeyEvent* e) override;
 
 private:
+    /** @brief Recharge le relief quand un relief fin est coché ou décoché. */
+    void relinkRelief();
     /** @brief Transmet les sources au réseau et au moteur ; contexte OpenGL courant requis. */
     void applySources();
     /**

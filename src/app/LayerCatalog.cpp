@@ -117,6 +117,37 @@ QStringList expandFiles(const QJsonValue& value, const QDir& base) {
 }
 
 /**
+ * @brief Rattache les reliefs fins cochés à chaque relief mondial.
+ *
+ * @details Un relief fin n'est pas affiché seul : le chargeur le fond dans la tuile du relief mondial. Celui-ci annonce donc ses
+ * emprises, comme pour des fichiers locaux, afin que le terrain soit subdivisé là où l'altitude fine existe. L'ordre du
+ * catalogue est conservé : le dernier passe au-dessus.
+ *
+ * @param[in,out] sources couches du catalogue
+ */
+void linkDetails(QList<LayerSource>& sources) {
+    QList<ReliefDetail> details;
+    for (int i = 0; i < int(sources.size()); ++i) {
+        const LayerSource& s = sources.at(i);
+        if (s.desc.type != gf::LayerType::Detail || !s.desc.visible) continue;
+        ReliefDetail d;
+        d.layer = i;
+        d.url = s.url;
+        d.area = s.desc.area;
+        d.area.minLevel = s.desc.minLevel;
+        d.area.maxLevel = s.desc.maxLevel;
+        d.surface = s.surface;
+        details.append(d);
+    }
+    for (LayerSource& s : sources) {
+        if (s.desc.type != gf::LayerType::Elevation) continue;
+        s.desc.local = s.local ? s.local->coverage() : QList<gf::Coverage>();
+        s.details = s.isProcedural() ? QList<ReliefDetail>() : details;   // un relief inventé ne se raccorde pas au vrai
+        for (const ReliefDetail& d : std::as_const(s.details)) s.desc.local.append(d.area);
+    }
+}
+
+/**
  * @brief Coche les couches procédurales et décoche les couches en ligne.
  *
  * @details Aucune couche n'est retirée : celles qui demandent le réseau restent dans le panneau et se chargent dès qu'elles
@@ -126,7 +157,7 @@ QStringList expandFiles(const QJsonValue& value, const QDir& base) {
  */
 void showProcedural(QList<LayerSource>& sources) {
     for (LayerSource& s : sources)
-        if (!s.url.isEmpty()) s.desc.visible = s.isProcedural();
+        if (!s.url.isEmpty() || !s.tileJson.isEmpty()) s.desc.visible = s.isProcedural();
 }
 
 /**
@@ -168,7 +199,11 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         s.attribution = o.value(QStringLiteral("attribution")).toString();
         s.desc.name = o.value(QStringLiteral("name")).toString();
         const bool relief = o.value(QStringLiteral("type")).toString() == QLatin1String("elevation");
-        s.desc.type = relief ? gf::LayerType::Elevation : gf::LayerType::Imagery;
+        const bool detail = o.value(QStringLiteral("type")).toString() == QLatin1String("detail");
+        const bool buildings = o.value(QStringLiteral("type")).toString() == QLatin1String("buildings");
+        s.desc.type = relief ? gf::LayerType::Elevation : detail ? gf::LayerType::Detail
+                    : buildings ? gf::LayerType::Buildings : gf::LayerType::Imagery;
+        s.surface = o.value(QStringLiteral("surface")).toBool(false);
         s.desc.minLevel = qBound(0, o.value(QStringLiteral("minLevel")).toInt(0), 19);
         s.desc.maxLevel = qBound(s.desc.minLevel, o.value(QStringLiteral("maxLevel")).toInt(8), 19);
         s.desc.opacity = float(qBound(0.0, o.value(QStringLiteral("opacity")).toDouble(1.0), 1.0));
@@ -176,6 +211,17 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         s.desc.heightMax = float(o.value(QStringLiteral("heightMax")).toDouble(20000));
         s.desc.visible = o.value(QStringLiteral("visible")).toBool(true);
         s.blackIsTransparent = o.value(QStringLiteral("blackIsTransparent")).toBool(false);
+        s.whiteIsTransparent = o.value(QStringLiteral("whiteIsTransparent")).toBool(false);
+        if (buildings) {
+            const auto name = [&o](const QString& key) { return o.value(key).toString().toUtf8(); };
+            s.tileJson = o.value(QStringLiteral("tileJson")).toString();
+            s.desc.tileLevel = qBound(gf::kBuildingCell - 2, o.value(QStringLiteral("tileLevel")).toInt(gf::kBuildingCell), gf::kBuildingCell);
+            s.schema.layer = name(QStringLiteral("vectorLayer"));
+            s.schema.height = name(QStringLiteral("heightField"));
+            s.schema.minHeight = name(QStringLiteral("minHeightField"));
+            s.schema.floors = name(QStringLiteral("floorsField"));
+            s.schema.hidden = name(QStringLiteral("hiddenField"));
+        }
         const QJsonArray bounds = o.value(QStringLiteral("bounds")).toArray();   // ouest, sud, est, nord, en degrés
         if (bounds.size() == 4) {
             s.desc.area.x0 = gf::lonToTile(bounds.at(0).toDouble() * gf::kDeg, 0);
@@ -199,8 +245,12 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
             hasWater = true;
             continue;
         }
-        if (s.url.isEmpty()) {
+        if (s.url.isEmpty() && s.tileJson.isEmpty()) {
             warnings << QStringLiteral("« %1 » : ni « url » ni « files »").arg(s.desc.name);
+            continue;
+        }
+        if (detail || buildings) {
+            out.push_back(s);
             continue;
         }
         int& count = relief ? elevation : imagery;

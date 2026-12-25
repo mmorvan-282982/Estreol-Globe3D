@@ -28,6 +28,14 @@ public:
      * @param explicitCatalog vrai si le catalogue est imposé au lancement ; l'état enregistré des couches est alors ignoré
      */
     MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool procedural, bool explicitCatalog);
+    /**
+     * @brief Indique si le programme doit être relancé après la fermeture.
+     *
+     * @details Vrai après un changement de moteur graphique accepté par l'utilisateur, ou un échec de Vulkan.
+     *
+     * @return vrai pour relancer
+     */
+    bool restartWanted() const { return m_restart; }
 
 protected:
     /**
@@ -38,6 +46,14 @@ protected:
     void closeEvent(QCloseEvent* e) override;
 
 private:
+    /** @brief Surveille le démarrage du moteur graphique et revient à OpenGL si Vulkan échoue. */
+    void watchGraphics();
+    /**
+     * @brief Revient à OpenGL après un échec de Vulkan, et relance le programme.
+     *
+     * @param cause raison de l'échec
+     */
+    void leaveVulkan(const QString& cause);
     /** @brief Fichiers locaux ajoutés par l'utilisateur. */
     struct LocalFiles {
         gf::LayerType type;   ///< Relief ou imagerie
@@ -89,6 +105,8 @@ private:
     GlobeWidget* m_globe = nullptr;   ///< Vue 3D
     DataPanel* m_data = nullptr;   ///< Panneau des données
     ToolPanel* m_tools = nullptr;   ///< Panneau d'outils
+    bool m_restart = false;   ///< Vrai s'il faut relancer le programme après la fermeture
+    bool m_drawing = false;   ///< Vrai quand le moteur graphique a démarré
     QString m_defaultCatalog;   ///< Catalogue par défaut
     QString m_catalog;   ///< Catalogue affiché
     QList<LocalFiles> m_locals;   ///< Fichiers ajoutés depuis l'ouverture du catalogue

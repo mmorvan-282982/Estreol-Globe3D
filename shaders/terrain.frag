@@ -1,38 +1,38 @@
 #version 460 core
-// Recombinaison des sources : N couches d'imagerie + relief + grandeurs dérivées
-// (pentes, vue du ciel) calculées en amont par CUDA ou en C.
-in vec3 vRel;
-in vec3 vUp;
-in vec2 vUv;
+// TERRAIN, couleur des pixels
+//
+// Rôle    : superpose les images, le relief et l'eau, puis éclaire le résultat.
+// Entrée  : N couches d'imagerie, le relief, et ses grandeurs dérivées (pentes, vue du ciel) calculées en amont par CUDA ou en C.
+// Sortie  : une luminance, sans limite haute. L'atmosphère et l'exposition viennent ensuite, dans composite.frag.
+//
+// Étapes  : 1. images  2. mer  3. analyses du relief  4. éclairage  5. lumières de la nuit
+in vec3 vRel;                           // position relative à la caméra (m)
+in vec3 vUp;                            // verticale du lieu
+in vec2 vUv;                            // place dans la tuile, de 0 à 1
 layout(location = 0) out vec4 oColor;
 
 const int MAX_LAYERS = 100;
 uniform sampler2DArray uPool[24];        // tuiles d'images, rangées par taille
 uniform vec4 uLayerTile[MAX_LAYERS];    // réserve, place
-uniform vec4 uLayerUv[MAX_LAYERS];
+uniform vec4 uLayerUv[MAX_LAYERS];      // part utile de l'image : échelle, décalage
 uniform vec4 uLayerInfo[MAX_LAYERS];    // opacité, mode, altitude min, altitude max
 uniform int uLayerCount;
 
-uniform sampler2D uHeightTex;
-uniform sampler2D uDerivedTex;
-uniform sampler2D uTransmittance;
+uniform sampler2D uHeightTex;           // altitudes (m)
+uniform sampler2D uDerivedTex;          // pente est, pente nord, part de ciel visible, courbure
+uniform sampler2D uTransmittance;       // lumière du Soleil restante après l'atmosphère, précalculée
 uniform vec4 uHeightUv;
-uniform int uHasElevation;
-uniform vec3 uSunDir;
+uniform int uHasElevation;              // 0 tant que le relief n'est pas chargé
+uniform vec3 uSunDir;                   // direction du Soleil
 uniform float uExaggeration, uReliefShading, uSkyOcclusion;
+// Analyses, de 0 à 1 : teintes d'altitude, carte des pentes, courbes de niveau ; puis écart entre deux courbes (m).
 uniform float uHypsometry, uSlopeOverlay, uContours, uContourInterval;
 
-// Ombres portées : trois cascades emboîtées, vues depuis la lumière.
-uniform sampler2DArrayShadow uShadowTex;
-uniform mat4 uShadowMat[3];
-uniform float uShadowBias[3];
-uniform int uShadowCount;
-uniform vec3 uShadowOffset;             // caméra - centre des cascades
-uniform float uShadowStrength, uShadowSoftness;
-
 //#include "atmosphere.glsl"
+//#include "shadow.glsl"
 //#include "water.glsl"
 
+// Teinte selon l'altitude : bleus sous la mer, puis vert, jaune, brun, gris et blanc.
 vec3 hypsometric(float h) {
     if (h < 0.0) return mix(vec3(0.30, 0.55, 0.75), vec3(0.01, 0.04, 0.16), clamp(-h / 6000.0, 0.0, 1.0));
     vec3 c = mix(vec3(0.10, 0.32, 0.10), vec3(0.62, 0.58, 0.24), smoothstep(0.0, 700.0, h));
@@ -41,6 +41,7 @@ vec3 hypsometric(float h) {
     return mix(c, vec3(0.95), smoothstep(3600.0, 5200.0, h));
 }
 
+// Couleur selon la pente en degrés, par classes : 25, 30, 35 et 45°.
 vec3 slopeColor(float degrees) {
     if (degrees < 25.0) return vec3(0.12, 0.45, 0.16);
     if (degrees < 30.0) return vec3(0.90, 0.80, 0.05);
@@ -49,42 +50,12 @@ vec3 slopeColor(float degrees) {
     return vec3(0.35, 0.05, 0.45);
 }
 
-float cascade(int i, vec3 p, float angle) {
-    vec3 c = (uShadowMat[i] * vec4(p, 1.0)).xyz;
-    vec2 uv = c.xy * 0.5 + 0.5;
-    float radius = uShadowSoftness / float(textureSize(uShadowTex, 0).x), lit = 0.0;
-    // Disque de Vogel tourné par pixel : le flou devient un grain fin plutôt que des bandes.
-    for (int k = 0; k < 8; ++k) {
-        float a = float(k) * 2.39996 + angle, r = sqrt((float(k) + 0.5) / 8.0) * radius;
-        lit += texture(uShadowTex, vec4(uv + r * vec2(cos(a), sin(a)), float(i), c.z));
-    }
-    return lit / 8.0;
-}
-
-// Part de lumière directe reçue, de 0 à 1.
-float sunVisibility(vec3 n) {
-    if (uShadowCount == 0) return 1.0;
-    float angle = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    vec3 base = vRel + uShadowOffset;
-    float lit = 1.0, left = 1.0;
-    for (int i = 0; i < uShadowCount && left > 0.0; ++i) {
-        vec3 p = base + (n + uSunDir) * uShadowBias[i];
-        vec3 c = (uShadowMat[i] * vec4(p, 1.0)).xyz;
-        if (c.z <= 0.0 || c.z >= 1.0) continue;
-        // Fondu vers la cascade suivante près du bord.
-        float w = left * (1.0 - smoothstep(0.80, 0.97, max(abs(c.x), abs(c.y))));
-        if (w <= 0.0) continue;
-        lit -= w * (1.0 - cascade(i, p, angle));
-        left -= w;
-    }
-    return mix(1.0, lit, uShadowStrength);
-}
-
 void main() {
     vec2 huv = vUv * uHeightUv.xy + uHeightUv.zw;
     float h = texture(uHeightTex, huv).r;
     vec4 derived = texture(uDerivedTex, huv);
 
+    // Repère local : verticale, est, nord. Le petit terme ajouté évite une division par zéro aux pôles.
     vec3 up = normalize(vUp);
     vec3 east = normalize(vec3(-up.y, up.x, 0.0) + vec3(0.0, 1e-7, 0.0));
     vec3 north = cross(up, east);
@@ -131,13 +102,14 @@ void main() {
         }
     }
 
-    // 4. Éclairage.
+    // 4. Éclairage. La normale vient des pentes calculées par pixel, plus fines que les triangles.
     vec2 grad = derived.xy * uExaggeration * uReliefShading;
     vec3 n = normalize(up - east * grad.x - north * grad.y);
     float r = R_GROUND + max(h, 0.0) * 0.001;
     float mu = dot(up, uSunDir);
     vec3 sun = sunTransmittance(uTransmittance, r, mu) * sunVisibility(water > 0.5 ? up : n);
     float skyView = mix(1.0, derived.z, uSkyOcclusion);
+    // Le ciel éclaire moins les creux, et presque plus après le coucher du Soleil.
     float skyLevel = smoothstep(-0.12, 0.35, mu);
     vec3 sky = mix(vec3(0.05, 0.07, 0.14), vec3(0.16, 0.26, 0.45), skyLevel) * skyLevel * 0.55;
     vec3 irradiance = sun * max(dot(n, uSunDir), 0.0) + sky * skyView;

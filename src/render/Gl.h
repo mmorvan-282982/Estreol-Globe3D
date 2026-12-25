@@ -64,6 +64,8 @@ namespace gf {
     X(void, CreateBuffers, (int, unsigned*)) \
     X(void, DeleteBuffers, (int, const unsigned*)) \
     X(void, NamedBufferStorage, (unsigned, ptrdiff_t, const void*, unsigned)) \
+    X(void, NamedBufferSubData, (unsigned, ptrdiff_t, ptrdiff_t, const void*)) \
+    X(void, BindBufferBase, (unsigned, unsigned, unsigned)) \
     X(void, CreateVertexArrays, (int, unsigned*)) \
     X(void, DeleteVertexArrays, (int, const unsigned*)) \
     X(void, BindVertexArray, (unsigned)) \
@@ -131,7 +133,7 @@ struct GlApi {
 namespace glc {   // constantes utilisées par le moteur
 /** @brief Valeurs définies par la spécification OpenGL. */
 enum : unsigned {
-    TRIANGLES = 0x0004, UNSIGNED_SHORT = 0x1403, UNSIGNED_BYTE = 0x1401, FLOAT_ = 0x1406,
+    TRIANGLES = 0x0004, BYTE_ = 0x1400, SHADER_STORAGE_BUFFER = 0x90D2, DYNAMIC_STORAGE_BIT = 0x100, UNSIGNED_SHORT = 0x1403, UNSIGNED_BYTE = 0x1401, FLOAT_ = 0x1406,
     DEPTH_TEST = 0x0B71, CULL_FACE = 0x0B44, BLEND = 0x0BE2, SCISSOR_TEST = 0x0C11, FRAMEBUFFER_SRGB = 0x8DB9,
     LESS = 0x0201, GREATER = 0x0204, FRONT_AND_BACK = 0x0408, LINE = 0x1B01, FILL = 0x1B02,
     LOWER_LEFT = 0x8CA1, NEGATIVE_ONE_TO_ONE = 0x935E, ZERO_TO_ONE = 0x935F,
@@ -140,7 +142,7 @@ enum : unsigned {
     TEXTURE_2D = 0x0DE1, MAX_TEXTURE_IMAGE_UNITS = 0x8872, TEXTURE_MIN_FILTER = 0x2801, TEXTURE_MAG_FILTER = 0x2800,
     TEXTURE_WRAP_S = 0x2802, TEXTURE_WRAP_T = 0x2803, CLAMP_TO_EDGE = 0x812F,
     NEAREST = 0x2600, LINEAR = 0x2601, LINEAR_MIPMAP_LINEAR = 0x2703, TEXTURE_MAX_ANISOTROPY = 0x84FE,
-    RGBA = 0x1908, RED = 0x1903, SRGB8_ALPHA8 = 0x8C43, R32F = 0x822E, RGBA16F = 0x881A, DEPTH_COMPONENT32F = 0x8CAC,
+    RGBA = 0x1908, RED = 0x1903, SRGB8_ALPHA8 = 0x8C43, R32F = 0x822E, R8 = 0x8229, RGBA8 = 0x8058, RGBA16F = 0x881A, DEPTH_COMPONENT32F = 0x8CAC,
     UNPACK_ALIGNMENT = 0x0CF5, PACK_ALIGNMENT = 0x0D05, WRITE_ONLY = 0x88B9, READ_WRITE = 0x88BA, RGBA32F = 0x8814, TEXTURE_UPDATE_BARRIER_BIT = 0x100,
     SHADER_IMAGE_ACCESS_BARRIER_BIT = 0x20, TEXTURE_FETCH_BARRIER_BIT = 0x8,
     FRAMEBUFFER = 0x8D40, COLOR_ATTACHMENT0 = 0x8CE0, DEPTH_ATTACHMENT = 0x8D00,

@@ -1,14 +1,20 @@
-// Atmosphère terrestre. Unités : kilomètres. Diffusion de Rayleigh, de Mie et
-// absorption par l'ozone ; la transmittance vers l'espace est précalculée.
+// ATMOSPHÈRE, partie commune
+//
+// Rôle    : décrit l'air et ce qu'il laisse passer. Unités : kilomètres.
+// Trois effets : l'air pur diffuse surtout le bleu (Rayleigh), les poussières diffusent toutes les couleurs vers l'avant (Mie),
+// et l'ozone absorbe un peu de vert et de rouge. La lumière restante du Soleil est lue dans une table faite par transmittance.comp.
 const float PI = 3.14159265359;
-const float R_GROUND = 6378.137;
-const float R_TOP = 6478.137;
+const float R_GROUND = 6378.137;        // rayon du sol
+const float R_TOP = 6478.137;           // limite de l'atmosphère, 100 km plus haut
 const float ELLIPSOID_K = 6378.137 / 6356.7523142;   // ramène l'ellipsoïde à une sphère
+// Coefficients au niveau du sol, par kilomètre, pour le rouge, le vert et le bleu.
 const vec3 BETA_R = vec3(5.802, 13.558, 33.1) * 1e-3;
 const float BETA_M = 3.996e-3;
 const float BETA_M_EXT = 4.44e-3;
 const vec3 BETA_O = vec3(0.650, 1.881, 0.085) * 1e-3;
 
+// Air à l'altitude h : diffusion de Rayleigh, diffusion de Mie, et extinction totale. L'air se raréfie avec l'altitude, de
+// moitié tous les 5,5 km environ ; les poussières restent près du sol ; l'ozone est concentré vers 25 km.
 void atmosphereAt(float h, out vec3 scatR, out float scatM, out vec3 extinction) {
     h = max(h, 0.0);
     scatR = BETA_R * exp(-h / 8.0);
@@ -20,6 +26,7 @@ void atmosphereAt(float h, out vec3 scatR, out float scatM, out vec3 extinction)
 // Paramétrisation de Bruneton : résolution concentrée près de l'horizon.
 const float H_MAX = sqrt(R_TOP * R_TOP - R_GROUND * R_GROUND);
 
+// Case de la table pour un point à la distance r du centre de la Terre, regardant vers mu (cosinus de l'angle au zénith).
 vec2 transmittanceUv(float r, float mu) {
     r = clamp(r, R_GROUND, R_TOP);
     float rho = sqrt(max(0.0, r * r - R_GROUND * R_GROUND));

@@ -8,6 +8,14 @@
 #include <QString>
 #include <QStringList>
 
+/** @brief Relief fin et régional, servi en ligne, à fondre dans le relief mondial. */
+struct ReliefDetail {
+    int layer = 0;   ///< Indice de la couche d'origine, pour signaler ses pannes
+    QString url;   ///< Adresse avec {bbox} ou {z} {x} {y}, altitudes flottantes sur 32 bits
+    gf::Coverage area;   ///< Zone et niveaux servis
+    bool surface = false;   ///< Contient les bâtiments et la végétation
+};
+
 /** @brief Couche et origine de ses données. */
 struct LayerSource {
     /**
@@ -21,6 +29,11 @@ struct LayerSource {
     /** @brief Description transmise au moteur. */
     gf::LayerDesc desc;
     QString url;            ///< Avec {z} {x} {y} ou {bbox} (WMS), ou synthetic://elevation|imagery|night
+    QString tileJson;       ///< Bâtiments : document qui donne l'adresse des tuiles, si elle change à chaque édition
+    gf::BuildingSchema schema;   ///< Bâtiments : noms des attributs
+    bool surface = false;   ///< Relief fin : modèle de surface, avec bâtiments et végétation
+    QList<ReliefDetail> details = {};   ///< Relief mondial : reliefs fins cochés, calculés par linkDetails()
+    bool whiteIsTransparent = false;   ///< Rend transparent le blanc pur qui part du bord, remplissage hors zone
     bool blackIsTransparent = false;   ///< Rend transparents les pixels noirs, bords d'une mosaïque opaque
     /** @brief Mention à afficher, imposée par la licence des données. */
     QString attribution;
@@ -28,6 +41,15 @@ struct LayerSource {
     gf::HeightEncoding encoding;
     QSharedPointer<gf::LocalLayer> local;   ///< Fichiers locaux, en plus ou à la place de l'url
 };
+
+/**
+ * @brief Rattache les reliefs fins cochés à chaque relief mondial.
+ *
+ * À rappeler après tout changement des couches ou de leurs cases.
+ *
+ * @param[in,out] sources couches du catalogue
+ */
+void linkDetails(QList<LayerSource>& sources);
 
 /**
  * @brief Coche les couches procédurales et décoche les couches en ligne.

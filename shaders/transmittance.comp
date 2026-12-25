@@ -1,9 +1,15 @@
 #version 460 core
+// TABLE DE L'ATMOSPHÈRE (calcul)
+//
+// Rôle    : calcule une fois, au démarrage, la part de lumière du Soleil qui traverse l'atmosphère.
+// Sortie  : une image de 256 × 64 cases ; en abscisse la direction, en ordonnée l'altitude.
+// Les autres shaders lisent cette table au lieu de refaire le trajet pour chaque pixel.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(rgba16f, binding = 0) uniform writeonly image2D uOut;
 //#include "atmosphere.glsl"
 
 void main() {
+    // 1. À quel point et à quelle direction correspond cette case : l'inverse de transmittanceUv().
     ivec2 size = imageSize(uOut);
     vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5) / vec2(size);
     float rho = H_MAX * uv.y;
@@ -12,6 +18,7 @@ void main() {
     float d = dMin + uv.x * (dMax - dMin);
     float mu = d > 0.0 ? clamp((H_MAX * H_MAX - rho * rho - d * d) / (2.0 * r * d), -1.0, 1.0) : 1.0;
 
+    // 2. Somme de ce que l'air retient le long du trajet, en 64 pas.
     const int STEPS = 64;
     float dt = d / float(STEPS);
     vec3 depth = vec3(0.0);
@@ -22,5 +29,6 @@ void main() {
         atmosphereAt(ri - R_GROUND, sr, sm, ext);
         depth += ext * dt;
     }
+    // 3. La lumière décroît de façon exponentielle avec cette somme.
     imageStore(uOut, ivec2(gl_GlobalInvocationID.xy), vec4(exp(-depth), 1.0));
 }

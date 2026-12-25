@@ -5,6 +5,9 @@
 #include "TileFetcher.h"
 #include "core/Synthetic.h"
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkDiskCache>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -60,14 +63,17 @@ void TileFetcher::setSources(const QList<LayerSource>& sources) {
     m_pool.waitForDone();
     m_queue.clear();
     m_errors.clear();
+    m_details.clear();
     m_waiting = 0;
     for (QNetworkReply* reply : m_net.findChildren<QNetworkReply*>()) reply->abort();   // libère les connexions
     m_sources = sources;
     m_hosts.clear();
     for (const LayerSource& s : sources) {
         const bool online = !s.url.isEmpty() && !s.url.startsWith(QLatin1String("synthetic://"));
-        m_hosts.append(online ? QUrl(s.url).host() : QString());
+        m_hosts.append(online ? QUrl(s.url).host() : QUrl(s.tileJson).host());
     }
+    for (int i = 0; i < int(sources.size()); ++i)
+        if (sources.at(i).url.isEmpty() && !sources.at(i).tileJson.isEmpty() && sources.at(i).desc.visible) resolve(i);
 }
 
 /**
@@ -84,6 +90,8 @@ void TileFetcher::update(const QList<gf::TileKey>& wanted) {
     for (const gf::TileKey& key : wanted) {
         if (m_queue.full()) break;
         if (key.source < 0 || key.source >= m_sources.size()) continue;
+        const LayerSource& source = m_sources.at(key.source);
+        if (source.url.isEmpty() && !source.tileJson.isEmpty()) { resolve(key.source); continue; }   // adresse pas encore connue
         if (m_queue.admit(key, m_hosts.at(key.source))) start(key);
     }
     m_waiting = 0;
@@ -107,6 +115,13 @@ void TileFetcher::start(const gf::TileKey& key) {
     // Au-delà du dernier niveau de la source mondiale, son ancêtre sert de fond.
     const gf::TileId base = key.id.ancestor(qMin(key.id.z, source.desc.maxLevel));
 
+    if (!source.isProcedural() && !source.details.isEmpty()) {
+        QList<ReliefDetail> details;
+        for (const ReliefDetail& d : source.details)
+            if (key.id.z >= d.area.minLevel && d.area.intersects(key.id)) details.append(d);
+        if (!details.isEmpty()) { startDetailed(key, details); return; }
+    }
+
     if (source.url.isEmpty() || source.url.startsWith(QLatin1String("synthetic://"))) {
         m_pool.start([this, key, source, base, generation] {
             gf::TilePayload p;
@@ -124,22 +139,7 @@ void TileFetcher::start(const gf::TileKey& key) {
         return;
     }
 
-    QString url = source.url;
-    url.replace(QLatin1String("{z}"), QString::number(base.z));
-    url.replace(QLatin1String("{x}"), QString::number(base.x));
-    url.replace(QLatin1String("{y}"), QString::number(base.y));
-    if (url.contains(QStringLiteral("{bbox}"))) {
-        // WMS : emprise de la tuile en mètres Web Mercator, soit ouest, sud, est, nord.
-        const double half = gf::kPi * gf::kWgsA, size = 2 * half / double(1ll << base.z);
-        const double west = base.x * size - half, north = half - base.y * size;
-        url.replace(QLatin1String("{bbox}"), QStringLiteral("%1,%2,%3,%4").arg(west, 0, 'f', 6).arg(north - size, 0, 'f', 6)
-                                                  .arg(west + size, 0, 'f', 6).arg(north, 0, 'f', 6));
-    }
-    QNetworkRequest request{QUrl(url)};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.7 (open source, Qt)"));
-    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, m_offline ? QNetworkRequest::AlwaysCache : QNetworkRequest::PreferCache);
-    request.setTransferTimeout(m_timeout);
-    QNetworkReply* reply = m_net.get(request);
+    QNetworkReply* reply = get(tileUrl(source.url, base));
     connect(reply, &QNetworkReply::finished, this, [this, reply, key, source, base, local, generation] {
         reply->deleteLater();
         if (generation != m_generation) return;
@@ -160,6 +160,13 @@ void TileFetcher::start(const gf::TileKey& key) {
         m_pool.start([this, key, bytes, source, base, generation] {
             gf::TilePayload p;
             p.key = key;
+            if (source.desc.type == gf::LayerType::Buildings) {
+                const auto mesh = QSharedPointer<gf::BuildingMesh>::create();
+                p.ok = gf::decodeBuildings(bytes, key.id, source.schema, *mesh);
+                if (p.ok) p.buildings = mesh;
+                deliver(std::move(p), generation);
+                return;
+            }
             if (source.encoding.raw16 && source.desc.type == gf::LayerType::Elevation) {
                 // Altitudes brutes ; une réponse d'une autre taille est un message d'erreur du serveur.
                 const int side = gf::HeightEncoding::rawSide(bytes.size());
@@ -177,6 +184,270 @@ void TileFetcher::start(const gf::TileKey& key) {
 }
 
 /**
+ * @brief Adresse d'une tuile.
+ *
+ * @details Remplace le niveau, la colonne et la ligne dans le modèle, ou l'emprise de la tuile pour un service WMS.
+ *
+ * @param pattern modèle avec {z} {x} {y} ou {bbox}
+ * @param id tuile
+ * @return l'adresse complète
+ */
+QString TileFetcher::tileUrl(const QString& pattern, const gf::TileId& id) {
+    QString url = pattern;
+    url.replace(QLatin1String("{z}"), QString::number(id.z));
+    url.replace(QLatin1String("{x}"), QString::number(id.x));
+    url.replace(QLatin1String("{y}"), QString::number(id.y));
+    if (url.contains(QStringLiteral("{bbox}"))) {
+        // WMS : emprise de la tuile en mètres Web Mercator, soit ouest, sud, est, nord.
+        const double half = gf::kPi * gf::kWgsA, size = 2 * half / double(1ll << id.z);
+        const double west = id.x * size - half, north = half - id.y * size;
+        url.replace(QLatin1String("{bbox}"), QStringLiteral("%1,%2,%3,%4").arg(west, 0, 'f', 6).arg(north - size, 0, 'f', 6)
+                                                  .arg(west + size, 0, 'f', 6).arg(north, 0, 'f', 6));
+    }
+    return url;
+}
+
+/**
+ * @brief Envoie une requête, avec le cache disque en priorité.
+ *
+ * @details Hors ligne, seul le cache répond.
+ *
+ * @param url adresse complète
+ * @param fresh vrai pour préférer le réseau au cache
+ * @return la réponse à venir
+ */
+QNetworkReply* TileFetcher::get(const QString& url, bool fresh) {
+    QNetworkRequest request{QUrl(url)};
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.10 (open source, Qt)"));
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
+                         m_offline ? QNetworkRequest::AlwaysCache : fresh ? QNetworkRequest::PreferNetwork : QNetworkRequest::PreferCache);
+    request.setTransferTimeout(m_timeout);
+    return m_net.get(request);
+}
+
+/**
+ * @brief Demande l'adresse des tuiles d'une source qui la publie dans un document TileJSON.
+ *
+ * @details L'adresse contient souvent la date de l'édition : l'écrire dans le catalogue la rendrait vite périmée. Une seule
+ * demande à la fois. En cas d'échec, la source est signalée et un nouvel essai a lieu 30 secondes plus tard.
+ *
+ * @param index indice de la couche
+ */
+void TileFetcher::resolve(int index) {
+    DetailHealth& health = m_details[index];
+    if (health.probe.isValid()) return;   // déjà demandée
+    health.probe.start();
+    const int generation = m_generation;
+    QNetworkReply* reply = get(m_sources.at(index).tileJson, true);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, index, generation] {
+        reply->deleteLater();
+        if (generation != m_generation) return;
+        const QByteArray bytes = reply->error() == QNetworkReply::NoError ? reply->readAll() : QByteArray();
+        const QString url = QJsonDocument::fromJson(bytes).object().value(QStringLiteral("tiles")).toArray().at(0).toString();
+        // Le document vient du réseau : on n'accepte qu'une adresse chiffrée et complète.
+        if (url.startsWith(QLatin1String("https://")) && url.contains(QStringLiteral("{z}"))) {
+            m_sources[index].url = url;
+            m_errors.remove(index);
+            m_details.remove(index);
+            emit sourceStatus(index, true);
+            emit tileReady();
+            return;
+        }
+        m_errors[index] = QStringLiteral("%1 : %2").arg(m_hosts.at(index), bytes.isEmpty() ? reply->errorString() : QStringLiteral("adresse des tuiles illisible"));
+        emit sourceStatus(index, false);
+        QTimer::singleShot(30000, this, [this, index, generation] {
+            if (generation != m_generation) return;
+            m_details.remove(index);
+            emit tileReady();
+        });
+    });
+}
+
+/** @brief Relief en cours d'assemblage : fond mondial et reliefs fins attendus. */
+struct TileFetcher::ReliefJob {
+    gf::TileKey key;   ///< Tuile demandée
+    gf::TileId base;   ///< Tuile du fond, éventuellement un ancêtre
+    QList<ReliefDetail> details;   ///< Reliefs fins, du dessous au dessus
+    QByteArray background;   ///< Réponse du serveur mondial
+    QList<QByteArray> parts;   ///< Réponse de chaque relief fin, vide si elle manque
+    bool backgroundFailed = false;   ///< Vrai si le fond manque
+    bool incomplete = false;   ///< Vrai si un relief fin est en panne
+    int left = 0;   ///< Réponses attendues
+    int generation = 0;   ///< Catalogue pour lequel la tuile a été lancée
+};
+
+/**
+ * @brief Indique si un relief fin peut être demandé.
+ *
+ * @details Après quatre échecs de suite, une seule tuile toutes les 30 secondes sonde le serveur : le relief mondial n'attend pas
+ * un serveur en panne.
+ *
+ * @param layer indice de la couche
+ * @return faux si le serveur est en panne et qu'un essai vient d'avoir lieu
+ */
+bool TileFetcher::detailUsable(int layer) {
+    DetailHealth& health = m_details[layer];
+    if (health.failures < FetchQueue::kDownAfter) return true;
+    if (health.probe.isValid() && health.probe.elapsed() < 30000) return false;
+    health.probe.start();
+    return true;
+}
+
+/**
+ * @brief Note la réponse d'un relief fin et signale un changement d'état.
+ *
+ * @details Les échecs sont comptés à part : une panne du relief fin ne doit pas faire passer le relief mondial pour injoignable.
+ *
+ * @param layer indice de la couche
+ * @param ok vrai si le serveur a bien répondu
+ */
+void TileFetcher::noteDetail(int layer, bool ok) {
+    int& failures = m_details[layer].failures;
+    const bool before = failures >= FetchQueue::kDownAfter;
+    failures = ok ? 0 : failures + 1;
+    const bool after = failures >= FetchQueue::kDownAfter;
+    if (ok) m_errors.remove(layer);
+    if (before != after) emit sourceStatus(layer, !after);
+}
+
+/**
+ * @brief Télécharge le fond et les reliefs fins d'une tuile, puis les fond.
+ *
+ * @details Lance toutes les requêtes ensemble et compte les réponses ; la dernière déclenche l'assemblage. Une réponse 404 d'un
+ * relief fin signifie qu'il n'a rien ici, toute autre erreur est une panne.
+ *
+ * @param key tuile
+ * @param details reliefs fins qui la couvrent
+ */
+void TileFetcher::startDetailed(const gf::TileKey& key, const QList<ReliefDetail>& details) {
+    const LayerSource source = m_sources.at(key.source);
+    const auto job = QSharedPointer<ReliefJob>::create();
+    job->key = key;
+    job->base = key.id.ancestor(qMin(key.id.z, source.desc.maxLevel));
+    job->details = details;
+    job->parts = QList<QByteArray>(details.size());
+    job->generation = m_generation;
+    const auto wait = [this, job](QNetworkReply* reply, int part) {
+        ++job->left;
+        connect(reply, &QNetworkReply::finished, this, [this, reply, job, part] {
+            reply->deleteLater();
+            if (job->generation != m_generation) return;
+            const bool ok = reply->error() == QNetworkReply::NoError;
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const QByteArray bytes = ok ? reply->readAll() : QByteArray();
+            if (ok && !reply->attribute(QNetworkRequest::SourceIsFromCacheAttribute).toBool()) m_received += bytes.size();
+            const int layer = part < 0 ? job->key.source : job->details.at(part).layer;
+            QString cause;
+            if (!ok) cause = status ? QStringLiteral("erreur HTTP %1").arg(status) : reply->errorString();
+            if (part < 0) {
+                job->background = bytes;
+                job->backgroundFailed = !ok;
+            } else {
+                // Une réponse d'une autre taille est un message d'erreur du serveur.
+                const bool readable = ok && bytes.size() == qsizetype(256) * 256 * 4;
+                if (ok && !readable) cause = QStringLiteral("réponse illisible");
+                if (readable) job->parts[part] = bytes;
+                const bool absent = status == 404;
+                job->incomplete |= !readable && !absent;
+                if (absent) cause.clear();
+                noteDetail(layer, readable || absent);
+            }
+            if (!cause.isEmpty()) m_errors[layer] = QStringLiteral("%1 : %2").arg(m_hosts.at(layer), cause);
+            if (--job->left == 0) finishDetailed(job);
+        });
+    };
+    wait(get(tileUrl(source.url, job->base)), -1);
+    for (int i = 0; i < int(details.size()); ++i) {
+        if (detailUsable(details.at(i).layer)) wait(get(tileUrl(details.at(i).url, key.id)), i);
+        else job->incomplete = true;
+    }
+}
+
+/**
+ * @brief Termine un relief dont toutes les réponses sont arrivées.
+ *
+ * @details Sans fond, la tuile échoue comme une tuile ordinaire. Sinon, décode et fond les reliefs dans le pool de threads. Si un
+ * relief fin est en panne et que rien de fin n'a été reçu, une tuile au-delà du dernier niveau mondial n'apporterait rien : elle
+ * sera redemandée, sans compter comme une panne du relief mondial.
+ *
+ * @param job relief assemblé
+ */
+void TileFetcher::finishDetailed(const QSharedPointer<ReliefJob>& job) {
+    m_queue.release(job->key);
+    if (job->backgroundFailed) { fail(job->key, false); return; }
+    const LayerSource source = m_sources.at(job->key.source);
+    m_pool.start([this, job, source] {
+        gf::TilePayload p;
+        p.key = job->key;
+        QByteArray rgba;
+        int width = 0, height = 0;
+        if (source.encoding.raw16) {
+            width = height = gf::HeightEncoding::rawSide(job->background.size());
+            if (width) rgba = job->background;
+        } else {
+            const QImage image = QImage::fromData(job->background).convertToFormat(QImage::Format_RGBA8888);
+            if (!image.isNull()) rgba = QByteArray(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());
+            width = image.width();
+            height = image.height();
+        }
+        QList<std::pair<QList<float>, QList<float>>> fine;
+        for (int i = 0; i < int(job->parts.size()) && width == 256 && height == 256; ++i) {
+            QList<float> heights, weights;
+            bool any = false;
+            if (job->parts.at(i).isEmpty() || !gf::decodeRaw32(job->parts.at(i), 256, heights, weights, any) || !any) continue;
+            fine.append(std::make_pair(std::move(heights), std::move(weights)));
+            p.surface |= job->details.at(i).surface;
+        }
+        const bool readable = !rgba.isEmpty();
+        if (readable) assemble(source, m_relief, job->base, std::move(rgba), width, height, p, fine);
+        if (readable && !p.ok && job->incomplete) {
+            p.permanentFailure = false;
+            const gf::TileKey key = p.key;
+            m_sink(std::move(p));
+            QMetaObject::invokeMethod(this, [this, key, job] {
+                if (job->generation != m_generation) return;
+                finish(key, FetchQueue::Outcome::Absent);
+                emit tileReady();
+                QTimer::singleShot(16000, this, &TileFetcher::tileReady);
+            }, Qt::QueuedConnection);
+            return;
+        }
+        // Rien de fin ici : l'ancêtre déjà affiché suffit, inutile de redemander.
+        if (readable && !p.ok) p.permanentFailure = true;
+        deliver(std::move(p), job->generation);
+    });
+}
+
+/**
+ * @brief Rend transparent le remplissage blanc d'une image, à partir de ses bords.
+ *
+ * @details Les orthophotos nationales sont complétées en blanc hors du pays, ce qui cacherait la couche du dessous. Seul le blanc
+ * pur relié au bord de la tuile est effacé : un toit clair ou une route au milieu de l'image reste intact.
+ *
+ * @param[in,out] rgba pixels
+ * @param width largeur
+ * @param height hauteur
+ */
+static void clearWhite(QByteArray& rgba, int width, int height) {
+    if (rgba.size() != qsizetype(width) * height * 4) return;
+    uchar* p = reinterpret_cast<uchar*>(rgba.data());
+    QList<int> todo;
+    const auto visit = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= width || y >= height) return;
+        uchar* c = p + (qsizetype(y) * width + x) * 4;
+        if (c[3] == 0 || c[0] < 254 || c[1] < 254 || c[2] < 254) return;
+        c[3] = 0;
+        todo.append(y * width + x);
+    };
+    for (int x = 0; x < width; ++x) { visit(x, 0); visit(x, height - 1); }
+    for (int y = 0; y < height; ++y) { visit(0, y); visit(width - 1, y); }
+    while (!todo.isEmpty()) {
+        const int at = todo.takeLast(), x = at % width, y = at / width;
+        visit(x - 1, y); visit(x + 1, y); visit(x, y - 1); visit(x, y + 1);
+    }
+}
+
+/**
  * @brief Assemble une tuile à partir du fond et des fichiers locaux ; exécutée dans le pool de threads.
  *
  * @details Pour l'imagerie, rend les pixels du fond ou ceux des fichiers locaux. Pour le relief, décode les
@@ -190,9 +461,11 @@ void TileFetcher::start(const gf::TileKey& key) {
  * @param width largeur du fond (pixels)
  * @param height hauteur du fond (pixels)
  * @param[in,out] out tuile à compléter ; sa clé est déjà renseignée
+ * @param fine reliefs fins à fondre par-dessus : altitudes et poids, un élément par source
  */
 void TileFetcher::assemble(const LayerSource& source, gf::ReliefProcessor& relief, const gf::TileId& base,
-                           QByteArray&& rgba, int width, int height, gf::TilePayload& out) {
+                           QByteArray&& rgba, int width, int height, gf::TilePayload& out,
+                           const QList<std::pair<QList<float>, QList<float>>>& fine) {
     const gf::TileId id = out.key.id;
     if (source.desc.type == gf::LayerType::Imagery) {
         if (source.local) {
@@ -206,6 +479,7 @@ void TileFetcher::assemble(const LayerSource& source, gf::ReliefProcessor& relie
             for (qsizetype i = 0; i + 3 < rgba.size(); i += 4)
                 if (p[i] + p[i + 1] + p[i + 2] < 12) p[i + 3] = 0;
         }
+        if (source.whiteIsTransparent) clearWhite(rgba, width, height);
         out.ok = !rgba.isEmpty();
         out.width = width;
         out.height = height;
@@ -218,7 +492,9 @@ void TileFetcher::assemble(const LayerSource& source, gf::ReliefProcessor& relie
     gf::HeightStack stack(n);
     if (rgba.isEmpty()) stack.push(QList<float>(count, 0.f), QList<float>(count, 1.f));
     else stack.push(gf::upsampleFromAncestor(source.encoding.decode(rgba), n, base, id), QList<float>(count, 1.f));
-    const bool detailed = source.local && source.local->heights(id, stack);
+    for (const auto& grid : fine) stack.push(grid.first, grid.second);
+    const bool local = source.local && source.local->heights(id, stack);
+    const bool detailed = local || !fine.isEmpty();
     if (!detailed && (rgba.isEmpty() || !(base == id))) {
         out.permanentFailure = !source.local.isNull();   // l'ancêtre déjà affiché suffit
         return;

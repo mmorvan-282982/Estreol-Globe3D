@@ -6,6 +6,7 @@
 #include "AppConfig.h"
 #include "Controls.h"
 #include "GlobeWidget.h"
+#include "GraphicsBackend.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTimeEdit>
@@ -16,6 +17,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -134,14 +136,14 @@ void LightDial::paintEvent(QPaintEvent*) {
 /**
  * @brief Construit le panneau au-dessus de la vue.
  *
- * @details Assemble les quatre sections dans le panneau de base, sous le panneau indiqué. Suit ensuite la fin des enregistrements
+ * @details Assemble les sections dans le panneau de base, sous le panneau indiqué. Suit ensuite la fin des enregistrements
  * et rafraîchit la durée affichée deux fois par seconde.
  *
  * @param globe vue pilotée, qui devient le parent
  * @param above panneau situé juste au-dessus, ou nullptr
  */
 ToolPanel::ToolPanel(GlobeWidget* globe, OverlayPanel* above) : OverlayPanel(globe, above, tr("Outils"), QStringLiteral("panneau/opacite")) {
-    setSections({buildLight(), buildShading(), buildWater(), buildCapture()});
+    setSections({buildLight(), buildShading(), buildQuality(), buildWater(), buildCapture(), buildBackend()});
     connect(globe, &GlobeWidget::lightMoved, this, &ToolPanel::showLight);
     connect(&globe->recorder(), &VideoRecorder::finished, this, [this](const QString& path, const QString& error) {
         updateCapture();
@@ -260,6 +262,39 @@ QWidget* ToolPanel::buildShading() {
 }
 
 /**
+ * @brief Construit la section « Qualité d'image ».
+ *
+ * @details Une case par effet, avec une infobulle qui dit ce qu'il fait. Le curseur de netteté n'est actif que si sa case est
+ * cochée. Chaque changement est visible aussitôt.
+ *
+ * @return la section
+ */
+QWidget* ToolPanel::buildQuality() {
+    auto* box = new QWidget;
+    auto* f = new QFormLayout(box);
+    f->setContentsMargins(0, 0, 0, 0);
+    gf::RenderSettings& s = m_globe->settings();
+    auto check = [this](const QString& text, const QString& tip, bool& target) {
+        auto* c = new QCheckBox(text);
+        c->setChecked(target);
+        c->setToolTip(tip);
+        connect(c, &QCheckBox::toggled, this, [this, &target](bool on) { target = on; m_globe->update(); });
+        return c;
+    };
+    f->addRow(title(tr("Qualité d'image")));
+    f->addRow(check(tr("Lissage des contours"), tr("Supprime l'effet d'escalier sur les toits, les murs et les crêtes"), s.smoothEdges));
+    f->addRow(check(tr("Ombres de contact"), tr("Assombrit le pied des murs, les cours et les rues étroites, en vue proche"), s.contactShadows));
+    f->addRow(check(tr("Photo aérienne sur les toits"), tr("Remplace la teinte arbitraire des toits par la photo affichée au sol, si elle est assez détaillée"), s.roofPhotos));
+    auto* sharpen = check(tr("Netteté"), tr("Renforce le détail déjà présent dans l'image, sans en inventer"), s.sharpen);
+    auto* amount = realSlider(0, 1, double(s.sharpness), [this](float v) { m_globe->settings().sharpness = v; m_globe->update(); });
+    amount->setEnabled(s.sharpen);
+    connect(sharpen, &QCheckBox::toggled, amount, &QWidget::setEnabled);
+    f->addRow(sharpen);
+    f->addRow(tr("Force"), amount);
+    return box;
+}
+
+/**
  * @brief Construit la section « Eau ».
  *
  * @details Règle la hauteur des vagues, la direction du vent, l'écume et la limpidité. L'affichage, l'ordre et la
@@ -305,6 +340,82 @@ QWidget* ToolPanel::buildWater() {
     f->addRow(tr("Écume"), realSlider(0, 2, double(s.foam), bind(s.foam)));
     f->addRow(tr("Limpidité"), realSlider(3, 60, double(s.waterClarity), bind(s.waterClarity)));
     return box;
+}
+
+/**
+ * @brief Construit la section « Moteur graphique ».
+ *
+ * @details La liste montre le choix enregistré ; le texte dessous donne le moteur réellement actif, connu au premier affichage.
+ * Le signal « activated » ne part que d'un geste de l'utilisateur.
+ *
+ * @return la section créée
+ */
+QWidget* ToolPanel::buildBackend() {
+    auto* box = new QWidget;
+    auto* v = new QVBoxLayout(box);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->addWidget(title(tr("Moteur graphique")));
+    m_backend = new QComboBox;
+    m_backend->addItems({tr("OpenGL"), tr("Vulkan (par Zink)")});
+    m_backend->setToolTip(tr("Pilote utilisé pour le rendu 3D. L'image est la même ; le changement demande un redémarrage."));
+    m_backend->setCurrentIndex(savedBackend() == GraphicsBackend::Vulkan ? 1 : 0);
+    connect(m_backend, QOverload<int>::of(&QComboBox::activated), this, &ToolPanel::chooseBackend);
+    v->addWidget(m_backend);
+    m_backendText = new QLabel(tr("Démarrage du rendu..."));
+    m_backendText->setWordWrap(true);
+    v->addWidget(m_backendText);
+    return box;
+}
+
+/**
+ * @brief Change de moteur graphique, après confirmation.
+ *
+ * @details Refuse pendant une capture vidéo. Si Vulkan demande des fichiers absents, propose de les installer depuis un dossier
+ * choisi par l'utilisateur ; rien n'est téléchargé. Le choix est ensuite enregistré, et le programme relancé si l'utilisateur
+ * l'accepte.
+ *
+ * @param index ligne choisie : 0 pour OpenGL, 1 pour Vulkan
+ */
+void ToolPanel::chooseBackend(int index) {
+    const GraphicsBackend wanted = index == 1 ? GraphicsBackend::Vulkan : GraphicsBackend::OpenGL;
+    const auto revert = [this] { m_backend->setCurrentIndex(savedBackend() == GraphicsBackend::Vulkan ? 1 : 0); };
+    if (wanted == savedBackend() && wanted == preparedBackend()) return;
+    if (m_globe->recorder().isBusy()) {
+        QMessageBox::information(window(), tr("Moteur graphique"), tr("Termine d'abord la capture vidéo."));
+        revert();
+        return;
+    }
+    if (wanted == GraphicsBackend::Vulkan && !vulkanAvailable()) {
+        const auto answer = QMessageBox::question(window(), tr("Moteur graphique"),
+            tr("Vulkan demande deux fichiers du projet libre Mesa : opengl32.dll et libgallium_wgl.dll, en 64 bits. Le README indique où "
+               "les trouver.\n\nChoisir le dossier qui les contient ? Ils seront copiés dans le dossier « vulkan » de GlobeFusion."));
+        const QString from = answer == QMessageBox::Yes ? QFileDialog::getExistingDirectory(window(), tr("Dossier des fichiers de Mesa")) : QString();
+        QString error;
+        if (from.isEmpty() || !installVulkan(from, error)) {
+            if (!error.isEmpty()) QMessageBox::warning(window(), tr("Moteur graphique"), error);
+            revert();
+            return;
+        }
+    }
+    saveBackend(wanted);
+    if (wanted == preparedBackend()) return;   // retour au moteur déjà actif : rien à relancer
+    const auto answer = QMessageBox::question(window(), tr("Moteur graphique"),
+        tr("GlobeFusion doit redémarrer pour utiliser %1. La vue et les réglages sont conservés.\n\nRedémarrer maintenant ?").arg(m_backend->currentText()));
+    if (answer == QMessageBox::Yes) emit restartRequested();
+}
+
+/**
+ * @brief Affiche le moteur graphique réellement actif.
+ *
+ * @details Signale le cas où Vulkan est demandé mais où le système a chargé un autre pilote.
+ *
+ * @param device description de la carte donnée par OpenGL
+ */
+void ToolPanel::showDevice(const QString& device) {
+    const bool vulkan = isVulkanDevice(device);
+    QString text = tr("Actif : %1\n%2").arg(vulkan ? tr("Vulkan") : tr("OpenGL"), device);
+    if (preparedBackend() == GraphicsBackend::Vulkan && !vulkan) text += tr("\n⚠ Vulkan demandé, mais Zink n'a pas été chargé.");
+    m_backendText->setText(text);
 }
 
 /**

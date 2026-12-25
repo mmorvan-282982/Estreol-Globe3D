@@ -46,7 +46,6 @@ if(MSVC)
   endif()
 
   file(GLOB _gf_windows_sdk_lib_dirs
-    "C:/Program Files (x86)/Windows Kits/10/Lib/*/*/x64"
     "C:/Program Files (x86)/Windows Kits/10/Lib/*/um/x64")
   list(SORT _gf_windows_sdk_lib_dirs COMPARE NATURAL ORDER DESCENDING)
   foreach(_gf_windows_sdk_lib_dir IN LISTS _gf_windows_sdk_lib_dirs)
@@ -71,7 +70,7 @@ find_package(Qt6 6.5 CONFIG REQUIRED COMPONENTS Core)
 add_library(gf_engine STATIC
   src/core/Quadtree.cpp src/core/Synthetic.cpp
   src/capture/AviWriter.cpp
-  src/data/Codecs.cpp src/data/Tiff.cpp src/data/Raster.cpp src/data/LocalLayer.cpp src/data/WorldWindConfig.cpp
+  src/data/Codecs.cpp src/data/Tiff.cpp src/data/Raster.cpp src/data/LocalLayer.cpp src/data/VectorTile.cpp src/data/WorldWindConfig.cpp
   src/app/LayerState.cpp
   src/compute/relief_cpu.c src/compute/ReliefProcessor.cpp
   src/render/GlobeRenderer.cpp)
@@ -123,6 +122,7 @@ if(GF_BUILD_APP)
     src/app/main.cpp
     src/app/AppConfig.h src/app/AppConfig.cpp
     src/app/PlaceSearch.h src/app/PlaceSearch.cpp
+    src/app/GraphicsBackend.h src/app/GraphicsBackend.cpp
     src/app/LayerCatalog.h src/app/LayerCatalog.cpp
     src/app/TileFetcher.h src/app/TileFetcher.cpp
     src/app/GlobeWidget.h src/app/GlobeWidget.cpp
