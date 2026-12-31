@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://mmorvan-282982.github.io/Estreol-Globe3D/sitemap.xml

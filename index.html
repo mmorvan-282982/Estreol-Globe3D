@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Estreol Globe 3D is an open-source real-time 3D globe combining terrain, imagery, buildings and vegetation.">
+    <title>Estreol Globe 3D</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+        background: #101820;
+        color: #edf4f7;
+      }
+      body {
+        box-sizing: border-box;
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        place-items: center;
+        padding: 2rem;
+      }
+      main {
+        width: min(100%, 58rem);
+      }
+      h1 {
+        margin-bottom: 0.5rem;
+        font-size: clamp(2.4rem, 8vw, 4.5rem);
+        letter-spacing: -0.05em;
+      }
+      p {
+        color: #c2d0d7;
+        font-size: 1.15rem;
+        line-height: 1.6;
+      }
+      img {
+        display: block;
+        width: 100%;
+        margin: 2rem 0;
+        border: 1px solid #40515a;
+        border-radius: 0.75rem;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem;
+      }
+      a {
+        color: #92dbce;
+      }
+      nav a {
+        padding: 0.7rem 1rem;
+        border: 1px solid #4f7772;
+        border-radius: 0.5rem;
+        text-decoration: none;
+      }
+      nav a:hover {
+        background: #203b3a;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Estreol Globe 3D</h1>
+      <p>An open-source 3D globe for exploring terrain and imagery, with detailed buildings and vegetation. Built with C++17, Qt 6 and Vulkan.</p>
+      <img src="docs/estreol-globe3d-current.png" alt="Estreol Globe 3D rendering of Paris with buildings and map layers">
+      <nav aria-label="Project resources">
+        <a href="README.md">Documentation (Français)</a>
+        <a href="README.en.md">Documentation (English)</a>
+        <a href="https://github.com/mmorvan-282982/Estreol-Globe3D">Source code</a>
+        <a href="https://github.com/mmorvan-282982/Estreol-Globe3D/releases">Releases</a>
+      </nav>
+    </main>
+  </body>
+</html>
