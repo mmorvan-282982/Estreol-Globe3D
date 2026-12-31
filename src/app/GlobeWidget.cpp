@@ -4,78 +4,165 @@
  */
 #include "GlobeWidget.h"
 #include <QCoreApplication>
+#include <QExposeEvent>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QNetworkProxy>
-#include <QOpenGLContext>
+#include <QPlatformSurfaceEvent>
+#include <QVBoxLayout>
 #include <QWheelEvent>
 #include <utility>
 
 /**
+ * @brief Fenêtre native où Vulkan dessine.
+ *
+ * Elle ne contient aucune logique : les évènements sont remis à la vue.
+ */
+class VulkanView : public QWindow {
+public:
+    /**
+     * @brief Crée la fenêtre.
+     *
+     * @param owner vue qui dessine et reçoit les gestes
+     */
+    explicit VulkanView(GlobeWidget* owner) : m_owner(owner) { setSurfaceType(QSurface::VulkanSurface); }
+
+protected:
+    /**
+     * @brief Répartit les évènements.
+     *
+     * @details La chaîne d'images doit disparaître avant la surface : Qt prévient juste avant de la détruire, par exemple quand la fenêtre
+     * change d'écran.
+     *
+     * @param e évènement
+     * @return vrai si l'évènement est traité
+     */
+    bool event(QEvent* e) override {
+        switch (e->type()) {
+            case QEvent::UpdateRequest: m_owner->paint(); return true;
+            case QEvent::Expose: if (isExposed()) requestUpdate(); return true;
+            case QEvent::PlatformSurface:
+                if (static_cast<QPlatformSurfaceEvent*>(e)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) m_owner->m_screen.reset();
+                break;
+            case QEvent::MouseButtonPress: m_owner->press(static_cast<QMouseEvent*>(e)); break;   // laisse Qt donner le clavier à la vue
+            case QEvent::MouseMove: m_owner->drag(static_cast<QMouseEvent*>(e)); return true;
+            case QEvent::Wheel: m_owner->wheel(static_cast<QWheelEvent*>(e)); return true;
+            case QEvent::KeyPress: if (m_owner->key(static_cast<QKeyEvent*>(e))) return true; break;
+            default: break;
+        }
+        return QWindow::event(e);
+    }
+
+private:
+    GlobeWidget* m_owner;   ///< Vue
+};
+
+/**
  * @brief Construit la vue.
  *
- * @details Règle le clavier et la souris, initialise le Soleil à la date du jour, puis crée le chargeur de tuiles,
- * qui remet son travail au moteur. Chaque tuile reçue demande un nouvel affichage.
+ * @details Crée la fenêtre Vulkan et l'insère dans le widget, initialise le Soleil à la date du jour, puis crée les chargeurs, qui remettent
+ * leur travail au moteur. Chaque tuile reçue demande un nouvel affichage.
  *
  * @param parent widget parent
  */
-GlobeWidget::GlobeWidget(QWidget* parent) : QOpenGLWidget(parent) {
-    setContextMenuPolicy(Qt::PreventContextMenu);   // le clic droit oriente la caméra
-    setFocusPolicy(Qt::StrongFocus);
-    setMouseTracking(true);
+GlobeWidget::GlobeWidget(QWidget* parent) : QWidget(parent) {
+    m_view = new VulkanView(this);
+    m_container = QWidget::createWindowContainer(m_view, this);
+    m_container->setFocusPolicy(Qt::StrongFocus);
+    setFocusProxy(m_container);
+    auto* fill = new QVBoxLayout(this);
+    fill->setContentsMargins(0, 0, 0, 0);
+    fill->addWidget(m_container);
     setMinimumSize(480, 320);
     m_sun = gf::sunDirection(double(QDateTime::currentSecsSinceEpoch()));
-    m_fetcher.reset(new TileFetcher(
-        m_relief, [this](gf::TilePayload&& p) { m_renderer.submit(std::move(p)); }));
+    m_street.reset(new StreetPhotos([this](gf::TilePayload&& p) { m_renderer.submit(std::move(p)); }));
+    m_fetcher.reset(new TileFetcher(m_relief, [this](gf::TilePayload&& p) {   // appelé depuis les threads de décodage
+        const gf::TileKey key = p.key;
+        const QSharedPointer<gf::BuildingMesh> mesh = p.ok ? p.buildings : nullptr;
+        const bool useful = mesh && !mesh->outlines.isEmpty();
+        m_renderer.submit(std::move(p));   // d'abord la tuile, puis ses améliorations éventuelles
+        if (useful) QMetaObject::invokeMethod(m_street.get(), [this, key, mesh] { m_street->addTile(key, mesh); }, Qt::QueuedConnection);
+    }));
     connect(m_fetcher.get(), &TileFetcher::sourceStatus, this, &GlobeWidget::watchSource);
     connect(m_fetcher.get(), &TileFetcher::tileReady, this, [this] { update(); });
+    connect(m_street.get(), &StreetPhotos::refined, this, [this] { update(); });
+    connect(m_street.get(), &StreetPhotos::creditsChanged, this, &GlobeWidget::creditsChanged);
     m_clock.start();
     m_statusClock.start();
 }
 
 /**
- * @brief Termine l'enregistrement et les téléchargements, puis libère le GPU.
+ * @brief Termine l'enregistrement et les téléchargements, puis libère la carte graphique.
  *
- * @details Respecte un ordre précis : arrêt de l'enregistrement, destruction du chargeur, qui attend ses threads,
- * puis libération des ressources OpenGL avec le contexte rendu courant.
+ * @details Respecte un ordre précis : arrêt de l'enregistrement, destruction des chargeurs, qui attendent leurs threads, puis moteur, chaîne
+ * d'images, DLSS, fenêtre et sa surface, et enfin l'instance Vulkan.
  */
 GlobeWidget::~GlobeWidget() {
     if (m_recorder.isRecording()) stopRecording();
     m_fetcher.reset();
-    if (m_ready) {
-        makeCurrent();
-        m_renderer.shutdown();
-        doneCurrent();
-    }
+    m_street.reset();
+    m_renderer.shutdown();
+    m_screen.reset();
+    m_upscaler.stop();
+    delete m_container;   // détruit aussi la fenêtre et sa surface
+    m_view = nullptr;
+    m_instance.destroy();
+    m_vk.destroy();
 }
 
 /**
- * @brief Initialise le moteur.
+ * @brief Ouvre Vulkan et initialise le moteur.
  *
- * @details Appelée par Qt quand le contexte existe. Fournit au moteur la fonction de résolution de Qt et le
- * dossier des shaders. Une erreur est signalée plus tard par un évènement, car ouvrir une boîte de dialogue
- * pendant l'initialisation serait risqué.
+ * @details Streamline doit démarrer avant tout appel à Vulkan ; sans lui, la bibliothèque du système est utilisée. Qt adopte ensuite notre
+ * instance pour créer la surface de la fenêtre. Une erreur est signalée plus tard par un évènement, car ouvrir une boîte de dialogue pendant
+ * l'affichage serait risqué.
  */
-void GlobeWidget::initializeGL() {
+void GlobeWidget::initialize() {
+    const QString home = QCoreApplication::applicationDirPath();
+    QList<QByteArray> extensions = {QByteArrayLiteral("VK_KHR_surface")};
+#ifdef Q_OS_WIN
+    extensions << QByteArrayLiteral("VK_KHR_win32_surface");
+#else
+    const bool wayland = QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
+    extensions << (wayland ? QByteArrayLiteral("VK_KHR_wayland_surface") : QByteArrayLiteral("VK_KHR_xcb_surface"));
+#endif
     QString error;
-    const auto loader = [](const char* name) -> void* {
-        return reinterpret_cast<void*>(QOpenGLContext::currentContext()->getProcAddress(name));
-    };
-    const QString dir = QCoreApplication::applicationDirPath() + QStringLiteral("/shaders");
-    m_ready = m_renderer.init(loader, dir, error);
-    if (!m_ready) {
+    QStringList libraries;
+    const QString streamline = m_upscaler.start(home + QStringLiteral("/streamline"));
+    if (!streamline.isEmpty()) libraries << streamline;
+    bool ok = m_vk.createInstance(libraries, extensions, qEnvironmentVariableIsSet("GF_VULKAN_CONTROLE"), error);
+    if (ok) {
+        m_instance.setVkInstance(m_vk.instance);
+        ok = m_instance.create();
+        if (!ok) error = tr("Qt n'a pas pu utiliser Vulkan (code %1)").arg(int(m_instance.errorCode()));
+    }
+    if (ok) {
+        m_view->setVulkanInstance(&m_instance);
+        const VkSurfaceKHR surface = QVulkanInstance::surfaceForWindow(m_view);
+        ok = surface != VK_NULL_HANDLE;
+        if (!ok) error = tr("La fenêtre n'accepte pas Vulkan");
+        else ok = m_vk.createDevice(surface, error);
+    }
+    if (ok) {
+        m_upscaler.probe(m_vk);
+        ok = m_renderer.init(m_vk, home + QStringLiteral("/shaders"), &m_upscaler, error);
+    }
+    if (!ok) {
+        m_failed = true;
         QMetaObject::invokeMethod(this, [this, error] { emit errorOccurred(error); }, Qt::QueuedConnection);
         return;
     }
-    emit initialized(m_renderer.deviceInfo());
+    m_ready = true;
     applySources();
+    emit initialized(m_vk.describe());
 }
 
 /**
  * @brief Remplace les sources de données.
  *
- * @details Mémorise les sources. Si OpenGL n'est pas encore prêt, initializeGL() les appliquera ; sinon, rend le
- * contexte courant et les applique aussitôt.
+ * @details Mémorise les sources. Si Vulkan n'est pas encore prêt, initialize() les appliquera ; sinon, elles le sont
+ * aussitôt.
  *
  * @param sources couches à afficher
  */
@@ -86,15 +173,13 @@ void GlobeWidget::setSources(const QList<LayerSource>& sources) {
     m_down.clear();
     for (int i = 0; i < int(sources.size()); ++i)
         if (gf::isDrape(sources.at(i).desc.type)) m_order.append(i);
-    if (!m_ready) return;   // initializeGL() s'en chargera
-    makeCurrent();
+    if (!m_ready) return;   // initialize() s'en chargera
     applySources();
-    doneCurrent();
     update();
 }
 
 /**
- * @brief Transmet les sources au réseau et au moteur ; contexte OpenGL courant requis.
+ * @brief Transmet les sources au réseau et au moteur.
  *
  * @details Transmet d'abord les sources au chargeur, qui attend la fin des décodages en cours, puis les
  * descriptions au moteur, qui vide ses caches. Cet ordre évite qu'une tuile de l'ancien catalogue arrive dans le
@@ -104,6 +189,7 @@ void GlobeWidget::applySources() {
     QList<gf::LayerDesc> layers;
     for (const LayerSource& s : std::as_const(m_sources)) layers.push_back(s.desc);
     m_fetcher->setSources(m_sources);
+    m_street->clear();
     m_renderer.setLayers(std::move(layers));
     m_renderer.setOrder(m_order);
 }
@@ -153,9 +239,7 @@ void GlobeWidget::relinkRelief() {
     QList<gf::LayerDesc> layers;
     for (const LayerSource& s : std::as_const(m_sources)) layers.push_back(s.desc);
     m_fetcher->setSources(m_sources);
-    makeCurrent();
     m_renderer.resetRelief(layers);
-    doneCurrent();
     const QSet<int> down = m_down;
     m_down.clear();
     for (int layer : down) emit sourceStatus(layer, true);
@@ -210,6 +294,7 @@ void GlobeWidget::applyConfig(const gf::WorldWindConfig& config) {
     flyTo(qBound(-89.0, config.latitude, 89.0), config.hasLongitude ? config.longitude : qBound(-180.0, zone, 180.0), config.altitude);
     m_renderer.settings.exaggeration = float(config.exaggeration);
     m_fetcher->setNetwork(qMax(20000, config.readTimeout), config.offline);   // les serveurs d'images sont parfois lents
+    m_street->setOffline(config.offline);
     if (!config.proxyHost.isEmpty() && config.proxyPort > 0)
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, config.proxyHost, quint16(config.proxyPort)));
 }
@@ -285,9 +370,7 @@ bool GlobeWidget::startRecording(const QString& directory, VideoRecorder::Format
  */
 void GlobeWidget::stopRecording() {
     // Récupère les dernières copies encore en route sur le GPU.
-    makeCurrent();
     m_renderer.pollCaptures([this](const quint8* p, int w, int h, int n) { m_recorder.push(p, w, h, n); }, true);
-    doneCurrent();
     m_recorder.stop();
     update();
 }
@@ -298,16 +381,13 @@ void GlobeWidget::stopRecording() {
  * @details Remet d'abord à l'enregistreur les copies terminées. Compare ensuite le nombre d'images que la vidéo
  * devrait avoir à cet instant au nombre déjà demandé : s'il en manque, demande une copie qui comptera pour cette
  * différence. La vidéo garde ainsi la bonne durée, quelle que soit la vitesse d'affichage.
- *
- * @param width largeur (pixels)
- * @param height hauteur (pixels)
  */
-void GlobeWidget::captureFrame(int width, int height) {
+void GlobeWidget::captureFrame() {
     m_renderer.pollCaptures([this](const quint8* p, int w, int h, int n) { m_recorder.push(p, w, h, n); }, false);
     if (!m_recorder.isRecording()) return;
     // La vidéo suit l'horloge, pas la cadence d'affichage : une image lente dure plus longtemps.
     const int due = int(double(m_recordClock.elapsed()) / 1000.0 * m_recorder.fps()) + 1;
-    if (due > m_framesDue && m_renderer.capture(defaultFramebufferObject(), width, height, due - m_framesDue)) m_framesDue = due;
+    if (due > m_framesDue && m_renderer.capture(due - m_framesDue)) m_framesDue = due;
 }
 
 /**
@@ -330,15 +410,13 @@ void GlobeWidget::flyTo(double latDeg, double lonDeg, double range) {
 /**
  * @brief Recompile les shaders et signale une éventuelle erreur.
  *
- * @details Rend le contexte courant et demande au moteur de recompiler. En cas d'erreur, les anciens shaders
+ * @details Demande au moteur de recompiler. En cas d'erreur, les anciens shaders
  * restent actifs et le message est transmis à la fenêtre.
  */
 void GlobeWidget::reloadShaders() {
     if (!m_ready) return;
     QString error;
-    makeCurrent();
     const bool ok = m_renderer.reloadShaders(error);
-    doneCurrent();
     if (!ok) emit errorOccurred(error);
     update();
 }
@@ -348,12 +426,19 @@ void GlobeWidget::reloadShaders() {
  *
  * @details Aligne le point visé sur le terrain, puis relève la caméra si elle passe sous le relief. Lance le
  * rendu, transmet au chargeur les tuiles manquantes, puis traite la capture et la barre d'état. Un nouvel
- * affichage n'est demandé que s'il reste quelque chose à montrer : vagues, tuiles en attente ou enregistrement.
+ * affichage n'est demandé que s'il reste quelque chose à montrer : vagues, arbres au vent, tuiles en attente, enregistrement ou cumul d'images.
  */
-void GlobeWidget::paintGL() {
+void GlobeWidget::paint() {
+    if (m_failed || !m_view->isExposed()) return;
+    if (!m_ready) initialize();
     if (!m_ready) return;
-    const qreal ratio = devicePixelRatioF();
-    const int w = qRound(width() * ratio), h = qRound(height() * ratio);
+    if (!m_screen) {   // première image, ou surface recréée par Qt
+        const VkSurfaceKHR surface = QVulkanInstance::surfaceForWindow(m_view);
+        if (surface == VK_NULL_HANDLE) return;
+        m_screen.reset(new gf::vk::Swapchain(m_vk, surface));
+    }
+    const qreal ratio = m_view->devicePixelRatio();
+    const int w = qRound(m_view->width() * ratio), h = qRound(m_view->height() * ratio);
 
     // Le point visé suit le terrain, et la caméra reste au-dessus du sol.
     const double exag = m_renderer.settings.exaggeration;
@@ -362,9 +447,15 @@ void GlobeWidget::paintGL() {
     const double floor = qMax(0.0, m_renderer.groundHeight(eye.lat, eye.lon)) * exag + 3.0;
     if (eye.h < floor) m_camera.targetHeight += floor - eye.h;
 
-    m_renderer.render(defaultFramebufferObject(), w, h, m_camera, currentLight(), double(m_clock.elapsed()) / 1000.0);
+    m_renderer.render(w, h, m_camera, currentLight(), double(m_clock.elapsed()) / 1000.0, m_screen.get());
+    if (m_renderer.lost()) {
+        m_failed = true;
+        emit errorOccurred(tr("La carte graphique ne répond plus. Relance GlobeFusion ; si l'erreur revient, mets à jour son pilote."));
+        return;
+    }
     m_fetcher->update(m_renderer.wanted());
-    captureFrame(w, h);
+    m_street->update(m_camera);
+    captureFrame();
     ++m_frames;
     updateStatus();
 
@@ -372,7 +463,7 @@ void GlobeWidget::paintGL() {
     bool waves = false;
     for (const gf::LayerDesc& l : std::as_const(m_renderer.layers())) waves |= l.type == gf::LayerType::Water && l.active();
     waves &= m_renderer.settings.wavesAtAnyZoom || m_camera.range < 2.0e5;   // de loin, les vraies vagues sont invisibles
-    if (m_recorder.isRecording() || waves || m_renderer.uploadsPending() || !m_renderer.wanted().empty()) update();
+    if (m_recorder.isRecording() || waves || m_renderer.animated() || m_renderer.uploadsPending() || !m_renderer.wanted().empty() || m_renderer.converging()) update();
 }
 
 /**
@@ -406,10 +497,16 @@ void GlobeWidget::updateStatus() {
         emit lightMoved(azimuth < 0 ? azimuth / gf::kDeg + 360.0 : azimuth / gf::kDeg, elevation / gf::kDeg);
     }
     const gf::RenderStats& s = m_renderer.stats;
-    emit statusChanged(QStringLiteral("%1  |  distance %2 km  |  %3 img/s  |  %4 tuiles (niveau %5), %6 en attente  |  relief : %7")
+    const QString photo = baseLayerText();
+    QString tree;   // essence de l'arbre le plus proche du centre de l'image
+    if (s.trees > 0 && s.nearestSpecies >= 0) {
+        const gf::Species& e = gf::species(s.nearestSpecies);
+        tree = QStringLiteral("  |  arbre visé : %1 (%2)").arg(QString::fromUtf8(e.name), QString::fromUtf8(e.latin));
+    }
+    emit statusChanged(QStringLiteral("%1  |  distance %2 km  |  %3 img/s  |  %4 tuiles (niveau %5), %6 en attente  |  relief : %7%8")
         .arg(where).arg(m_camera.range / 1000.0, 0, 'f', 1).arg(m_fps, 0, 'f', 0)
         .arg(s.tiles).arg(s.deepestLevel).arg(s.wanted)
-        .arg(m_relief.backendName()));
+        .arg(m_relief.backendName(), photo.isEmpty() ? QString() : QStringLiteral("  |  ") + photo) + tree);
 }
 
 /**
@@ -432,7 +529,7 @@ gf::Camera::Ground GlobeWidget::ground() const {
  *
  * @param e évènement de souris
  */
-void GlobeWidget::mousePressEvent(QMouseEvent* e) { m_lastMouse = e->position(); }
+void GlobeWidget::press(QMouseEvent* e) { m_lastMouse = e->position(); }
 
 /**
  * @brief Déplace la vue (gauche), oriente la caméra (droit) ou tourne autour du point visé (central).
@@ -443,7 +540,7 @@ void GlobeWidget::mousePressEvent(QMouseEvent* e) { m_lastMouse = e->position();
  *
  * @param e évènement de souris
  */
-void GlobeWidget::mouseMoveEvent(QMouseEvent* e) {
+void GlobeWidget::drag(QMouseEvent* e) {
     const QPointF d = e->position() - m_lastMouse;
     m_lastMouse = m_cursor = e->position();
     if (e->buttons() & Qt::LeftButton) m_camera.pan(d.x(), d.y(), height());
@@ -462,7 +559,7 @@ void GlobeWidget::mouseMoveEvent(QMouseEvent* e) {
  *
  * @param e évènement de molette
  */
-void GlobeWidget::wheelEvent(QWheelEvent* e) {
+void GlobeWidget::wheel(QWheelEvent* e) {
     m_camera.zoom(e->angleDelta().y() / 120.0, ground());
     update();
 }
@@ -475,13 +572,38 @@ void GlobeWidget::wheelEvent(QWheelEvent* e) {
  *
  * @param e évènement clavier
  */
-void GlobeWidget::keyPressEvent(QKeyEvent* e) {
+bool GlobeWidget::key(QKeyEvent* e) {
     switch (e->key()) {
         case Qt::Key_N: m_camera.heading = 0; break;
         case Qt::Key_Space: m_camera.heading = 0; m_camera.tilt = 0; m_camera.look = 0; break;
         case Qt::Key_Plus: m_camera.zoom(1, ground()); break;
         case Qt::Key_Minus: m_camera.zoom(-1, ground()); break;
-        default: QOpenGLWidget::keyPressEvent(e); return;
+        default: return false;
     }
+    update();
+    return true;
+}
+
+/**
+ * @brief Photo du sol montrée au point visé, et sa finesse.
+ *
+ * @details Le moteur donne le numéro de la couche et la taille d'un pixel. Celle-ci diminue pendant que les tuiles fines arrivent.
+ */
+QString GlobeWidget::baseLayerText() const {
+    const gf::RenderStats& s = m_renderer.stats;
+    if (s.baseLayer < 0 || s.baseLayer >= m_sources.size()) return {};
+    const double m = s.baseResolution;
+    const QString size = m < 1 ? tr("%1 cm").arg(m * 100, 0, 'f', 0) : tr("%1 m").arg(m, 0, 'f', m < 10 ? 1 : 0);
+    return tr("%1, %2 par pixel").arg(m_sources.at(s.baseLayer).desc.name, size);
+}
+
+/**
+ * @brief Autorise ou interdit la recherche de photos de rue.
+ *
+ * @details Les façades déjà posées sont aussi masquées ou rétablies par le moteur ; les hauteurs corrigées restent.
+ */
+void GlobeWidget::setStreetPhotos(bool on) {
+    m_renderer.settings.facadePhotos = on;
+    m_street->setEnabled(on);
     update();
 }

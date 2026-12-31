@@ -104,7 +104,7 @@ int main() {
         QStringList keys;
         eachSetting(s, [&](const char* k, float& v, float lo, float hi) { CHECK(v >= lo && v <= hi && !keys.contains(QString::fromUtf8(k))); keys.append(QString::fromUtf8(k)); },
                     [&](const char* k, bool&) { CHECK(!keys.contains(QString::fromUtf8(k))); keys.append(QString::fromUtf8(k)); });
-        CHECK(keys.size() == 24);
+        CHECK(keys.size() == 29);
     }
 
     // Coordonnées GPS : formats acceptés, puis textes qui n'en sont pas.
@@ -306,20 +306,14 @@ int main() {
         for (int y = 0; y < 256; ++y) m[y] = float(metersPerPixel(id.z, tileLat(id.y + (y + 0.5) / 256, id.z), 256));
         gf_relief_cpu(stack.heights.data(), stack.weights.data(), stack.count, 256, 256, m.data(), &p, hc.data(), dc.data());
         CHECK(gf_relief_cuda(stack.heights.data(), stack.weights.data(), stack.count, 256, 256, m.data(), &p, hg.data(), dg.data()) == 0);
-        double worst = 0, heightWorst = 0;
-        int far = 0, heightFar = 0;
-        for (qsizetype i = 0; i < hc.size(); ++i) {
-            const double e = qFabs(hc[i] - hg[i]);
-            heightWorst = qMax(heightWorst, e); heightFar += e > 1e-3;
-        }
-        for (qsizetype i = 0; i < dc.size(); ++i) {
+        double worst = 0; int far = 0;
+        for (size_t i = 0; i < dc.size(); ++i) {
             const double e = qFabs(dc[i] - dg[i]);
             worst = qMax(worst, e); far += e > 1e-3;
         }
-        CHECK(heightFar == 0);
+        CHECK(hc == hg);
         CHECK(far == 0);
-        say(QStringLiteral("  %1 : écart altitude max %2 (%3 valeurs > 1e-3), dérivées max %4 (%5 > 1e-3)")
-                .arg(rp.backendName()).arg(heightWorst).arg(heightFar).arg(worst).arg(far));
+        say(QStringLiteral("  %1 : écart max %2, %3 valeurs > 1e-3").arg(rp.backendName()).arg(worst).arg(far));
     }
 #endif
     return report();

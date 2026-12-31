@@ -1,4 +1,4 @@
-#version 460 core
+#version 460
 // CARTE D'OMBRE, pixels
 //
 // Rôle    : rien à colorer. La scène est dessinée vue depuis le Soleil, et la carte graphique garde seule la profondeur la plus

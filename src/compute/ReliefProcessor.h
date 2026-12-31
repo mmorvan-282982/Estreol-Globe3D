@@ -4,7 +4,7 @@
  */
 #pragma once
 #include "../data/LocalLayer.h"
-#include "../data/VectorTile.h"
+#include "../data/Vegetation.h"
 #include "relief.h"
 #include <QAtomicInt>
 #include <QByteArray>
@@ -29,6 +29,8 @@ struct TilePayload {
     QList<float> heights;         ///< Élévation (m)
     QList<float> derived;         ///< Pentes, vue du ciel, courbure
     QSharedPointer<BuildingMesh> buildings;   ///< Bâtiments en volume
+    QSharedPointer<VegetationMesh> plants;   ///< Arbres et arbustes
+    bool refined = false;   ///< Bâtiments améliorés par des photos de rue : remplacent ceux déjà chargés
     bool surface = false;   ///< Le relief contient déjà les bâtiments et la végétation
     /** @brief Altitudes extrêmes (m). */
     float minHeight = 0, maxHeight = 0;

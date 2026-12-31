@@ -11,6 +11,8 @@
     {
       "name": "Blue Marble (NASA)",
       "type": "imagery",
+      "photo": true,
+      "resolution": 500,
       "url": "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_NextGeneration/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpeg",
       "maxLevel": 8,
       "opacity": 1.0,
@@ -19,6 +21,8 @@
     {
       "name": "Sentinel-2 cloudless 2016 (EOX)",
       "type": "imagery",
+      "photo": true,
+      "resolution": 10,
       "url": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg",
       "minLevel": 7,
       "maxLevel": 14,

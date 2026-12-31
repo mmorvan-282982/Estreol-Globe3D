@@ -68,14 +68,20 @@ endif()
 find_package(Qt6 6.5 CONFIG REQUIRED COMPONENTS Core)
 
 add_library(gf_engine STATIC
-  src/core/Quadtree.cpp src/core/Synthetic.cpp
+  src/core/Quadtree.cpp src/core/Synthetic.cpp src/core/Flora.cpp
   src/capture/AviWriter.cpp
-  src/data/Codecs.cpp src/data/Tiff.cpp src/data/Raster.cpp src/data/LocalLayer.cpp src/data/VectorTile.cpp src/data/WorldWindConfig.cpp
+  src/data/Codecs.cpp src/data/Tiff.cpp src/data/Raster.cpp src/data/LocalLayer.cpp src/data/Mvt.cpp src/data/StreetPhoto.cpp src/data/Vegetation.cpp src/data/VectorTile.cpp src/data/WorldWindConfig.cpp
   src/app/LayerState.cpp
   src/compute/relief_cpu.c src/compute/ReliefProcessor.cpp
-  src/render/GlobeRenderer.cpp)
+  src/render/GlobeRenderer.cpp src/render/Vk.cpp src/render/Upscaler.cpp src/render/TreeModels.cpp)
 target_include_directories(gf_engine PUBLIC src)
 target_link_libraries(gf_engine PUBLIC Qt6::Core)
+find_package(Vulkan QUIET)
+if(Vulkan_FOUND)
+  target_link_libraries(gf_engine PUBLIC Vulkan::Headers)
+elseif(DEFINED ENV{VULKAN_SDK})
+  target_include_directories(gf_engine PUBLIC "$ENV{VULKAN_SDK}/Include")
+endif()
 if(UNIX)
   target_link_libraries(gf_engine PUBLIC m)
 endif()
@@ -121,7 +127,7 @@ if(GF_BUILD_APP)
   qt_add_executable(GlobeFusion WIN32
     src/app/main.cpp
     src/app/AppConfig.h src/app/AppConfig.cpp
-    src/app/PlaceSearch.h src/app/PlaceSearch.cpp
+    src/app/PlaceSearch.h src/app/PlaceSearch.cpp src/app/StreetPhotos.cpp
     src/app/GraphicsBackend.h src/app/GraphicsBackend.cpp
     src/app/LayerCatalog.h src/app/LayerCatalog.cpp
     src/app/TileFetcher.h src/app/TileFetcher.cpp

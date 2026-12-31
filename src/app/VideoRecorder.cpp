@@ -293,7 +293,7 @@ bool VideoRecorder::start(const QString& directory, Format format, int fps, int 
  * @brief Ajoute une image à la file d'encodage.
  *
  * @details Si la file est pleine, reporte la durée de l'image sur la suivante. Sinon, copie les pixels en
- * inversant l'ordre des lignes, car OpenGL commence par le bas, ajoute l'image à la file et réveille le thread
+ * inversant l'ordre des lignes, car la copie commence par le bas, ajoute l'image à la file et réveille le thread
  * d'écriture.
  *
  * @param rgba pixels RGBA, première ligne en bas

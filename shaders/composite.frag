@@ -1,21 +1,21 @@
-#version 460 core
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
 // COMPOSITION, dernière étape de la lumière
 //
 // Rôle    : ajoute les ombres de contact, le ciel, les étoiles et l'atmosphère, puis convertit le tout en couleurs d'écran.
 // Entrée  : la luminance et la profondeur de la scène 3D.
 // Sortie  : une image prête à afficher, que smooth.frag et sharpen.frag peuvent encore améliorer.
-in vec2 vNdc;                           // position à l'écran, de -1 à 1
+layout(location = 0) in vec2 vNdc;                           // position à l'écran, de -1 à 1
 layout(location = 0) out vec4 oColor;
+layout(location = 1) out vec2 oMotion;  // trajet du point visible depuis l'image précédente, en pixels de rendu
 
-uniform sampler2D uColor;               // luminance du sol, de l'eau et des bâtiments
-uniform sampler2D uDepth;               // profondeur inversée : plan proche / distance, 0 pour le ciel
-uniform sampler2D uTransmittance;       // table de transmittance.comp
-uniform sampler2D uContact;             // ombres de contact de contact.frag, encore bruitées
-uniform vec3 uCamKm, uRight, uUp, uForward, uSunDir;   // position de la caméra (km), ses axes, direction du Soleil
-uniform float uNearKm, uExposure;       // plan proche (km), exposition
-uniform int uAtmosphere, uStars, uContactShadows;      // cases à cocher, 0 ou 1
+BIND(2, 0) uniform sampler2D uColor;               // luminance du sol, de l'eau et des bâtiments
+BIND(2, 1) uniform sampler2D uDepth;               // profondeur inversée : plan proche / distance, 0 pour le ciel
+BIND(0, 1) uniform sampler2D uTransmittance;       // table de transmittance.comp
+BIND(2, 2) uniform sampler2D uContact;             // ombres de contact de contact.frag, encore bruitées
 
-//#include "atmosphere.glsl"
+#include "atmosphere.glsl"
 
 // Nombre pseudo-aléatoire de 0 à 1, toujours le même pour un même point.
 float hash(vec3 p) {
@@ -65,9 +65,17 @@ void main() {
     ivec2 px = ivec2(gl_FragCoord.xy);
     vec3 color = texelFetch(uColor, px, 0).rgb;
     float depth = texelFetch(uDepth, px, 0).r;
-    vec3 ray = uForward + vNdc.x * uRight + vNdc.y * uUp;   // composante avant = 1
+    // La scène est dessinée avec un petit décalage quand les images sont cumulées : le rayon doit viser le point vraiment calculé.
+    vec2 ndc = vNdc - uJitter * vec2(2.0, -2.0) / vec2(textureSize(uDepth, 0));
+    vec3 ray = uForward + ndc.x * uRight + ndc.y * uCamUp;   // composante avant = 1
     bool ground = depth > 0.0;
     vec3 dir = normalize(ray);
+
+    // 1 bis. Où ce point se trouvait-il à l'image précédente ? Rien ne bouge dans la scène sauf la caméra, donc sa position suffit ;
+    // le ciel est à l'infini et ne suit que la rotation. DLSS et temporal.frag s'en servent pour cumuler les images.
+    vec4 was = uPrevViewProj * (ground ? vec4(ray * (uNear / depth) + uCamDelta, 1.0) : vec4(ray, 0.0));
+    vec2 previous = was.w > 0.0 ? was.xy / was.w : ndc;
+    oMotion = (previous - ndc) * vec2(0.5, -0.5) * vec2(textureSize(uDepth, 0));
 
     // 2. Sol et bâtiments : ombres de contact. Ciel : étoiles, disque du Soleil et son halo.
     if (ground && uContactShadows == 1) color *= contact(px, depth);
@@ -135,6 +143,6 @@ void main() {
     // 4. Exposition, courbe de film, puis codage pour l'écran (gamma 2,2).
     color = pow(aces(color * uExposure), vec3(1.0 / 2.2));
     // Tramage : supprime les bandes dans les dégradés du ciel.
-    color += (hash(vec3(gl_FragCoord.xy, 1.0)) - 0.5) / 255.0;
+    if (uTemporal == 0) color += (hash(vec3(gl_FragCoord.xy, 1.0)) - 0.5) / 255.0;
     oColor = vec4(color, 1.0);
 }

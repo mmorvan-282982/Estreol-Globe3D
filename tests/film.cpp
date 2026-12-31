@@ -10,7 +10,7 @@
  */
 #include "core/Synthetic.h"
 #include "render/GlobeRenderer.h"
-#include "OffscreenContext.h"
+#include "Headless.h"
 #include <QAtomicInt>
 #include <QCoreApplication>
 #include <QFile>
@@ -20,7 +20,6 @@
 #include <functional>
 #include <cstdio>
 using namespace gf;
-using offscreen::load;
 
 /**
  * @brief Rend le film.
@@ -31,7 +30,7 @@ using offscreen::load;
  *
  * @param argc nombre d'arguments
  * @param argv arguments
- * @return 0 en cas de succès, 77 si OpenGL n'est pas disponible
+ * @return 0 en cas de succès, 77 si Vulkan 1.3 est absent
  */
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
@@ -51,12 +50,12 @@ int main(int argc, char** argv) {
     const double fps = args[3].toDouble();
     const int W = args[4].toInt(), H = args[5].toInt(), only = args[6].toInt();
 
-    if (!offscreen::create()) { err << "Contexte OpenGL 4.6 indisponible\n"; return 77; }
 
     GlobeRenderer r;
     QString error;
-    if (!r.init(load, args[1], error)) { err << error << "\n"; return 1; }
-    GlApi gl; gl.load(load);
+    vk::Context vk;
+    if (!headless::open(vk, error)) { err << error << "\n"; return 77; }
+    if (!r.init(vk, args[1], nullptr, error)) { err << error << "\n"; return 1; }
     const bool coarse = argc > 7;
     LocalLayer dem, ortho;
     if (argc > 7 && args[7] != QStringLiteral("-") && !dem.add(args[7], {}, 32, 0, error)) { err << error << "\n"; return 1; }
@@ -77,11 +76,6 @@ int main(int argc, char** argv) {
     r.settings.windDirection = option("GF_VENT", 300.f);
     r.layers().last().opacity = option("GF_EAU", 1.f);
     ReliefProcessor relief;
-    unsigned fbo = 0, tex = 0;
-    gl.CreateTextures(glc::TEXTURE_2D, 1, &tex);
-    gl.TextureStorage2D(tex, 1, 0x8058, W, H);
-    gl.CreateFramebuffers(1, &fbo);
-    gl.NamedFramebufferTexture(fbo, glc::COLOR_ATTACHMENT0, tex, 0);
 
     auto loadWanted = [&] {
         const QList<TileKey> todo = r.wanted();
@@ -156,16 +150,16 @@ int main(int argc, char** argv) {
             const double raise = double(option("GF_REGARD", 0.f)) * kDeg;   // relève le regard sans bouger la caméra
             Camera view = c;
             if (raise > 0) view.turn(0, raise, [&](double la, double lo) { return qMax(0.0, r.groundHeight(la, lo)) * s.exaggeration; });
-            r.render(fbo, W, H, view, sun, 20 + t);
+            r.render(W, H, view, sun, 20 + t);
             const qsizetype todo = loadWanted();
             if (first && !todo && !r.uploadsPending()) break;
         }
         // Même chemin que la capture de l'application : copies asynchrones, rendues dans l'ordre.
-        if (!r.capture(fbo, W, H, f)) { r.pollCaptures(write, true); r.capture(fbo, W, H, f); }
+        if (!r.capture(f)) { r.pollCaptures(write, true); r.capture(f); }
         r.pollCaptures(write, false);
     }
     r.pollCaptures(write, true);
-    if (const unsigned e = gl.GetError()) err << QStringLiteral("erreur OpenGL %1\n").arg(e);
     err << QStringLiteral("tuiles %1, tuiles d'ombre %2\n").arg(r.stats.tiles).arg(r.stats.shadowTiles);
-    return out.flush() && ordered ? 0 : 1;
+    r.shutdown();
+    return out.flush() && ordered && !vk.validationErrors ? 0 : 1;
 }

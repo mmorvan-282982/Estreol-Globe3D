@@ -3,13 +3,16 @@
  * @brief Vue 3D du globe et liaison entre le moteur, le réseau et la capture.
  */
 #pragma once
+#include "StreetPhotos.h"
 #include "TileFetcher.h"
 #include "VideoRecorder.h"
 #include "data/WorldWindConfig.h"
 #include <QDateTime>
 #include <QElapsedTimer>
-#include <QOpenGLWidget>
 #include <QScopedPointer>
+#include <QVulkanInstance>
+#include <QWidget>
+#include <QWindow>
 #include <utility>
 
 /** @brief Source de lumière : direction libre au-dessus du point visé, ou Soleil réel. */
@@ -20,8 +23,8 @@ struct LightSettings {
     bool realSun = false;
 };
 
-/** @brief Widget OpenGL affichant le globe. */
-class GlobeWidget : public QOpenGLWidget {
+/** @brief Vue 3D du globe, dessinée par Vulkan dans une fenêtre native. */
+class GlobeWidget : public QWidget {
     Q_OBJECT
 public:
     /**
@@ -32,6 +35,37 @@ public:
     explicit GlobeWidget(QWidget* parent = nullptr);
     /** @brief Termine l'enregistrement et les téléchargements, puis libère le GPU. */
     ~GlobeWidget() override;
+    /**
+     * @brief Demande une nouvelle image.
+     *
+     * Remplace QWidget::update() : c'est la fenêtre Vulkan qui doit se redessiner. Plusieurs demandes rapprochées n'en font qu'une.
+     */
+    void update() { if (m_view && m_view->isExposed()) m_view->requestUpdate(); }
+    /**
+     * @brief État de DLSS.
+     * @return un texte à afficher
+     */
+    QString upscalerStatus() const { return m_upscaler.status(); }
+    /**
+     * @brief Dit si le rendu neuronal de DLSS 5 est utilisable.
+     * @return vrai s'il est disponible
+     */
+    bool hasNeural() const { return m_upscaler.hasNeural(); }
+    /**
+     * @brief Photo du sol montrée au point visé, et sa finesse.
+     * @return un texte vide si aucune image n'est chargée
+     */
+    QString baseLayerText() const;
+    /**
+     * @brief Mentions des photos de rue utilisées.
+     * @return une ligne par auteur et licence
+     */
+    QStringList streetCredits() const { return m_street->credits(); }
+    /**
+     * @brief Autorise ou interdit la recherche de photos de rue.
+     * @param on vrai pour l'autoriser
+     */
+    void setStreetPhotos(bool on);
 
     /**
      * @brief Remplace les sources de données.
@@ -206,9 +240,9 @@ signals:
      */
     void lightMoved(double azimuth, double elevation);   ///< En mode Soleil réel
     /**
-     * @brief Émis quand OpenGL est prêt.
+     * @brief Émis quand le moteur est prêt.
      *
-     * @param device carte graphique et version d'OpenGL
+     * @param device carte graphique et version de Vulkan
      */
     void initialized(const QString& device);
     /**
@@ -226,41 +260,43 @@ signals:
      * @param message texte à afficher
      */
     void errorOccurred(const QString& message);
+    /** @brief Émis quand la liste des auteurs de photos de rue change. */
+    void creditsChanged();
 
-protected:
-    /** @brief Initialise le moteur. */
-    void initializeGL() override;
+private:
+    friend class VulkanView;
+    /** @brief Ouvre Vulkan et initialise le moteur, à la première apparition de la fenêtre. */
+    void initialize();
     /** @brief Dessine une image, puis demande les tuiles manquantes. */
-    void paintGL() override;
+    void paint();
     /**
      * @brief Mémorise le début d'un geste.
      *
      * @param e évènement de souris
      */
-    void mousePressEvent(QMouseEvent* e) override;
+    void press(QMouseEvent* e);
     /**
      * @brief Déplace la vue (bouton gauche) ou l'oriente (bouton droit ou central).
      *
      * @param e évènement de souris
      */
-    void mouseMoveEvent(QMouseEvent* e) override;
+    void drag(QMouseEvent* e);
     /**
      * @brief Zoome.
      *
      * @param e évènement de molette
      */
-    void wheelEvent(QWheelEvent* e) override;
+    void wheel(QWheelEvent* e);
     /**
      * @brief Gère N, Espace, + et -.
      *
      * @param e évènement clavier
+     * @return faux si la touche n'est pas utilisée ici
      */
-    void keyPressEvent(QKeyEvent* e) override;
-
-private:
+    bool key(QKeyEvent* e);
     /** @brief Recharge le relief quand un relief fin est coché ou décoché. */
     void relinkRelief();
-    /** @brief Transmet les sources au réseau et au moteur ; contexte OpenGL courant requis. */
+    /** @brief Transmet les sources au réseau et au moteur. */
     void applySources();
     /**
      * @brief Réagit à la panne ou au retour d'une source.
@@ -277,17 +313,22 @@ private:
     gf::Vec3d currentLight() const;
     /**
      * @brief Copie l'image affichée quand la vidéo en attend une.
-     *
-     * @param width largeur (pixels)
-     * @param height hauteur (pixels)
      */
-    void captureFrame(int width, int height);
+    void captureFrame();
     /** @brief Calcule et émet le texte de la barre d'état. */
     void updateStatus();
 
+    // L'ordre compte : ce qui suit est détruit avant ce qui précède.
+    gf::Upscaler m_upscaler;   ///< Accès à DLSS
+    gf::vk::Context m_vk;   ///< Carte graphique
+    QVulkanInstance m_instance;   ///< Même instance Vulkan, vue par Qt pour créer la surface de la fenêtre
+    QWindow* m_view = nullptr;   ///< Fenêtre native où Vulkan dessine
+    QWidget* m_container = nullptr;   ///< Widget qui la contient
+    QScopedPointer<gf::vk::Swapchain> m_screen;   ///< Images présentées à l'écran
     gf::GlobeRenderer m_renderer;   ///< Moteur de rendu
     gf::ReliefProcessor m_relief;   ///< Calcul du relief
     QScopedPointer<TileFetcher> m_fetcher;   ///< Détruit avant le moteur
+    QScopedPointer<StreetPhotos> m_street;   ///< Photos de rue publiques, détruit avant le moteur
     /**
      * @brief Altitude du sol telle qu'elle est affichée.
      *
@@ -310,4 +351,5 @@ private:
     int m_frames = 0;   ///< Images dessinées depuis la dernière mesure
     double m_fps = 0;   ///< Images par seconde
     bool m_ready = false;   ///< Vrai si le moteur est initialisé
+    bool m_failed = false;   ///< Vrai si Vulkan n'a pas pu démarrer
 };

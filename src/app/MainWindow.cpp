@@ -7,7 +7,6 @@
 #include "AppConfig.h"
 #include "Coordinates.h"
 #include "DataPanel.h"
-#include "GraphicsBackend.h"
 #include "PlaceSearch.h"
 #include "ToolPanel.h"
 #include <QAction>
@@ -96,6 +95,7 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     QMenu* view = menuBar()->addMenu(tr("&Affichage"));
     QAction* reload = view->addAction(tr("Recharger les shaders"), m_globe, &GlobeWidget::reloadShaders);
     reload->setShortcut(QKeySequence(Qt::Key_F5));
+    reload->setShortcutContext(Qt::ApplicationShortcut);   // valable aussi depuis un panneau
     QMenu* go = menuBar()->addMenu(tr("A&ller à"));
     const struct { const char* name; double lat, lon, range; } places[] = {
         {"Mont Blanc", 45.8326, 6.8652, 2.5e4}, {"Everest", 27.9881, 86.9250, 4.0e4},
@@ -106,22 +106,22 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
 
     connect(m_globe, &GlobeWidget::statusChanged, this, [this](const QString& t) { statusBar()->showMessage(t); });
     connect(m_globe, &GlobeWidget::initialized, this, [this](const QString& d) { setWindowTitle(QStringLiteral("GlobeFusion %1 - %2").arg(QCoreApplication::applicationVersion(), d)); });
-    connect(m_globe, &GlobeWidget::errorOccurred, this, [this](const QString& m) {
-        if (preparedBackend() == GraphicsBackend::Vulkan && !m_drawing) leaveVulkan(m);
-        else QMessageBox::warning(this, tr("Rendu"), m);
-    });
+    connect(m_globe, &GlobeWidget::errorOccurred, this, [this](const QString& m) { QMessageBox::warning(this, tr("Rendu"), m); });
+    connect(m_globe, &GlobeWidget::creditsChanged, this, &MainWindow::updateCredits);
     m_data = new DataPanel(m_globe);
     auto* tools = new ToolPanel(m_globe, m_data);
     QAction* fold = view->addAction(tr("Panneau d'outils"), this, [tools] { tools->setExpanded(!tools->isExpanded()); });
     fold->setShortcut(QKeySequence(Qt::Key_P));
+    fold->setShortcutContext(Qt::ApplicationShortcut);
     QAction* record = view->addAction(tr("Démarrer ou arrêter la capture vidéo"), tools, &ToolPanel::toggleRecording);
     record->setShortcut(QKeySequence(Qt::Key_F9));
+    record->setShortcutContext(Qt::ApplicationShortcut);
     connect(m_data, &DataPanel::addRequested, this, &MainWindow::addLocal);
     connect(m_data, &DataPanel::visibilityChanged, this, &MainWindow::updateCredits);
     QAction* data = view->addAction(tr("Panneau des données"), this, [this] { m_data->setExpanded(!m_data->isExpanded()); });
     data->setShortcut(QKeySequence(Qt::Key_D));
+    data->setShortcutContext(Qt::ApplicationShortcut);
     m_tools = tools;
-    watchGraphics();
     tools->setExpanded(false);   // laisse toute la hauteur aux couches ; touche P pour l'ouvrir
     buildSearch();
     buildDownloads();
@@ -153,6 +153,9 @@ void MainWindow::restoreSettings() {
             if (read(QStringLiteral("rendu/") + QLatin1String(key), v, double(lo), double(hi))) value = float(v);
         },
         [&](const char* key, bool& value) { value = file.value(QStringLiteral("rendu/") + QLatin1String(key), value).toBool(); });
+    double mode = double(int(m_globe->settings().upscale));
+    if (read(QStringLiteral("rendu/taille"), mode, 0, 5)) m_globe->settings().upscale = gf::Upscale(int(mode));
+    m_globe->setStreetPhotos(m_globe->settings().facadePhotos);
     LightSettings& light = m_globe->light();
     read(QStringLiteral("lumiere/azimut"), light.azimuth, 0, 360);
     read(QStringLiteral("lumiere/hauteur"), light.elevation, -15, 90);
@@ -235,6 +238,7 @@ void MainWindow::saveConfig() {
     eachSetting(m_globe->settings(),
         [&](const char* key, float& value, float, float) { file.setValue(QStringLiteral("rendu/") + QLatin1String(key), double(value)); },
         [&](const char* key, bool& value) { file.setValue(QStringLiteral("rendu/") + QLatin1String(key), value); });
+    file.setValue(QStringLiteral("rendu/taille"), int(m_globe->settings().upscale));
     const LightSettings& light = m_globe->light();
     file.setValue(QStringLiteral("lumiere/azimut"), light.azimuth);
     file.setValue(QStringLiteral("lumiere/hauteur"), light.elevation);
@@ -289,42 +293,7 @@ void MainWindow::saveConfig() {
  */
 void MainWindow::closeEvent(QCloseEvent* e) {
     saveConfig();
-    if (m_drawing) confirmGraphics();   // fermeture normale : ce n'était pas une panne du pilote
     QMainWindow::closeEvent(e);
-}
-
-/**
- * @brief Surveille le démarrage du moteur graphique et revient à OpenGL si Vulkan échoue.
- *
- * @details Affiche le moteur réellement actif. Vulkan est confirmé après cinq secondes d'affichage ; s'il n'a toujours pas
- * démarré au bout de dix, le programme revient à OpenGL.
- */
-void MainWindow::watchGraphics() {
-    connect(m_tools, &ToolPanel::restartRequested, this, [this] { m_restart = true; close(); });
-    connect(m_globe, &GlobeWidget::initialized, this, [this](const QString& device) {
-        m_drawing = true;
-        m_tools->showDevice(device);
-        QTimer::singleShot(5000, this, [] { confirmGraphics(); });
-    });
-    if (preparedBackend() != GraphicsBackend::Vulkan) return;
-    QTimer::singleShot(10000, this, [this] {
-        if (!m_drawing && !m_restart) leaveVulkan(tr("Le pilote n'a pas créé de contexte de rendu."));
-    });
-}
-
-/**
- * @brief Revient à OpenGL après un échec de Vulkan, et relance le programme.
- *
- * @details Enregistre OpenGL avant tout message, pour que le prochain lancement fonctionne même si celui-ci est interrompu.
- *
- * @param cause raison de l'échec
- */
-void MainWindow::leaveVulkan(const QString& cause) {
-    if (m_restart) return;
-    m_restart = true;
-    saveBackend(GraphicsBackend::OpenGL);
-    QMessageBox::warning(this, tr("Moteur graphique"), tr("Vulkan n'a pas pu démarrer. GlobeFusion va être relancé avec OpenGL.\n\n%1").arg(cause));
-    close();
 }
 
 /**
@@ -359,6 +328,7 @@ void MainWindow::buildSearch() {
     google->setToolTip(tr("Ouvre la recherche dans Google Maps. Clic droit sur le lieu, clic sur les coordonnées pour les copier, puis colle-les ici."));
     auto* focus = new QAction(tr("Rechercher un lieu"), this);
     focus->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_F));
+    focus->setShortcutContext(Qt::ApplicationShortcut);
     connect(focus, &QAction::triggered, this, [this] { m_place->setFocus(); m_place->selectAll(); });
     addAction(focus);
 }
@@ -538,6 +508,7 @@ void MainWindow::addLocal(gf::LayerType type) {
  */
 void MainWindow::updateCredits() {
     QStringList credits = m_data->credits();
+    credits << m_globe->streetCredits();
     if (m_searched) credits << tr("Recherche de lieux : Nominatim, © les contributeurs d'OpenStreetMap");
     m_attribution->setText(credits.join(QStringLiteral("  |  ")));
 }

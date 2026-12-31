@@ -31,6 +31,9 @@ struct LayerSource {
     QString url;            ///< Avec {z} {x} {y} ou {bbox} (WMS), ou synthetic://elevation|imagery|night
     QString tileJson;       ///< Bâtiments : document qui donne l'adresse des tuiles, si elle change à chaque édition
     gf::BuildingSchema schema;   ///< Bâtiments : noms des attributs
+    gf::VegetationSchema plants;   ///< Végétation : noms des attributs
+    QString canopyUrl;   ///< Végétation : hauteurs mesurées, facultatif ; adresse avec {bbox}, valeurs flottantes sur 32 bits
+    QString standsUrl;   ///< Végétation : peuplements et essences, facultatif ; adresse avec {bbox}, réponse GeoJSON en EPSG:3857
     bool surface = false;   ///< Relief fin : modèle de surface, avec bâtiments et végétation
     QList<ReliefDetail> details = {};   ///< Relief mondial : reliefs fins cochés, calculés par linkDetails()
     bool whiteIsTransparent = false;   ///< Rend transparent le blanc pur qui part du bord, remplissage hors zone

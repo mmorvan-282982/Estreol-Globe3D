@@ -1,4 +1,6 @@
-#version 460 core
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
 // TERRAIN, couleur des pixels
 //
 // Rôle    : superpose les images, le relief et l'eau, puis éclaire le résultat.
@@ -6,31 +8,19 @@
 // Sortie  : une luminance, sans limite haute. L'atmosphère et l'exposition viennent ensuite, dans composite.frag.
 //
 // Étapes  : 1. images  2. mer  3. analyses du relief  4. éclairage  5. lumières de la nuit
-in vec3 vRel;                           // position relative à la caméra (m)
-in vec3 vUp;                            // verticale du lieu
-in vec2 vUv;                            // place dans la tuile, de 0 à 1
+layout(location = 0) in vec3 vRel;                           // position relative à la caméra (m)
+layout(location = 1) in vec3 vUp;                            // verticale du lieu
+layout(location = 2) in vec2 vUv;                            // place dans la tuile, de 0 à 1
 layout(location = 0) out vec4 oColor;
 
-const int MAX_LAYERS = 100;
-uniform sampler2DArray uPool[24];        // tuiles d'images, rangées par taille
-uniform vec4 uLayerTile[MAX_LAYERS];    // réserve, place
-uniform vec4 uLayerUv[MAX_LAYERS];      // part utile de l'image : échelle, décalage
-uniform vec4 uLayerInfo[MAX_LAYERS];    // opacité, mode, altitude min, altitude max
-uniform int uLayerCount;
+#include "terrain_draw.glsl"
+BIND(0, 3) uniform sampler2DArray uPool[24];        // tuiles d'images, rangées par taille
 
-uniform sampler2D uHeightTex;           // altitudes (m)
-uniform sampler2D uDerivedTex;          // pente est, pente nord, part de ciel visible, courbure
-uniform sampler2D uTransmittance;       // lumière du Soleil restante après l'atmosphère, précalculée
-uniform vec4 uHeightUv;
-uniform int uHasElevation;              // 0 tant que le relief n'est pas chargé
-uniform vec3 uSunDir;                   // direction du Soleil
-uniform float uExaggeration, uReliefShading, uSkyOcclusion;
-// Analyses, de 0 à 1 : teintes d'altitude, carte des pentes, courbes de niveau ; puis écart entre deux courbes (m).
-uniform float uHypsometry, uSlopeOverlay, uContours, uContourInterval;
+BIND(0, 1) uniform sampler2D uTransmittance;       // lumière du Soleil restante après l'atmosphère, précalculée
 
-//#include "atmosphere.glsl"
-//#include "shadow.glsl"
-//#include "water.glsl"
+#include "atmosphere.glsl"
+#include "shadow.glsl"
+#include "water.glsl"
 
 // Teinte selon l'altitude : bleus sous la mer, puis vert, jaune, brun, gris et blanc.
 vec3 hypsometric(float h) {
@@ -68,8 +58,8 @@ void main() {
     // Toutes les fusions s'écrivent c = c * m + b : ce qui se trouve au-dessus de l'eau est cumulé à part.
     vec3 overM = vec3(1.0), overB = vec3(0.0);
     for (int i = 0; i < uLayerCount; ++i) {
-        vec4 c = texture(uPool[int(uLayerTile[i].x)], vec3(vUv * uLayerUv[i].xy + uLayerUv[i].zw, uLayerTile[i].y));
-        vec4 info = uLayerInfo[i];
+        vec4 c = texture(uPool[int(uLayers[i].tile.x)], vec3(vUv * uLayers[i].uv.xy + uLayers[i].uv.zw, uLayers[i].tile.y), uMipBias);
+        vec4 info = uLayers[i].info;
         float w = info.x * c.a;
         if (uHasElevation == 1) w *= step(info.z, h) * step(h, info.w);
         int mode = int(info.y + 0.5);

@@ -122,6 +122,8 @@ void TileFetcher::start(const gf::TileKey& key) {
         if (!details.isEmpty()) { startDetailed(key, details); return; }
     }
 
+    if (source.desc.type == gf::LayerType::Vegetation) { startPlants(key); return; }
+
     if (source.url.isEmpty() || source.url.startsWith(QLatin1String("synthetic://"))) {
         m_pool.start([this, key, source, base, generation] {
             gf::TilePayload p;
@@ -218,7 +220,7 @@ QString TileFetcher::tileUrl(const QString& pattern, const gf::TileId& id) {
  */
 QNetworkReply* TileFetcher::get(const QString& url, bool fresh) {
     QNetworkRequest request{QUrl(url)};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.10 (open source, Qt)"));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.12 (open source, Qt)"));
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
                          m_offline ? QNetworkRequest::AlwaysCache : fresh ? QNetworkRequest::PreferNetwork : QNetworkRequest::PreferCache);
     request.setTransferTimeout(m_timeout);
@@ -416,6 +418,117 @@ void TileFetcher::finishDetailed(const QSharedPointer<ReliefJob>& job) {
         if (readable && !p.ok) p.permanentFailure = true;
         deliver(std::move(p), job->generation);
     });
+}
+
+/** @brief Végétation en cours d'assemblage : zones, hauteurs et essences attendues. */
+struct TileFetcher::PlantJob {
+    gf::TileKey key;   ///< Tuile demandée
+    QByteArray parts[3];   ///< Zones, hauteurs, peuplements ; vide si la réponse manque
+    bool failed = false, absent = false;   ///< Zones en panne ; zones absentes du serveur
+    int left = 0;   ///< Réponses attendues
+    int generation = 0;   ///< Catalogue pour lequel la tuile a été lancée
+};
+
+/**
+ * @brief Lit les peuplements forestiers d'une réponse GeoJSON.
+ *
+ * @details Les coordonnées, en mètres Web Mercator, deviennent des fractions de la tuile. L'essence vient de l'attribut « essence » ; s'il est
+ * trop vague, le libellé complet du type de formation est essayé.
+ *
+ * @param bytes réponse
+ * @param id tuile
+ * @return les peuplements dont l'essence, ou au moins la famille, est connue
+ */
+static QList<gf::ForestStand> readStands(const QByteArray& bytes, const gf::TileId& id) {
+    QList<gf::ForestStand> out;
+    const double half = gf::kPi * gf::kWgsA, size = 2 * half / double(1ll << id.z);
+    const QJsonArray features = QJsonDocument::fromJson(bytes).object().value(QStringLiteral("features")).toArray();
+    for (const QJsonValue& f : features) {
+        const QJsonObject properties = f.toObject().value(QStringLiteral("properties")).toObject();
+        int essence = 0, form = 0;
+        for (auto it = properties.begin(); it != properties.end(); ++it) {
+            const QString name = it.key().toLower();   // la casse dépend du serveur
+            if (name == QLatin1String("essence")) essence = gf::essenceCode(it.value().toString().toUtf8());
+            if (name == QLatin1String("tfv")) form = gf::essenceCode(it.value().toString().toUtf8());
+        }
+        gf::ForestStand stand;
+        stand.essence = essence >= 4 ? essence : qMax(essence, form);   // les codes vont du plus vague (1 à 3) au plus précis
+        if (!stand.essence) continue;
+        const QJsonObject shape = f.toObject().value(QStringLiteral("geometry")).toObject();
+        const QJsonArray coordinates = shape.value(QStringLiteral("coordinates")).toArray();
+        const auto polygon = [&](const QJsonArray& rings) {
+            for (const QJsonValue& r : rings) {
+                QList<gf::RingPoint> ring;
+                for (const QJsonValue& p : r.toArray()) {
+                    const QJsonArray xy = p.toArray();
+                    ring.append(gf::RingPoint{(xy.at(0).toDouble() + half) / size - id.x, (half - xy.at(1).toDouble()) / size - id.y});
+                }
+                if (ring.size() >= 3) stand.rings.append(ring);
+            }
+        };
+        if (shape.value(QStringLiteral("type")).toString() == QLatin1String("MultiPolygon"))
+            for (const QJsonValue& p : coordinates) polygon(p.toArray());
+        else polygon(coordinates);
+        if (!stand.rings.isEmpty()) out.append(stand);
+    }
+    return out;
+}
+
+/**
+ * @brief Télécharge les zones de végétation d'une tuile, avec leurs hauteurs et leurs essences si la source les donne.
+ *
+ * @details Lance les requêtes ensemble ; la dernière réponse déclenche la plantation, dans le pool de threads. Seules les zones sont
+ * indispensables : sans hauteurs ni essences, les arbres prennent une taille et une essence plausibles pour la région.
+ *
+ * @param key tuile
+ */
+void TileFetcher::startPlants(const gf::TileKey& key) {
+    const LayerSource source = m_sources.at(key.source);
+    const auto job = QSharedPointer<PlantJob>::create();
+    job->key = key;
+    job->generation = m_generation;
+    const auto finishJob = [this, job, source] {
+        m_queue.release(job->key);
+        if (job->failed) { fail(job->key, job->absent); return; }
+        m_pool.start([this, job, source] {
+            gf::TilePayload p;
+            p.key = job->key;
+            gf::CanopyGrid canopy;
+            gf::decodeCanopy(job->parts[1], canopy);
+            const auto mesh = QSharedPointer<gf::VegetationMesh>::create();
+            p.ok = gf::plantTile(job->parts[0], job->key.id, source.plants, readStands(job->parts[2], job->key.id), canopy, *mesh);
+            if (p.ok) p.plants = mesh;
+            deliver(std::move(p), job->generation);
+        });
+    };
+    const auto wait = [this, job, finishJob](const QString& url, int part) {
+        ++job->left;
+        QNetworkReply* reply = get(tileUrl(url, job->key.id));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, job, part, finishJob] {
+            reply->deleteLater();
+            if (job->generation != m_generation) return;
+            const bool ok = reply->error() == QNetworkReply::NoError;
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), layer = job->key.source;
+            if (ok) {
+                job->parts[part] = reply->readAll();
+                if (!reply->attribute(QNetworkRequest::SourceIsFromCacheAttribute).toBool()) m_received += job->parts[part].size();
+            }
+            // Une page d'erreur envoyée comme une réponse normale compte aussi comme une panne du complément.
+            const bool readable = ok && (part == 1 ? job->parts[1].size() % 4096 == 0 : part == 2 ? job->parts[2].trimmed().startsWith('{') : true);
+            if (part == 0 && !ok) {
+                job->failed = true;
+                job->absent = status == 404;
+            }
+            if (part > 0) noteDetail(layer, readable);
+            if (!readable && !(part == 0 && status == 404))
+                m_errors[layer] = QStringLiteral("%1 : %2").arg(m_hosts.at(layer), status && !ok ? QStringLiteral("erreur HTTP %1").arg(status) : ok ? QStringLiteral("réponse illisible") : reply->errorString());
+            if (--job->left == 0) finishJob();
+        });
+    };
+    const bool extras = (!source.canopyUrl.isEmpty() || !source.standsUrl.isEmpty()) && detailUsable(key.source);
+    wait(source.url, 0);
+    if (extras && !source.canopyUrl.isEmpty()) wait(source.canopyUrl, 1);
+    if (extras && !source.standsUrl.isEmpty()) wait(source.standsUrl, 2);
 }
 
 /**

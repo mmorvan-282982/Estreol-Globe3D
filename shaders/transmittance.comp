@@ -1,12 +1,14 @@
-#version 460 core
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
 // TABLE DE L'ATMOSPHÈRE (calcul)
 //
 // Rôle    : calcule une fois, au démarrage, la part de lumière du Soleil qui traverse l'atmosphère.
 // Sortie  : une image de 256 × 64 cases ; en abscisse la direction, en ordonnée l'altitude.
 // Les autres shaders lisent cette table au lieu de refaire le trajet pour chaque pixel.
 layout(local_size_x = 8, local_size_y = 8) in;
-layout(rgba16f, binding = 0) uniform writeonly image2D uOut;
-//#include "atmosphere.glsl"
+STORE(2, 0, rgba16f) uniform writeonly image2D uOut;
+#include "atmosphere.glsl"
 
 void main() {
     // 1. À quel point et à quelle direction correspond cette case : l'inverse de transmittanceUv().

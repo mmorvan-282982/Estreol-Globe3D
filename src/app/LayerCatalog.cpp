@@ -56,6 +56,7 @@ int addLocalFiles(QList<LayerSource>& sources, gf::LayerType type, const QString
         s.desc.type = type;
         s.desc.world = false;
         s.desc.maxLevel = 0;
+        s.desc.photo = type == gf::LayerType::Imagery;   // une orthophoto locale compte dans le choix de la meilleure résolution
         // Avant les lumières nocturnes ou après, peu importe : elles n'utilisent pas l'albédo.
         sources.push_back(s);
         index = int(sources.size()) - 1;
@@ -201,7 +202,8 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         const bool relief = o.value(QStringLiteral("type")).toString() == QLatin1String("elevation");
         const bool detail = o.value(QStringLiteral("type")).toString() == QLatin1String("detail");
         const bool buildings = o.value(QStringLiteral("type")).toString() == QLatin1String("buildings");
-        s.desc.type = relief ? gf::LayerType::Elevation : detail ? gf::LayerType::Detail
+        const bool plants = o.value(QStringLiteral("type")).toString() == QLatin1String("vegetation");
+        s.desc.type = plants ? gf::LayerType::Vegetation : relief ? gf::LayerType::Elevation : detail ? gf::LayerType::Detail
                     : buildings ? gf::LayerType::Buildings : gf::LayerType::Imagery;
         s.surface = o.value(QStringLiteral("surface")).toBool(false);
         s.desc.minLevel = qBound(0, o.value(QStringLiteral("minLevel")).toInt(0), 19);
@@ -210,8 +212,21 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         s.desc.heightMin = float(o.value(QStringLiteral("heightMin")).toDouble(-20000));
         s.desc.heightMax = float(o.value(QStringLiteral("heightMax")).toDouble(20000));
         s.desc.visible = o.value(QStringLiteral("visible")).toBool(true);
+        s.desc.photo = o.value(QStringLiteral("photo")).toBool(false);
+        s.desc.resolution = float(qBound(0.0, o.value(QStringLiteral("resolution")).toDouble(0), 100000.0));
         s.blackIsTransparent = o.value(QStringLiteral("blackIsTransparent")).toBool(false);
         s.whiteIsTransparent = o.value(QStringLiteral("whiteIsTransparent")).toBool(false);
+        if (plants) {
+            const auto name = [&o](const QString& key) { return o.value(key).toString().toUtf8(); };
+            s.tileJson = o.value(QStringLiteral("tileJson")).toString();
+            s.desc.tileLevel = qBound(gf::kBuildingCell - 2, o.value(QStringLiteral("tileLevel")).toInt(gf::kBuildingCell), gf::kBuildingCell);
+            s.plants.layer = name(QStringLiteral("vectorLayer"));
+            s.plants.nature = name(QStringLiteral("natureField"));
+            s.plants.detail = name(QStringLiteral("detailField"));
+            s.plants.buildings = name(QStringLiteral("buildingLayer"));
+            s.canopyUrl = o.value(QStringLiteral("canopyUrl")).toString();
+            s.standsUrl = o.value(QStringLiteral("standsUrl")).toString();
+        }
         if (buildings) {
             const auto name = [&o](const QString& key) { return o.value(key).toString().toUtf8(); };
             s.tileJson = o.value(QStringLiteral("tileJson")).toString();
@@ -249,7 +264,7 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
             warnings << QStringLiteral("« %1 » : ni « url » ni « files »").arg(s.desc.name);
             continue;
         }
-        if (detail || buildings) {
+        if (detail || buildings || plants) {
             out.push_back(s);
             continue;
         }

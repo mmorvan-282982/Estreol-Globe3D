@@ -132,6 +132,14 @@ private:
      * @param job relief assemblé
      */
     void finishDetailed(const QSharedPointer<ReliefJob>& job);
+    /** @brief Végétation en cours d'assemblage : zones, hauteurs et essences attendues. */
+    struct PlantJob;
+    /**
+     * @brief Télécharge les zones de végétation d'une tuile, avec leurs hauteurs et leurs essences si la source les donne.
+     *
+     * @param key tuile
+     */
+    void startPlants(const gf::TileKey& key);
     /**
      * @brief Note la réponse d'un relief fin et signale un changement d'état.
      *
@@ -199,7 +207,7 @@ private:
         int failures = 0;   ///< Échecs consécutifs
         QElapsedTimer probe;   ///< Temps écoulé depuis le dernier essai en panne
     };
-    QHash<int, DetailHealth> m_details;   ///< Santé de chaque relief fin
+    QHash<int, DetailHealth> m_details;   ///< Santé de chaque relief fin, et des compléments de la végétation
     int m_waiting = 0;   ///< Tuiles demandées mais pas encore lancées
     qint64 m_received = 0;   ///< Volume reçu du réseau (octets)
     int m_generation = 0;   ///< Rend caduques les réponses d'un ancien catalogue

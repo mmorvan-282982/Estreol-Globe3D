@@ -91,15 +91,11 @@ public:
      */
     ToolPanel(GlobeWidget* globe, OverlayPanel* above);
 
-signals:
-    /** @brief Émis quand l'utilisateur accepte de relancer le programme avec un autre moteur graphique. */
-    void restartRequested();
-
 public slots:
     /**
      * @brief Affiche le moteur graphique réellement actif.
      *
-     * @param device description de la carte donnée par OpenGL
+     * @param device description de la carte
      */
     void showDevice(const QString& device);
     /** @brief Démarre ou arrête l'enregistrement vidéo. */
@@ -131,17 +127,17 @@ private:
      */
     QWidget* buildWater();
     /**
+     * @brief Construit la section « Végétation ».
+     *
+     * @return la section créée
+     */
+    QWidget* buildVegetation();
+    /**
      * @brief Construit la section « Moteur graphique ».
      *
      * @return la section créée
      */
     QWidget* buildBackend();
-    /**
-     * @brief Change de moteur graphique, après confirmation.
-     *
-     * @param index ligne choisie : 0 pour OpenGL, 1 pour Vulkan
-     */
-    void chooseBackend(int index);
     /**
      * @brief Construit la section « Capture vidéo ».
      *
@@ -170,8 +166,8 @@ private:
     QSlider *m_azimuth = nullptr, *m_elevation = nullptr;   ///< Curseurs d'orientation et d'inclinaison
     /** @brief Valeurs des angles et état de la capture. */
     QLabel *m_azimuthText = nullptr, *m_elevationText = nullptr, *m_captureText = nullptr;
-    QComboBox* m_backend = nullptr;   ///< Choix du moteur graphique
-    QLabel* m_backendText = nullptr;   ///< Moteur réellement actif
+    QCheckBox* m_neural = nullptr;   ///< Rendu neuronal de DLSS 5
+    QLabel* m_backendText = nullptr;   ///< Carte graphique et état de DLSS
     QCheckBox* m_realSun = nullptr;   ///< Mode Soleil réel
     QWidget* m_dateRow = nullptr;   ///< Réglage de la date, visible en mode Soleil réel
     QLineEdit* m_directory = nullptr;   ///< Dossier d'enregistrement
