@@ -1077,6 +1077,184 @@ void khmer(Wall& m, FacadePart part) {
     });
 }
 
+/** @brief Basilique Renaissance ou baroque : ordre colossal sur deux niveaux, portails, balcons à fronton, attique, balustrade à statues. */
+void basilica(Wall& m, FacadePart part) {
+    const double c = m.w / 2;
+    // Travertin en grandes assises.
+    m.each(0, 0, m.w, m.h, [&](double x, double y, qsizetype i) {
+        const double high = m.h / 20, u = x / m.w * 5 + (int(y / high) & 1) * 0.5, f = u - std::floor(u), fy = std::fmod(y, high);
+        const int col = (int(std::floor(u)) % 5 + 5) % 5, row = int(y / high);
+        const double joint = qMin(qMin(f, 1 - f) * m.w / 5, fy), vein = noise(x / m.w * 12, y * 6, 12, 4096, 201), k = (0.92 + 0.10 * hash(col, row, 202)) * (0.92 + 0.12 * vein) * (joint < 0.03 ? 0.78 : 1);
+        m.put(i, {k, k * 0.985, k * 0.955}, joint < 0.03 ? -0.03 : 0.01 * vein, 1);
+    });
+    const auto pediment = [&](double x0, double y, double half, bool curved) {   // fronton triangulaire ou cintré
+        m.each(x0 - half - 0.15, y, x0 + half + 0.15, y + half * 0.62 + 0.35, [&](double x, double py, qsizetype i) {
+            const double u = (x - x0) / (half + 0.15), line = 0.28 + half * 0.58 * (curved ? qSqrt(qMax(0.0, 1 - u * u)) : 1 - qAbs(u)), t = py - y;
+            if (t < line) m.put(i, stone(x, py, t < 0.24 || t > line - 0.20 ? 1.05 : 0.84), t < 0.24 || t > line - 0.20 ? 0.40 : 0.16, 1);
+        });
+    };
+    const auto pilasters = [&](double y0, double y1) {   // demi-colonne colossale entre deux retours de pilastre
+        for (double x : {0.0, m.w}) { m.rect(x - 1.25, y0, x + 1.25, y1, {0.99, 0.975, 0.945}, 0.10, 1); column(m, x, y0, y1 + (y1 - y0) * 0.0, 0.86, 0.06, 0.46, 0, 1.03); }
+    };
+    if (part == BlankWall) { cornice(m, m.h - 1.6, 1.6, 0.40); cornice(m, 0, 0.6, 0.18); return; }
+    if (part == CrownBay) {
+        for (double x : {0.0, m.w}) m.rect(x - 0.95, 0.6, x + 0.95, 11.4, {1.0, 0.985, 0.955}, 0.18, 1);
+        cornice(m, 0, 0.7, 0.24);
+        window(m, c, 2.2, 2.0, 3.6, 0.50, kDarkFrame, 2, 3, 0, 0.08, false);
+        surround(m, c, 2.2, 2.0, 3.6, 0.38, {1.05, 1.03, 1.0}, 0.18, 1);
+        m.each(c - 1.6, 6.3, c + 1.6, 7.7, [&](double x, double y, qsizetype i) { const double r = qHypot((x - c) / 1.3, (y - 6.3) / 1.2), rib = 0.5 + 0.5 * qCos(std::atan2(y - 6.3, x - c) * 14); if (r < 1) m.put(i, stone(x, y, 0.86 + 0.16 * rib), 0.10 + 0.14 * rib * r, 1); });   // coquille
+        m.each(0, 8.6, m.w, 11.4, [&](double x, double y, qsizetype i) { const double f = qAbs(std::fmod(x + m.w / 6, m.w / 3) - m.w / 6), v = qAbs(y - 10.0); if (f > 0.35 && f < 0.95 && v < 0.85) m.put(i, stone(x, y, 0.86), -0.08, 1); });   // tables en creux
+        cornice(m, 11.4, 1.5, 0.48, 1.02);
+        m.each(0, 12.9, m.w, m.h, [&](double x, double y, qsizetype i) {
+            const double pitch = m.w / 14, u = qAbs(std::fmod(x, pitch) - pitch / 2), t = (y - 12.9) / 2.1, r = 0.09 + 0.07 * qSin(qMin(1.0, t * 1.2) * kPi);
+            if (t < 0.14 || t > 0.85 || qMin(x, m.w - x) < 0.75) m.put(i, stone(x, y, 1.03), 0.34, 1); else if (u < r) m.put(i, stone(x, y, 1.0), 0.30, 1); else m.put(i, stone(x, y, 0.36), -0.25, 1);
+        });
+        return;
+    }
+    if (part == UpperBay) {   // haut de l'ordre : chapiteau corinthien, entablement ; loge à balcon
+        pilasters(0, 9.4);
+        for (double x : {0.0, m.w})
+            m.each(x - 1.35, 9.2, x + 1.35, 11.3, [&](double px, double y, qsizetype i) {
+                const double t = (y - 9.2) / 2.1, d = qAbs(px - x), wide = 0.82 + 0.45 * t * t, leaf = std::fmod(px - x + 9 + (t > 0.40 ? 0.17 : 0), 0.34) / 0.34 - 0.5;
+                if (t > 0.88 ? d < 1.30 : d < wide) m.put(i, stone(px, y, t > 0.88 ? 1.05 : 0.80 + 0.26 * (1 - 4 * leaf * leaf)), 0.30 + 0.12 * t + (t > 0.88 ? 0.05 : 0.06 * (1 - 4 * leaf * leaf)), 1);
+            });
+        window(m, c, 1.5, 2.2, 4.8, 0.62, kDarkFrame, 2, 4, 0, 0.09, false);
+        surround(m, c, 1.5, 2.2, 4.8, 0.45, {1.05, 1.03, 1.0}, 0.20, 1);
+        pediment(c, 6.8, 1.75, true);
+        m.rect(c - 1.9, 0.2, c + 1.9, 0.5, {1.03, 1.01, 0.98}, 0.44, 1);
+        m.each(c - 1.8, 0.5, c + 1.8, 1.6, [&](double x, double y, qsizetype i) { const double u = qAbs(std::fmod(x - c + 9, 0.36) - 0.18); if (y > 1.42 || u < 0.10) m.put(i, stone(x, y, 1.0), 0.42, 1); });
+        m.each(0, 11.3, m.w, 12.3, [&](double x, double y, qsizetype i) { m.put(i, stone(x, y, 1.0), y > 12.1 ? 0.34 : y > 11.75 ? 0.28 : 0.24, 1); });
+        m.each(0, 12.3, m.w, 13.5, [&](double x, double y, qsizetype i) { m.put(i, stone(x, y, 0.93), 0.22, 1); });
+        m.each(0, 13.5, m.w, 13.8, [&](double x, double y, qsizetype i) { const bool tooth = std::fmod(x, 0.50) < 0.30; m.put(i, stone(x, y, tooth ? 1 : 0.6), tooth ? 0.36 : 0.20, 1); });
+        cornice(m, 13.8, 1.2, 0.48, 1.03);
+        return;
+    }
+    // Rez-de-chaussée : bas de l'ordre, sur de hautes bases.
+    pilasters(2.6, m.h);
+    for (double x : {0.0, m.w}) { m.rect(x - 1.40, 0, x + 1.40, 1.7, {0.95, 0.94, 0.91}, 0.40, 1); m.rect(x - 1.22, 1.7, x + 1.22, 2.1, {1.02, 1.0, 0.97}, 0.47, 1); m.rect(x - 1.08, 2.1, x + 1.08, 2.6, {1.0, 0.98, 0.95}, 0.44, 1); }
+    const bool portal = part == GroundDoor;
+    if (portal) {
+        m.each(c - 1.5, 0, c + 1.5, 7.6, [&](double x, double y, qsizetype i) {
+            const double u = qAbs(x - c), pu = std::fmod(u, 1.35) / 1.35, pv = std::fmod(y, 1.27) / 1.27, in = qMin(qMin(pu, 1 - pu), qMin(pv, 1 - pv)), boss = qHypot(pu - 0.5, pv - 0.5);
+            if (u > 1.35) m.put(i, stone(x, y, 0.8), -0.40, 1); else m.put(i, u < 0.03 ? Color{0.01, 0.01, 0.01} : boss < 0.16 || (in > 0.10 && in < 0.15) ? Color{0.24, 0.16, 0.07} : Color{0.09, 0.075, 0.05}, in > 0.15 ? -0.66 : -0.60, 0);
+        });
+        for (double s : {-1.0, 1.0}) column(m, c + s * 1.85, 0.4, 7.7, 0.30, 0.02, 0.38, 0, 0.92);
+        pediment(c, 7.8, 2.1, false);
+    } else {   // niche à statue sous un oculus
+        arch(m, c, 2.6, 6.4, 1.05, 1.05, 0.30, [&](double x, double y, qsizetype i, double d) {
+            if (d < 0) { m.put(i, stone(x, y, 1.05), 0.20, 1); return; }
+            const double t = (y - 2.7) / 3.6, u = (x - c) / (t < 0.76 ? 0.52 - 0.12 * t + 0.05 * qSin(y * 8) : t < 0.82 ? 0.15 : 0.24);
+            if (t > 0 && t < 1.0 && qAbs(u) < 1) m.put(i, stone(x, y, 1.0), -0.40 + 0.40 * qSqrt(1 - u * u), 1); else m.put(i, stone(x, y, 0.62 + 0.10 * qAbs(x - c)), -0.20 - 0.40 * qSqrt(qBound(0.0, d / 1.05, 1.0)), 1);
+        });
+        pediment(c, 7.9, 1.6, false);
+    }
+    m.rect(c - 1.6, 11.1, c + 1.6, 13.6, {1.03, 1.01, 0.98}, 0.12, 1);
+    m.each(c - 1.35, 11.35, c + 1.35, 13.35, [&](double x, double y, qsizetype i) { const double k = noise(x * 2.6, y * 2.6, 4096, 4096, 205); m.put(i, stone(x, y, 0.76 + 0.34 * k), -0.05 + 0.20 * k, 1); });   // bas-relief
+}
+
+constexpr Color kSerpentine{0.050, 0.105, 0.080}, kRose{0.50, 0.23, 0.18};   ///< Marbres de Prato et de Maremme
+/** @brief Marbre blanc de Toscane, incrusté de cadres verts et roses. */
+void marble(Wall& m, double y0, double y1, int across, double tall) {
+    const int rows = qMax(1, qRound((y1 - y0) / tall));
+    const double wide = m.w / across, high = (y1 - y0) / rows;
+    m.each(0, y0, m.w, y1, [&](double x, double y, qsizetype i) {
+        const double u = std::fmod(x, wide), v = std::fmod(y - y0, high), d = qMin(qMin(u, wide - u), qMin(v, high - v));
+        const Color white = stone(x, y, 0.98);
+        if (d < 0.10) m.put(i, white, 0.03, 1); else if (d < 0.30) m.put(i, kSerpentine * (0.85 + 0.35 * noise(x * 4, y * 4, 4096, 4096, 211)), 0.0, 0); else if (d < 0.42) m.put(i, white, 0.02, 1); else if (d < 0.50) m.put(i, kRose, 0.0, 0); else m.put(i, white, -0.02, 1);
+    });
+}
+/** @brief Cathédrale toscane : marbres polychromes, baies géminées sous gâble, portail à lunette de mosaïque, galerie sur consoles. */
+void duomo(Wall& m, FacadePart part) {
+    const double c = m.w / 2;
+    const auto stripes = [&](double y0, double y1) { m.each(0, y0, m.w, y1, [&](double x, double y, qsizetype i) { const double t = std::fmod(y - y0, 0.62); if (t < 0.17) m.put(i, kSerpentine, 0.05, 0); else if (t > 0.34 && t < 0.42) m.put(i, kRose, 0.05, 0); else m.put(i, stone(x, y, 1.0), 0.06, 1); }); };
+    const auto gable = [&](double y0, double half, double tall) {   // gâble incrusté, à crochets
+        m.each(c - half - 0.2, y0, c + half + 0.2, y0 + tall + 0.3, [&](double x, double y, qsizetype i) {
+            const double line = tall * (1 - qAbs(x - c) / half), t = y - y0, hook = std::fmod(y, 0.5) < 0.22 ? 0.20 : 0;
+            if (t > line + hook) return;
+            const double r = qHypot(x - c, t - tall * 0.34);
+            if (t > line - 0.22) m.put(i, stone(x, y, 1.04), 0.30, 1); else if (t > line - 0.40) m.put(i, kSerpentine, 0.14, 0); else if (r < tall * 0.16) m.put(i, r > tall * 0.12 ? stone(x, y, 1.0) : kRose, 0.16, r > tall * 0.12 ? 1 : 0); else m.put(i, stone(x, y, 0.98), 0.12, 1);
+        });
+    };
+    if (part == BlankWall) { marble(m, 0.8, m.h - 0.8, 2, 4.1); stripes(0, 0.8); cornice(m, m.h - 0.8, 0.8, 0.30); return; }
+    if (part == CrownBay) {
+        marble(m, 0.8, 6.4, 3, 2.8);
+        stripes(0, 0.8);
+        cornice(m, 6.4, 0.5, 0.18);
+        const double pitch = m.w / 6;
+        m.each(0, 6.9, m.w, 9.6, [&](double x, double y, qsizetype i) {   // arcature sur consoles
+            const double u = std::fmod(x, pitch) - pitch / 2, d = archway(u, y - 8.5, pitch / 2 - 0.13, pitch * 0.62);
+            if (d < 0) m.put(i, stone(x, y, 1.03), 0.18 + 0.10 * (y - 6.9) / 2.7, 1); else m.put(i, y < 7.4 ? kRose : kSerpentine * 0.8, -0.12, 0);
+        });
+        cornice(m, 9.6, 0.9, 0.47, 1.03);
+        m.each(0, 10.5, m.w, 13.0, [&](double x, double y, qsizetype i) {   // parapet à quadrilobes
+            const double p = m.w / 4, dx = std::fmod(x, p) - p / 2, dy = y - 11.75, four = qMin(qHypot(qAbs(dx) - 0.24, dy), qHypot(dx, qAbs(dy) - 0.24)), edge = qMin(y - 10.5, 13.0 - y);
+            if (edge < 0.32 || qAbs(qAbs(dx) - p / 2) < 0.12) m.put(i, stone(x, y, 1.04), 0.40, 1); else if (four < 0.28) m.put(i, {0.13, 0.14, 0.15}, -0.30, 0.1); else if (four < 0.38) m.put(i, stone(x, y, 1.04), 0.38, 1); else m.put(i, stone(x, y, 0.94), 0.28, 1);
+        });
+        m.each(0, 13.0, m.w, m.h, [&](double x, double y, qsizetype i) { const double p = m.w / 8, u = qAbs(std::fmod(x, p) - p / 2); if (u < p / 2 * (1 - (y - 13.0) / 1.0)) m.put(i, stone(x, y, 1.0), 0.30, 1); else m.put(i, {0.20, 0.24, 0.30}, -0.40, 0.05); });
+        return;
+    }
+    const bool ground = part != UpperBay;
+    marble(m, ground ? 1.9 : 0.8, 12.4, 3, ground ? 5.2 : 3.9);
+    stripes(0, ground ? 1.9 : 0.8);
+    for (double x : {0.0, m.w}) {   // contrefort plat, incrusté
+        m.rect(x - 0.62, 0, x + 0.62, 12.4, {1.0, 0.985, 0.96}, 0.24, 1);
+        m.each(x - 0.36, ground ? 2.2 : 1.1, x + 0.36, 12.0, [&](double px, double y, qsizetype i) { const double v = std::fmod(y, 2.7), d = qMin(0.36 - qAbs(px - x), qMin(v, 2.7 - v) - 0.12); if (d > 0 && d < 0.12) m.put(i, kSerpentine, 0.20, 0); else if (d > 0.22) m.put(i, kRose * 1.1, 0.21, 0); });
+    }
+    if (part == GroundDoor) {
+        arch(m, c, 0, 5.4, 1.75, 2.2, 0.35, [&](double x, double y, qsizetype i, double d) {
+            if (d < 0) { const double rope = std::fmod((y > 5.4 ? std::atan2(y - 5.4, qAbs(x - c)) * 1.9 : y) + d * 1.4 + 9, 0.34); m.put(i, rope < 0.12 ? kSerpentine : stone(x, y, 1.05), 0.26, rope < 0.12 ? 0 : 1); return; }
+            if (d < 0.55) { const int s = int(d / 0.14); m.put(i, s & 1 ? kRose : stone(x, y, 1.0), 0.05 - 0.13 * s, s & 1 ? 0 : 1); return; }
+            if (y > 5.2) { const double t = noise(x * 5, y * 5, 4096, 4096, 214); m.put(i, y < 5.45 ? stone(x, y, 1.0) : t > 0.60 ? Color{0.05, 0.10, 0.28} : t > 0.42 ? Color{0.42, 0.10, 0.07} : Color{0.60, 0.42, 0.10}, -0.45, y < 5.45 ? 1 : 0); return; }   // lunette à fond d'or
+            const double pu = std::fmod(qAbs(x - c), 0.6) / 0.6, pv = std::fmod(y, 0.87) / 0.87, in = qMin(qMin(pu, 1 - pu), qMin(pv, 1 - pv));
+            m.put(i, qAbs(x - c) < 0.025 ? Color{0.01, 0.01, 0.01} : in > 0.12 ? Color{0.16, 0.11, 0.045} : Color{0.09, 0.065, 0.035}, in > 0.12 ? -0.62 : -0.58, 0);
+        });
+        gable(7.7, 2.5, 3.6);
+    } else {   // baie géminée à colonnettes torses
+        const double y0 = ground ? 3.4 : 1.6, spring = ground ? 7.4 : 6.6, half = 1.35;
+        arch(m, c, y0 - 0.25, spring, half, half * 1.8, 0.38, [&](double x, double y, qsizetype i, double d) {
+            if (y < y0) { m.put(i, stone(x, y, 1.05), 0.24, 1); return; }
+            if (d < 0) { const double rope = std::fmod((y > spring ? std::atan2(y - spring, qAbs(x - c)) * 1.5 : y) + d * 1.4 + 9, 0.32); m.put(i, rope < 0.10 ? kSerpentine : stone(x, y, 1.05), 0.22, rope < 0.10 ? 0 : 1); return; }
+            if (d < 0.24) { m.put(i, d > 0.10 && d < 0.17 ? kRose : stone(x, y, 1.0), -0.10 - 0.9 * d, d > 0.10 && d < 0.17 ? 0 : 1); return; }
+            const double sub = (half - 0.24) / 2, in = archway(qAbs(qAbs(x - c) - sub), y - spring + 0.7, sub, sub * 1.7), eye = qHypot(x - c, y - spring - 0.55);
+            if (qAbs(x - c) < 0.09 && y < spring - 0.5) { m.put(i, stone(x, y, 0.85 + 0.2 * qSin(y * 22 + (x - c) * 20)), -0.28, 1); return; }
+            if (in > 0.08 || eye < 0.36) stained(m, i, x, y, -0.62); else m.put(i, stone(x, y, 1.0), -0.38, 1);
+        });
+        gable(spring + 2.1, 1.95, 2.9);
+    }
+    cornice(m, 12.4, 0.7, 0.30, 1.03);
+    m.each(0, 13.1, m.w, m.h, [&](double x, double y, qsizetype i) { const double u = std::fmod(x, 0.6) / 0.6 - 0.5, v = (y - 13.55) / 0.45, d = qAbs(u) * 2 + qAbs(v); if (d < 0.55) m.put(i, kRose, 0.06, 0); else if (d < 0.85) m.put(i, kSerpentine, 0.05, 0); else m.put(i, stone(x, y, 1.0), 0.08, 1); });
+}
+
+/** @brief Tambour de coupole : une baie par travée ; en Toscane, un grand oculus par pan. */
+void drum(Wall& m, FacadeStyle style) {
+    const double c = m.w / 2;
+    if (style == FacadeStyle::Duomo) {   // un pan mesure environ deux fois sa hauteur : l'oculus est peint aplati
+        marble(m, 0.9, 12.2, 5, 5.65);
+        for (int k = 1; k < 5; ++k) m.each(k * m.w / 5 - 0.02, 0.9, k * m.w / 5 + 0.02, 12.2, [&](double x, double y, qsizetype i) { m.put(i, stone(x, y, 1.0), 0.03, 1); });
+        m.each(0, 0.9, m.w, 12.2, [&](double x, double y, qsizetype i) {
+            const double r = qHypot((x - c) / 0.98, (y - 6.5) / 4.1);
+            if (r < 0.60) { const double p = std::fmod(qAbs(x - c), 0.22), q = std::fmod(qAbs(y - 6.5), 0.95); m.put(i, p < 0.02 || q < 0.08 ? kDarkFrame : kPaleGlass, -0.60, 0, p < 0.02 || q < 0.08 ? 0 : 1); }
+            else if (r < 1) m.put(i, r > 0.86 && r < 0.93 ? kSerpentine : r > 0.70 && r < 0.76 ? kRose : stone(x, y, 1.03), r < 0.76 ? -0.35 + 1.6 * (r - 0.60) : 0.16, (r > 0.86 && r < 0.93) || (r > 0.70 && r < 0.76) ? 0 : 1);
+        });
+        for (double x : {0.0, m.w}) m.rect(x - 0.16, 0, x + 0.16, m.h, {1.03, 1.01, 0.98}, 0.26, 1);
+        cornice(m, 0, 0.9, 0.24);
+        cornice(m, 12.2, 1.8, 0.46, 1.03);
+        return;
+    }
+    const double s = m.h / 12;
+    m.each(0, 0, m.w, m.h, [&](double x, double y, qsizetype i) { m.put(i, stone(x, y, std::fmod(y, 0.9) < 0.05 ? 0.78 : 0.98), 0, 1); });
+    const double w = m.w * 0.34, y0 = 2.2 * s, top = 6.6 * s;
+    window(m, c, y0, w, top - y0, 0.55, kDarkFrame, 2, 4, style == FacadeStyle::Islamic ? w / 2 : 0, 0.08, false);
+    if (style != FacadeStyle::Islamic) {
+        surround(m, c, y0, w, top - y0, 0.30, {1.04, 1.02, 0.99}, 0.16, 1);
+        m.each(c - w / 2 - 0.5, top + 0.30, c + w / 2 + 0.5, top + 1.7 * s, [&](double x, double y, qsizetype i) { const double u = qAbs(x - c) / (w / 2 + 0.5); if (y - top - 0.30 < 0.25 + 1.15 * s * (1 - u)) m.put(i, stone(x, y, 1.03), 0.30, 1); });
+    }
+    for (double q : {0.085, 0.915}) column(m, q * m.w, 1.2 * s, 9.2 * s, 0.062 * m.w, 0.05, 0.42, 0, 1.03);
+    for (double q : {0.085, 0.915}) m.rect(q * m.w - 0.085 * m.w, 9.0 * s, q * m.w + 0.085 * m.w, 9.9 * s, {1.04, 1.02, 0.98}, 0.45, 1);
+    cornice(m, 0, 1.2 * s, 0.36);
+    cornice(m, 9.9 * s, m.h - 9.9 * s, 0.48, 1.03);
+}
+
 /** @brief Couverture d'une famille : tuiles, ardoises, plomb, chaume... La teinte vient du toit. */
 void roofing(Wall& m, FacadeStyle style) {
     using S = FacadeStyle;
@@ -1128,6 +1306,13 @@ void roofing(Wall& m, FacadeStyle style) {
             });
             break;
         case S::Khmer: khmer(m, UpperBay); break;
+        case S::Duomo: rounded(0.40, 0.46, 0.07, 0); break;   // tuiles de terre cuite
+        case S::Basilica: {   // plomb en feuilles, lucarnes ovales entre les nervures
+            m.each(0, 0, m.w, m.h, [&](double x, double y, qsizetype i) { const double f = std::fmod(x, m.w / 6) / (m.w / 6), seam = qMin(f, 1 - f), lap = std::fmod(y + 0.6 * (int(x / (m.w / 6)) & 1), 1.5), k = (0.90 + 0.18 * noise(x / m.w * 8, y * 0.5, 8, 4096, 221)) * (lap < 0.05 ? 0.75 : 1) * (seam < 0.05 ? 1.10 : 1); m.put(i, {k, k, k * 1.01}, seam < 0.05 ? 0.07 : 0, 1); });
+            const double c = m.w / 2;
+            m.each(c - 1.0, 5.2, c + 1.0, 8.4, [&](double x, double y, qsizetype i) { const double q = qHypot((x - c) / 0.85, (y - 6.8) / 1.35); if (q < 0.55) m.put(i, {0.05, 0.055, 0.06}, 0.05, 0); else if (q < 1) m.put(i, stone(x, y, 0.62), 0.35, 0); });
+            break;
+        }
         case S::Iron: iron(m, UpperBay); break;
         case S::Arena: case S::Fortress: default: rows(0.62, 0.42, 0.02, false, 0.24); break;
     }
@@ -1136,6 +1321,7 @@ void roofing(Wall& m, FacadeStyle style) {
 /** @brief Compose une travée de monument. */
 void composeLandmark(Wall& m, FacadeStyle style, FacadePart part) {
     if (part == RoofBay) { roofing(m, style); return; }
+    if (part == DrumBay) { drum(m, style); return; }
     switch (style) {
         case FacadeStyle::Gothic: gothic(m, part); break;
         case FacadeStyle::Arena: arena(m, part); break;
@@ -1148,6 +1334,8 @@ void composeLandmark(Wall& m, FacadeStyle style, FacadePart part) {
         case FacadeStyle::Ruin: ruin(m, part); break;
         case FacadeStyle::Pyramid: pyramid(m); break;
         case FacadeStyle::Khmer: khmer(m, part); break;
+        case FacadeStyle::Basilica: basilica(m, part); break;
+        case FacadeStyle::Duomo: duomo(m, part); break;
         default: iron(m, part); break;
     }
 }

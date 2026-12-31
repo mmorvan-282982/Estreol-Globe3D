@@ -260,8 +260,8 @@ static void monuments() {
     std::reverse(court.begin(), court.end());
     plans.append({disc});
     plans.append({square(2000, 2000, 60 * perMetre), court});
-    for (int kind = 1; kind <= int(Landmark::Khmer); ++kind)
-        for (int form = 0; form <= int(RoofForm::Onion); ++form)
+    for (int kind = 1; kind <= int(Landmark::Duomo); ++kind)
+        for (int form = 0; form <= int(RoofForm::Cupola); ++form)
             for (const auto& plan : plans)
                 for (double high : {3.0, 5.0, 12.0, 70.0}) {
                     BuildingMesh in = m, out;   // seules la tuile et son origine servent
@@ -277,10 +277,34 @@ static void monuments() {
                     float peak = 0;
                     bool sane = !out.vertices.isEmpty() && out.vertices.size() % 3 == 0 && out.vertices.size() < 60000;
                     for (const BuildingVertex& v : out.vertices) { sane = sane && qIsFinite(v.pos[0]) && qIsFinite(v.height) && qIsFinite(v.cell[0]) && qIsFinite(v.cell[1]) && qAbs(v.pos[0]) < 1e5f; peak = qMax(peak, v.height); }
-                    const bool free = kind == int(Landmark::Ruin) || kind == int(Landmark::Pyramid) || kind == int(Landmark::Islamic);
+                    const bool free = kind == int(Landmark::Ruin) || kind == int(Landmark::Pyramid) || kind == int(Landmark::Islamic) || kind >= int(Landmark::Basilica);
                     if (!(sane && peak > 1 && (free || peak < high * 1.35 + 1.5))) say(QStringLiteral("forme %1, toit %2, hauteur %3 : sommet %4").arg(kind).arg(form).arg(high).arg(double(peak)));
                     CHECK(sane && peak > 1 && (free || peak < high * 1.35 + 1.5));
                 }
+
+    // Coupoles connues : posée une seule fois sur une nef abaissée, à la place des tranches de la carte ; rien sans église.
+    {
+        const TileId tile{15, int(lonToTile(11.25694 * kDeg, 15)), int(latToTile(43.77313 * kDeg, 15))};
+        const double cx = (lonToTile(11.25694 * kDeg, 15) - tile.x) * 4096, cy = (latToTile(43.77313 * kDeg, 15) - tile.y) * 4096, one = 1 / (metersPerPixel(15, 43.77313 * kDeg, 1) / 4096);
+        const auto place = [&](double x, double y) { return RingPoint{std::round(cx + x * one), std::round(cy + y * one)}; };
+        const QList<RingPoint> church{place(-110, -20), place(-28, -20), place(-28, -45), place(28, -45), place(28, 45), place(-28, 45), place(-28, 20), place(-110, 20)};
+        BuildingSchema names;
+        names.layer = "b"; names.height = "h"; names.minHeight = "m";
+        for (bool sliced : {false, true}) {
+            VectorTileWriter writer;
+            writer.polygon({church}, {{"h", 114}});
+            if (sliced) writer.polygon({{place(-20, -20), place(20, -20), place(20, 20), place(-20, 20)}}, {{"h", 90}, {"m", 50}});
+            BuildingMesh florence, again;
+            CHECK(decodeBuildings(writer.tile("b"), tile, names, florence) && florence.outlines.size() == 2);
+            CHECK(florence.outlines[0].top < 45 && florence.outlines[1].traits.added && florence.outlines[1].top > 114);
+            mergeLandmarkBuildings(florence, BuildingMesh(), again);
+            CHECK(again.outlines.size() == 2);
+        }
+        VectorTileWriter empty;
+        empty.polygon({{place(70, 60), place(80, 60), place(80, 70), place(70, 70)}}, {{"h", 9}});
+        BuildingMesh none;
+        CHECK(decodeBuildings(empty.tile("b"), tile, names, none) && none.outlines.size() == 1);
+    }
 
     // Sans partie détaillée, le monument donne son aspect au volume de base, et à lui seul. Contour : une ellipse de 188 m sur 156 m.
     const double unit = metersPerPixel(15, tileLat(id.y + 0.5, 15), 1) / 4096;

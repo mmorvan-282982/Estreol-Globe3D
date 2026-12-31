@@ -40,7 +40,7 @@ struct BuildingVertex {
     quint8 tint[4] = {200, 190, 170, 0};   ///< Teinte du mur ou du toit, sRGB, puis tirage propre au bâtiment
 };
 /** @brief Options d'un mur. */
-enum FacadeFlag : quint8 { BlankFacade = 1, ShopFacade = 2, DoorFacade = 4, RoofFacade = 8 };   ///< Sans ouverture ; vitrines au rez-de-chaussée ; porte d'entrée ; couverture d'un monument, sur une pente
+enum FacadeFlag : quint8 { BlankFacade = 1, ShopFacade = 2, DoorFacade = 4, RoofFacade = 8, DrumFacade = 16 };   ///< Sans ouverture ; vitrines au rez-de-chaussée ; porte d'entrée ; couverture d'un monument, sur une pente ; tambour de coupole
 
 /** @brief Points au sol d'un bâtiment, qui donnent l'altitude de sa base. */
 struct BuildingFoot {

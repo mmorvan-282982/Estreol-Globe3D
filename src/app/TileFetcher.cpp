@@ -673,7 +673,7 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
         const QString bbox = QStringLiteral("(%1,%2,%3,%4)").arg(south, 0, 'f', 7).arg(west, 0, 'f', 7).arg(north, 0, 'f', 7).arg(east, 0, 'f', 7);
         const QString query = QStringLiteral("[out:json][timeout:12];("
             "way[\"building:part\"]%1;"
-            "nwr[\"name\"][\"building\"~\"^(cathedral|church|temple|mosque|synagogue|castle|palace|pagoda|shrine|amphitheatre|pyramid|ruins)$\"]%1;"
+            "nwr[\"name\"][\"building\"~\"^(cathedral|basilica|church|temple|mosque|synagogue|castle|palace|pagoda|shrine|amphitheatre|pyramid|ruins)$\"]%1;"
             "nwr[\"name\"][\"historic\"~\"^(monument|castle|cathedral|fort|city_gate|palace|manor|ruins|archaeological_site)$\"]%1;"
             "nwr[\"name\"][\"tourism\"~\"^(museum|attraction)$\"]%1;"
             "nwr[\"name\"][\"amenity\"=\"place_of_worship\"]%1;"

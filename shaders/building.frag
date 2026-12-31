@@ -63,7 +63,7 @@ vec4 roofPhoto() {
 
 // ---- Façades en relief ----
 const float FRONT = 0.60;   // comme kFacadeFront
-const int FIRST_LANDMARK = 18, STYLES = 30;   // comme kFirstLandmark et FacadeStyle::Count
+const int FIRST_LANDMARK = 18, STYLES = 32;   // comme kFirstLandmark et FacadeStyle::Count
 float DEPTH = 0.45;   // comme FacadeModel::depth ; les monuments ont un relief plus profond, réglé au début de main()
 
 float pick(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
@@ -75,6 +75,7 @@ float layerAt(vec2 cell) {
     else if (storey <= 0) part = (flags & 2) != 0 || ((flags & 4) != 0 && bay == int(vTint.a * 255.0 + 0.5) % bays) ? 1 : 0;
     // Une maison n'a pas une fenêtre à chaque travée.
     int style = int(vLook.x) - 1;
+    if ((flags & 16) != 0) return float(STYLES * 6 - 2 * FIRST_LANDMARK + style - FIRST_LANDMARK);   // tambour de coupole
     if ((flags & 8) != 0) return float(STYLES * 5 - FIRST_LANDMARK + style - FIRST_LANDMARK);   // couverture : après les couronnements
     // Le dernier étage d'un monument est son couronnement : galerie, attique, mâchicoulis. Ces couches suivent toutes les autres.
     if (style >= FIRST_LANDMARK && part == 2 && storey == storeys - 1) return float(STYLES * 4 + style - FIRST_LANDMARK);

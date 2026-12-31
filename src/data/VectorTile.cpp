@@ -105,6 +105,8 @@ double turn(const RingPoint& a, const RingPoint& b, const RingPoint& c) {
     return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 }
 
+bool contains(const QList<RingPoint>& ring, const RingPoint& point);
+
 /** @brief Volumes d'une cellule en cours de construction. */
 using Cell = QList<BuildingVertex>;
 
@@ -317,6 +319,7 @@ struct Builder {
         int storeys = 1;   ///< Wall : étages de la façade
         double y0 = 0, scale = 1, shift = 0;   ///< Wall : étage = shift + (hauteur - y0) / scale
         bool door = false;
+        int drum = 0;   ///< Wall : baies du tambour sur le tour ; -1 pour une par pan ; 0 pour un mur ordinaire
     };
     static Cover paint(const quint8 c[3], double k = 1) {
         Cover o;
@@ -432,6 +435,11 @@ struct Builder {
                 };
                 Skin skin = c.kind != Cover::Wall ? Skin{{0, 0, 0, 0}, {c.tint[0], c.tint[1], c.tint[2], seed}, 1, 1} : isLandmark(c.style) ? monumentSkin(look, run, l, unit, 1, run.id == main, seed) : skinOf(look, r[j], r[i], unit, 1, run.id == main, seed);
                 if (c.kind == Cover::Wall) skin.look[1] = quint8(qBound(1, c.storeys, 250));
+                if (c.drum != 0 && c.kind == Cover::Wall) {
+                    skin.look[0] = quint8(int(c.style) + 1); skin.look[1] = 1; skin.look[2] = quint8(qMax(1, c.drum)); skin.look[3] = DrumFacade;
+                    skin.bays = c.drum < 0 ? 1 : l / run.length * c.drum;
+                    skin.from = c.drum < 0 ? 0 : run.start / run.length * c.drum;
+                }
                 if (c.kind == Cover::Slope) { skin.look[0] = quint8(int(c.style) + 1); skin.look[1] = 250; skin.look[2] = 250; skin.look[3] = c.roofing ? RoofFacade : 0; }
                 const double bays = qMax(1.0, std::round(run.length * unit / double(model.bay)));
                 for (qsizetype k = 0; k + 1 < levels.size(); ++k) {
@@ -704,6 +712,46 @@ struct Builder {
             return true;
         }
 
+        // --- Coupole seule, posée sur une église.
+        if (form == RoofForm::Cupola) {
+            if (!compact || tall < 1.2 * half) return false;
+            cupola(cell, rings, bottom, top, look, seed, vertex);
+            return true;
+        }
+        // --- Tranche mince d'une coupole ou d'un clocher découpés en anneaux par la carte : matière unie, une fenêtre y serait écrasée.
+        const bool church = style == S::Basilica || style == S::Duomo;
+        if (traits.part && bottom > 0 && tall < 2.6 && form == RoofForm::Auto) {
+            const quint8* const tone = church && compact && outer.size() > 7 ? look.roof : look.wall;
+            loft(cell, {{rings, bottom}, {rings, top}}, paint(tone), look, seed, vertex);
+            lid(cell, rings, top, tone, 0.95, vertex);
+            return true;
+        }
+        // --- Basilique d'un seul tenant : nef à toit bas et coupole à la croisée.
+        if (church && form == RoofForm::Auto && !traits.part && bottom <= 0 && solid) {
+            const bool slender = compact && tall > 4.5 * half;   // campanile
+            if (slender) return false;
+            if (compact && outer.size() >= 7) {   // baptistère, rotonde
+                const double eaves = vague ? 1.5 * half : 0.72 * top, cap = vague ? 0.6 * half : 0.28 * top;
+                shell(eaves);
+                if (style == S::Duomo) { std::copy(look.wall, look.wall + 3, roof.tint); loft(cell, {{rings, eaves}, {scaled(rings, 0.05), eaves + cap}}, roof, look, seed, vertex); lid(cell, scaled(rings, 0.05), eaves + cap, look.wall, 1, vertex); }
+                else domed(cell, rings, eaves, qMax(cap, 0.8 * half), false, roof, look, seed, vertex);
+                return true;
+            }
+            double reach = 0;
+            const RingPoint c = crossing(rings, reach);
+            const double radius = qMin(0.90 * reach * unit, 27.0);
+            const bool domedNave = half > 7 && area > 900, whole = !vague && top > 2.7 * half && top > 40;   // la hauteur donnée est celle de la croix
+            const double nave = vague ? qMax(9.0, 1.75 * half) : whole && domedNave ? 0.36 * top : top;
+            shell(nave);
+            const double in = qMin(0.45 * half, 6.0);
+            Rings ring = inset(in);
+            if (!ring.isEmpty()) { roof.style = style; loft(cell, {{rings, nave}, {ring, nave + 0.42 * in}}, roof, look, seed, vertex); lid(cell, ring, nave + 0.42 * in, look.roof, 1, vertex); }
+            else lid(cell, rings, nave, look.roof, 1, vertex);
+            if (domedNave && style == S::Basilica) statues(cell, outer, nave, look, vertex);
+            if (domedNave) cupola(cell, {domeRing(c, radius / unit, style == S::Duomo, outer)}, nave + 0.5, whole ? top : nave + (style == S::Duomo ? 2.65 : 3.3) * radius, look, seed, vertex);
+            return true;
+        }
+
         // --- Forme d'après la famille, si la carte ne dit rien.
         double rise = double(traits.rise);
         if (form == RoofForm::Auto) {
@@ -735,7 +783,8 @@ struct Builder {
         if (form == RoofForm::Dome || form == RoofForm::Onion) { domed(cell, rings, eaves, rise, form == RoofForm::Onion, roof, look, seed, vertex); return true; }
         if (form == RoofForm::Spire) { loft(cell, {{rings, eaves}, {scaled(rings, 0.004), top}}, roof, look, seed, vertex); return true; }
         if (form == RoofForm::Gable && outer.size() == 4) { ridged(cell, rings, eaves, rise, style == S::Temple ? 0.6 : 0.25, roof, wall, look, seed, vertex, true); return true; }
-        const double deep = form == RoofForm::Mansard ? qMin(0.42 * rise, 0.7 * half) : half;
+        if (style == S::Basilica && traits.part && bottom <= 0 && half > 7 && eaves > 25) statues(cell, outer, eaves, look, vertex);
+        const double deep = form == RoofForm::Mansard ? qMin(0.42 * rise, 0.7 * half) : church ? qMin(half, 7.0) : half;
         Rings ring = inset(deep * 0.998);
         if (ring.isEmpty()) ring = inset(deep * 0.9);
         if (ring.isEmpty()) { lid(cell, rings, eaves, look.roof, 1, vertex); return true; }
@@ -744,6 +793,138 @@ struct Builder {
         lid(cell, ring, top, form == RoofForm::Mansard && style == S::Palace ? zinc : look.roof, 1, vertex);
         return true;
     }
+    /** @brief Statues de pierre alignées sur le plus long mur : la façade d'une basilique. */
+    template <class Make>
+    void statues(Cell& cell, const QList<RingPoint>& ring, double h, const FacadeLook& look, const Make& vertex) const {
+        const double unit = metersPerPixel(id.z, tileLat(id.y + 0.5, id.z), 1) / extent;
+        qsizetype b = 0;
+        double longest = 0;
+        for (qsizetype i = 0, j = ring.size() - 1; i < ring.size(); j = i++) { const double l = qHypot(ring[i].x - ring[j].x, ring[i].y - ring[j].y); if (l > longest) { longest = l; b = i; } }
+        const RingPoint p = ring[(b + ring.size() - 1) % ring.size()], q = ring[b];
+        const int count = qBound(0, qRound(longest * unit / double(facadeModel(look.style).bay)), 24);
+        const double dx = (q.x - p.x) / longest, dy = (q.y - p.y) / longest, back = 0.7 / unit;
+        const double profile[][2] = {{0, 0.75}, {0.10, 0.75}, {0.101, 0.52}, {0.35, 0.50}, {0.55, 0.40}, {0.72, 0.56}, {0.80, 0.42}, {0.84, 0.17}, {0.87, 0.26}, {0.95, 0.24}, {1, 0.03}};
+        for (int k = 0; k <= count && count > 2; ++k) {
+            const double t = qBound(1.0 / unit, longest * k / count, longest - 1.0 / unit);
+            const RingPoint c{p.x + dx * t - dy * back, p.y + dy * t + dx * back};
+            QList<Level> levels;
+            for (const auto& f : profile) {
+                QList<RingPoint> r;
+                for (int a = 0; a < 8; ++a) { const double u = qCos(a * kPi / 4) * f[1] * 1.15 / unit, v = qSin(a * kPi / 4) * f[1] * 0.85 / unit; r.append({c.x + dx * u - dy * v, c.y + dy * u + dx * v}); }
+                levels.append({{r}, h + 5.2 * f[0]});
+            }
+            Cover plain = paint(look.wall, 0.96);
+            plain.smooth = true;
+            loft(cell, levels, plain, look, 0, vertex);
+        }
+    }
+    /** @brief Point le plus loin de tous les murs, et cette distance : la croisée d'une église en croix. */
+    static RingPoint crossing(const Rings& rings, double& reach) {
+        const QList<RingPoint>& r = rings.first();
+        double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+        for (const RingPoint& p : r) { x0 = qMin(x0, p.x); x1 = qMax(x1, p.x); y0 = qMin(y0, p.y); y1 = qMax(y1, p.y); }
+        RingPoint best{(x0 + x1) / 2, (y0 + y1) / 2};
+        reach = 0;
+        const auto clear = [&](const RingPoint& p) {
+            double d = 1e300;
+            for (const QList<RingPoint>& w : rings)
+                for (qsizetype i = 0, j = w.size() - 1; i < w.size(); j = i++) {
+                    const double dx = w[i].x - w[j].x, dy = w[i].y - w[j].y, l2 = dx * dx + dy * dy, t = l2 > 0 ? qBound(0.0, ((p.x - w[j].x) * dx + (p.y - w[j].y) * dy) / l2, 1.0) : 0;
+                    d = qMin(d, qHypot(p.x - w[j].x - t * dx, p.y - w[j].y - t * dy));
+                }
+            return d;
+        };
+        double span = qMax(x1 - x0, y1 - y0) / 2;
+        for (int pass = 0; pass < 4; ++pass, span /= 6) {
+            const RingPoint c = best;
+            for (int a = -12; a <= 12; ++a)
+                for (int b = -12; b <= 12; ++b) {
+                    const RingPoint p{c.x + a * span / 12, c.y + b * span / 12};
+                    if (!contains(r, p)) continue;
+                    const double d = clear(p);
+                    if (d > reach) { reach = d; best = p; }
+                }
+        }
+        return best;
+    }
+    /** @brief Contour d'une coupole : octogone aligné sur le plus long mur en Toscane, cercle ailleurs. */
+    static QList<RingPoint> domeRing(const RingPoint& c, double radius, bool octagon, const QList<RingPoint>& host) {
+        double angle = 0, longest = 0;
+        for (qsizetype i = 0, j = host.size() - 1; i < host.size(); j = i++) { const double l = qHypot(host[i].x - host[j].x, host[i].y - host[j].y); if (l > longest) { longest = l; angle = qAtan2(host[i].y - host[j].y, host[i].x - host[j].x); } }
+        const int n = octagon ? 8 : 32;
+        QList<RingPoint> out;
+        for (int k = 0; k < n; ++k) { const double a = angle + (k + 0.5) * 2 * kPi / n; out.append({c.x + radius * qCos(a), c.y + radius * qSin(a)}); }
+        return out;
+    }
+    /**
+     * @brief Coupole d'église : tambour, calotte à nervures, lanterne et croix.
+     *
+     * @details Proportions relevées sur Saint-Pierre de Rome et sur Santa Maria del Fiore, puis appliquées aux autres : le tambour prend 30 % ou 16 % de la hauteur
+     * au-dessus de la nef, la calotte monte à 66 %, la lanterne finit.
+     */
+    template <class Make>
+    void cupola(Cell& cell, const Rings& plan, double h0, double top, const FacadeLook& look, quint8 seed, const Make& vertex) const {
+        const double unit = metersPerPixel(id.z, tileLat(id.y + 0.5, id.z), 1) / extent, tall = top - h0;
+        const bool tuscan = look.style == FacadeStyle::Duomo;
+        const RingPoint c = middleOf(plan.first());
+        const double radius = qHypot(plan.first()[0].x - c.x, plan.first()[0].y - c.y);   // unités
+        const auto at = [&](double f) { return h0 + tall * f; };
+        const Cover stoneTint = paint(look.wall);
+        Cover roof, wall;
+        roof.kind = Cover::Slope; roof.roofing = true; roof.converge = !tuscan; roof.smooth = true;
+        wall.style = roof.style = isLandmark(look.style) ? look.style : FacadeStyle::Basilica;
+        std::copy(look.roof, look.roof + 3, roof.tint);
+        const auto storey = [&](double s, double f0, double f1, int bays) {   // étage percé de baies
+            wall.drum = bays; wall.y0 = at(f0); wall.scale = tall * (f1 - f0); wall.shift = 0;
+            loft(cell, {{scaled(plan, s), at(f0)}, {scaled(plan, s), at(f1)}}, wall, look, seed, vertex);
+        };
+        const auto belt = [&](double s, double f0, double f1) {   // anneau de pierre, fermé au-dessus
+            loft(cell, {{scaled(plan, s), at(f0)}, {scaled(plan, s), at(f1)}}, stoneTint, look, seed, vertex);
+            lid(cell, scaled(plan, s), at(f1), look.wall, 0.95, vertex);
+        };
+        const double spring = tuscan ? 0.165 : 0.30, crown = 0.657, wide = tuscan ? 0.985 : 0.90, neck = tuscan ? 0.13 : 0.14;
+        if (tuscan) { storey(1, -0.04, 0.15, -1); belt(1.035, 0.15, spring); }
+        else {
+            belt(1.05, -0.03, 0.045);
+            storey(0.92, 0.045, 0.23, 16);
+            for (int k = 0; k < 16; ++k) {   // contreforts à colonnes du tambour
+                const double a = k * kPi / 8, ux = qCos(a), uy = qSin(a), in = radius * 0.88, out_ = radius * 1.05, half = radius * 0.055;
+                const Rings pier{{{c.x + ux * in + uy * half, c.y + uy * in - ux * half}, {c.x + ux * out_ + uy * half, c.y + uy * out_ - ux * half}, {c.x + ux * out_ - uy * half, c.y + uy * out_ + ux * half}, {c.x + ux * in - uy * half, c.y + uy * in + ux * half}}};
+                loft(cell, {{pier, at(0.045)}, {pier, at(0.225)}}, stoneTint, look, seed, vertex);
+            }
+            belt(1.07, 0.22, 0.245);
+            loft(cell, {{scaled(plan, 0.93), at(0.245)}, {scaled(plan, 0.93), at(spring - 0.01)}}, stoneTint, look, seed, vertex);
+            belt(0.955, spring - 0.012, spring);
+        }
+        // Calotte : arc plus grand que le demi-cercle, donc légèrement brisé ; « en cinquième aigu » à Florence.
+        const double bend = tuscan ? 1.6 : 1.14, end = neck / wide, high = qSqrt(bend * bend - (bend - 1 + end) * (bend - 1 + end));
+        QList<Level> shell;
+        for (int k = 0; k <= 12; ++k) { const double a = std::asin(high / bend) * k / 12, s = bend * qCos(a) - (bend - 1); shell.append({scaled(plan, wide * s), at(spring + (crown - spring) * bend * qSin(a) / high)}); }
+        loft(cell, shell, roof, look, seed, vertex);
+        const qsizetype n = plan.first().size(), ribs = tuscan ? n : 16;
+        for (qsizetype k = 0; k < ribs; ++k)
+            for (qsizetype s = 0; s + 1 < shell.size(); ++s) {
+                const qsizetype i = k * n / ribs;
+                bar(cell, shell[s].rings.first()[i], shell[s].h, shell[s + 1].rings.first()[i], shell[s + 1].h, radius * unit * (tuscan ? 0.060 : 0.050) * (1 - 0.45 * double(s) / 12), radius * unit * 0.028, look.wall, 1.0, vertex);
+            }
+        // Lanterne, cône, boule et croix.
+        belt(neck * 1.25, crown - 0.005, crown + 0.02);
+        storey(neck * 0.78, crown + 0.02, 0.84, 8);
+        belt(neck * 1.0, 0.838, 0.855);
+        loft(cell, {{scaled(plan, neck * 0.80), at(0.855)}, {scaled(plan, neck * 0.42), at(0.895)}, {scaled(plan, neck * 0.10), at(0.945)}}, tuscan ? stoneTint : paint(look.roof), look, seed, vertex);
+        const quint8 gold[3] = {206, 160, 66};
+        const double ball = qMax(0.35, radius * unit * 0.045), mid = at(0.945) + ball * 0.8;
+        QList<Level> globe;
+        for (int k = 0; k <= 6; ++k) globe.append({scaled(plan, qMax(0.02, qSin(k * kPi / 6)) * ball / (radius * unit)), mid - ball * qCos(k * kPi / 6)});
+        Cover gilt = paint(gold);
+        gilt.smooth = true;
+        loft(cell, globe, gilt, look, seed, vertex);
+        const double arm = (top - mid - ball) * 0.32 / unit, low = mid + ball * 0.8, thin = qMax(0.18, ball * 0.22);
+        const Rings post = scaled(plan, thin / 2 / (radius * unit));
+        loft(cell, {{post, low}, {post, top}}, gilt, look, seed, vertex);
+        bar(cell, {c.x - arm, c.y}, low + (top - low) * 0.62 + 0.3, {c.x + arm, c.y}, low + (top - low) * 0.62 + 0.3, thin, thin * 0.2, gold, 1, vertex);
+    }
+
     /** @brief Coupole, ou bulbe si @p onion. */
     template <class Make>
     void domed(Cell& cell, const Rings& rings, double h, double rise, bool onion, Cover roof, const FacadeLook& look, quint8 seed, const Make& vertex) const {
@@ -989,6 +1170,77 @@ void addGlassPyramid(const TileId& id, double extent, QList<BuildingOutline>& li
 }
 
 /**
+ * @brief Marque comme parties les volumes d'un même édifice découpé par la carte : ceux qui flottent, et ceux qui les portent.
+ *
+ * @details Une partie ne reçoit pas de coupole ni de combles déduits : ils sont censés être dessinés par ses voisines.
+ */
+void markParts(QList<BuildingOutline>& list) {
+    for (qsizetype i = 0; i < list.size(); ++i) {
+        if (list[i].bottom < 0.5 || list[i].rings.isEmpty()) continue;
+        list[i].traits.part = true;
+        const RingPoint c = Builder::middleOf(list[i].rings.first());
+        for (BuildingOutline& o : list) if (o.bottom < 0.5 && !o.rings.isEmpty() && contains(o.rings.first(), c)) o.traits.part = true;
+    }
+}
+/**
+ * @brief Pose les grandes coupoles connues sur leur église.
+ *
+ * @details Les volumes ronds que la carte empile à cet endroit sont remplacés. Sans eux, le centre est ramené à la croisée de l'église. L'église redescend à la hauteur de sa nef si la carte lui
+ * donne celle de la croix. Rien n'est ajouté sans église dessous, ni sur un toit mesuré par LiDAR.
+ */
+void addDomes(const TileId& id, double extent, QList<BuildingOutline>& list) {
+    int count = 0;
+    const DomeSite* const sites = domeSites(count);
+    for (qsizetype i = list.size() - 1; i >= 0; --i) if (list[i].traits.added) list.removeAt(i);
+    for (int k = 0; k < count; ++k) {
+        const DomeSite& s = sites[k];
+        const double unit = metersPerPixel(id.z, s.lat * kDeg, 1) / extent, radius = s.radius / unit;
+        RingPoint c{(lonToTile(s.lon * kDeg, id.z) - id.x) * extent, (latToTile(s.lat * kDeg, id.z) - id.y) * extent};
+        if (c.x < 0 || c.y < 0 || c.x >= extent || c.y >= extent) continue;
+        // Volumes ronds déjà présents : tambour, calotte, lanterne.
+        double widest = 0;
+        const auto stacked = [&](const BuildingOutline& o, double& size) {
+            const QList<RingPoint>& r = o.rings.first();
+            const RingPoint m = Builder::middleOf(r);
+            size = qSqrt(qAbs(area2(r)) / 2 / kPi);
+            return qHypot(m.x - c.x, m.y - c.y) < 1.1 * radius && size < 1.35 * radius && o.top > 1.12 * s.nave;
+        };
+        RingPoint found = c;
+        for (const BuildingOutline& o : std::as_const(list)) { double size = 0; if (stacked(o, size) && size > widest && size > 0.5 * radius) { widest = size; found = Builder::middleOf(o.rings.first()); } }
+        const BuildingOutline* host = nullptr;
+        double most = 0;
+        for (const BuildingOutline& o : std::as_const(list)) { double size = 0; const double a = qAbs(area2(o.rings.first())) / 2; if (a > most && a > kPi * radius * radius * 0.8 && !stacked(o, size) && contains(o.rings.first(), found)) { most = a; host = &o; } }
+        if ((!host && widest <= 0) || (host && host->roof)) continue;
+        if (widest > 0) c = found;
+        else {
+            double reach = 0;
+            const RingPoint cross = Builder::crossing(host->rings, reach);
+            if (reach > 0.5 * radius && reach < 2 * radius && qHypot(cross.x - c.x, cross.y - c.y) * unit < 40) c = cross;
+        }
+        const QList<RingPoint> line = host ? host->rings.first() : QList<RingPoint>();
+        for (qsizetype i = list.size() - 1; i >= 0; --i) {
+            BuildingOutline& o = list[i];
+            double size = 0;
+            if (stacked(o, size)) { list.removeAt(i); continue; }
+            if (!contains(o.rings.first(), c)) continue;
+            o.traits.part = true;
+            if (o.bottom < 0.5 && (o.top > 1.12 * s.nave || o.top < 0.4 * s.nave)) { o.top = s.nave; o.uncertainty = 1; }
+            if (o.bottom < 0.5 && o.traits.form == RoofForm::Auto) { o.traits.form = RoofForm::Hip; o.traits.rise = 2.8f; }
+        }
+        BuildingOutline dome;
+        dome.rings = {Builder::domeRing(c, radius, s.kind == Landmark::Duomo, line)};
+        dome.bottom = s.nave - 1;
+        dome.top = s.top;
+        dome.uncertainty = 1;
+        dome.traits.landmark = s.kind;
+        dome.traits.form = RoofForm::Cupola;
+        dome.traits.part = dome.traits.added = true;
+        for (int q = 0; q < 3; ++q) { if (s.wall) dome.traits.color[q] = quint8(s.wall >> (16 - 8 * q)); if (s.roof) dome.traits.roofColor[q] = quint8(s.roof >> (16 - 8 * q)); }
+        list.append(dome);
+    }
+}
+
+/**
  * @brief Construit les bâtiments d'une couche de la tuile.
  *
  * @details Premier passage : noms des attributs, valeurs et étendue, qui peuvent suivre les éléments. Second passage : chaque
@@ -1050,6 +1302,8 @@ bool readLayer(const Pbf& layer, const TileId& id, const BuildingSchema& schema,
         builder.feature(rings, top, qBound(0.0, found[MinHeight], top - 0.5), found[Height] > 0 ? 1.0 : found[Floors] > 0 ? 2.0 : 10.0, traits, list);
     }
     addGlassPyramid(id, extent, list);
+    markParts(list);
+    addDomes(id, extent, list);
     for (const BuildingOutline& o : std::as_const(list)) builder.noteSides(o);
     for (const BuildingOutline& o : std::as_const(list)) builder.add(o, nullptr);
     return true;
@@ -1089,7 +1343,15 @@ Landmark landmarkOf(const QJsonObject& tags, double lat, double lon) {
     int year = 0;   // « 1163 », « 1163-03 », « C12 » : seule une année écrite en tête compte
     if (start.size() >= 4) { bool ok = false; const int y = start.left(4).toInt(&ok); if (ok) year = y; }
     const bool ancient = anyOf(civilization, {"roman", "greek"});
+    // En Toscane, une cathédrale est de marbre polychrome, romane ou gothique ; ailleurs en Italie, elle est plutôt Renaissance ou baroque.
+    const double north = lat / kDeg, east = lon / kDeg;
+    const bool christian = religion == QLatin1String("christian") || building == QLatin1String("cathedral") || building == QLatin1String("basilica") || building == QLatin1String("church");
+    const bool grand = building == QLatin1String("cathedral") || building == QLatin1String("basilica") || anyOf(names, {"basilica", "basilique", "duomo", "cathedral", "cattedrale"});
+    if (christian && grand && north > 42.9 && north < 44.2 && east > 10.0 && east < 12.1 && !anyOf(architecture, {"baroque", "neoclassic"})) return Landmark::Duomo;
     if (anyOf(architecture, {"gothic"})) return Landmark::Gothic;
+    if (christian && anyOf(architecture, {"baroque", "renaissance", "neoclassic", "neo-classic", "classicism", "rococo", "neo-renaissance", "neo-byzantine"})) return Landmark::Basilica;
+    if (christian && grand && north > 36 && north < 45.2 && east > 7 && east < 18.7 && architecture.isEmpty() && !(year >= 1140 && year < 1420)) return Landmark::Basilica;
+    if (christian && architecture.isEmpty() && (building == QLatin1String("basilica") || (grand && anyOf(names, {"basili"}))) && !(year >= 1140 && year < 1500)) return Landmark::Basilica;
     if (anyOf(architecture, {"islamic", "mughal", "ottoman", "moorish", "mudejar", "persian", "timurid"})) return Landmark::Islamic;
     if (anyOf(names, {"amphitheatr", "amphithéâtre", "anfiteatro", "colosseum", "colosseo", "colisée"}) && (ancient || !historic.isEmpty())) return Landmark::Arena;
     if (building == QLatin1String("amphitheatre") && !historic.isEmpty()) return Landmark::Arena;
@@ -1133,7 +1395,7 @@ RoofForm roofForm(const QString& shape) {
 bool namedLandmark(const QJsonObject& tags) {
     if (tag(tags, "name").isEmpty()) return false;
     const QString building = tag(tags, "building"), historic = tag(tags, "historic"), tourism = tag(tags, "tourism");
-    for (const char* v : {"cathedral", "church", "temple", "mosque", "synagogue", "castle", "palace", "pagoda", "shrine", "amphitheatre", "pyramid", "ruins"}) if (building == QLatin1String(v)) return true;
+    for (const char* v : {"cathedral", "basilica", "church", "temple", "mosque", "synagogue", "castle", "palace", "pagoda", "shrine", "amphitheatre", "pyramid", "ruins"}) if (building == QLatin1String(v)) return true;
     for (const char* v : {"monument", "castle", "cathedral", "fort", "city_gate", "palace", "manor", "ruins", "archaeological_site"}) if (historic == QLatin1String(v)) return true;
     return tourism == QLatin1String("museum") || tourism == QLatin1String("attraction") || tag(tags, "amenity") == QLatin1String("place_of_worship");
 }
@@ -1142,7 +1404,7 @@ BuildingTraits landmarkTraits(const QJsonObject& tags, double lat, double lon) {
     BuildingTraits t;
     t.landmark = landmarkOf(tags, lat, lon);
     const QString building = tag(tags, "building"), historic = tag(tags, "historic"), material = tag(tags, "building:material");
-    for (const char* v : {"cathedral", "church", "temple", "mosque", "synagogue", "pagoda", "shrine"}) if (building == QLatin1String(v)) t.use = BuildingUse::Religious;
+    for (const char* v : {"cathedral", "basilica", "church", "temple", "mosque", "synagogue", "pagoda", "shrine"}) if (building == QLatin1String(v)) t.use = BuildingUse::Religious;
     if (t.use == BuildingUse::Unknown && !building.isEmpty() && tag(tags, "amenity") == QLatin1String("place_of_worship")) t.use = BuildingUse::Religious;
     if (t.use == BuildingUse::Unknown && (building == QLatin1String("castle") || building == QLatin1String("palace") || (!building.isEmpty() && (historic == QLatin1String("monument") || historic == QLatin1String("castle"))))) t.use = BuildingUse::Monument;
     if (material == QLatin1String("stone") || material == QLatin1String("limestone")) t.wall = WallMaterial::Stone;
@@ -1463,24 +1725,28 @@ void mergeLandmarkBuildings(const BuildingMesh& base, const BuildingMesh& detail
     combined.extent = base.extent;
     combined.facades = base.facades;
     for (const BuildingOutline& shape : base.outlines) {
+        BuildingOutline kept = shape;
         bool replaced = false;
         if (!shape.rings.isEmpty() && !shape.rings.first().isEmpty()) {
             const QList<RingPoint>& ring = shape.rings.first();
             const double baseArea = qAbs(area2(ring)) / 2;
-            double groundPartsArea = 0;
+            double groundPartsArea = 0, lowest = 1e9;   // sommet de la plus basse partie
             for (const BuildingOutline& part : detailed.outlines) {
-                if (part.bottom > 0.1 || part.rings.isEmpty() || part.rings.first().isEmpty()) continue;
+                if (part.rings.isEmpty() || part.rings.first().isEmpty()) continue;
                 const QList<RingPoint>& partRing = part.rings.first();
                 RingPoint center;
                 for (const RingPoint& point : partRing) { center.x += point.x; center.y += point.y; }
                 center.x /= partRing.size();
                 center.y /= partRing.size();
-                if (contains(ring, center)) groundPartsArea += qAbs(area2(partRing)) / 2;
+                if (!contains(ring, center)) continue;
+                if (part.bottom <= 0.1) groundPartsArea += qAbs(area2(partRing)) / 2;
+                lowest = qMin(lowest, part.bottom > 0.1 ? part.bottom : part.top);
             }
-            replaced = baseArea > 0 && groundPartsArea >= baseArea * 0.6;
+            replaced = baseArea > 0 && groundPartsArea >= baseArea * 0.35;
+            // Le contour général porte la hauteur du point le plus haut : gardé, il cacherait ses propres parties.
+            if (!replaced && !shape.roof && lowest < 1e9) { kept.traits.part = true; if (lowest > 3) kept.top = qMin(kept.top, lowest); }
         }
         if (replaced && !shape.roof) continue;   // un toit mesuré par LiDAR vaut mieux que des boîtes
-        BuildingOutline kept = shape;
         dressFromZones(detailed.zones, kept);
         combined.outlines.append(kept);
     }
@@ -1493,6 +1759,7 @@ void mergeLandmarkBuildings(const BuildingMesh& base, const BuildingMesh& detail
         }
         if (!covered) combined.outlines.append(part);
     }
+    addDomes(base.id, base.extent, combined.outlines);
     rebuildBuildings(combined, {}, base.facades, out);
 }
 

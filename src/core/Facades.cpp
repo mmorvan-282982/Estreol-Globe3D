@@ -77,7 +77,8 @@ const FacadeModel& facadeModel(FacadeStyle style) {
         {"pierre classique", 3.4f, 4.6f}, {"bardeaux de bois", 3.0f, 2.9f}, {"brique américaine", 2.5f, 3.2f}, {"maison japonaise", 3.2f, 2.8f}, {"immeuble japonais", 3.4f, 2.9f}, {"commerce", 4.5f, 4.2f},
         {"gothique", 5.2f, 10.0f, 1.2f}, {"arcades romaines", 6.6f, 11.5f, 1.2f}, {"pagode", 3.4f, 5.0f, 1.2f}, {"colonnade antique", 4.2f, 12.0f, 1.2f}, {"arcs persans et ottomans", 5.0f, 9.0f, 1.2f},
         {"forteresse", 5.0f, 6.0f, 1.2f}, {"treillis de fer", 6.0f, 6.0f, 1.2f},
-        {"palais impérial", 4.6f, 7.0f, 1.2f}, {"palais classique", 5.2f, 8.0f, 1.2f}, {"ruine de pierre", 3.4f, 3.4f, 1.2f}, {"pyramide", 5.0f, 5.0f, 1.2f}, {"grès sculpté", 4.0f, 6.0f, 1.2f}};
+        {"palais impérial", 4.6f, 7.0f, 1.2f}, {"palais classique", 5.2f, 8.0f, 1.2f}, {"ruine de pierre", 3.4f, 3.4f, 1.2f}, {"pyramide", 5.0f, 5.0f, 1.2f}, {"grès sculpté", 4.0f, 6.0f, 1.2f},
+        {"basilique", 7.0f, 15.0f, 1.2f}, {"marbres de Toscane", 6.0f, 14.0f, 1.2f}};
     static_assert(sizeof kModels / sizeof kModels[0] == size_t(FacadeStyle::Count));
     return kModels[qMin(int(style), int(FacadeStyle::Count) - 1)];
 }
@@ -170,6 +171,7 @@ FacadeLook chooseFacade(const BuildingTraits& t, double lat, double lon, double 
     static const Tone kVermilion[] = {{{172, 58, 38}}, {{158, 50, 36}}, {{180, 70, 46}}};
     static const Tone kGold[] = {{{214, 166, 70}}, {{222, 178, 86}}};
     static const Tone kMarble[] = {{{232, 222, 202}}, {{226, 214, 190}}, {{236, 228, 212}}};
+    static const Tone kCarrara[] = {{{238, 232, 220}}, {{234, 228, 214}}};
     static const Tone kSand[] = {{{206, 178, 132}}, {{198, 170, 126}}}, kSandstone[] = {{{146, 134, 116}}, {{156, 138, 114}}, {{134, 128, 114}}};
     static const Tone kIron[] = {{{132, 104, 78}}, {{126, 98, 74}}};
     switch (style) {
@@ -184,6 +186,8 @@ FacadeLook chooseFacade(const BuildingTraits& t, double lat, double lon, double 
         case S::Ruin: if (heritageOf(lat, lon) == Heritage::Andes || land == Land::Britain || land == Land::Brittany) tint(out.wall, kGranite, seed, 10); else tint(out.wall, kLimestone, seed, 10); break;
         case S::Pyramid: tint(out.wall, kSand, seed, 10); break;
         case S::Khmer: tint(out.wall, kSandstone, seed, 10); break;
+        case S::Basilica: tint(out.wall, kTravertine, seed, 10); break;
+        case S::Duomo: tint(out.wall, kCarrara, seed, 10); break;
         case S::Haussmann: case S::Classical: case S::Church: if (land == Land::Brittany) tint(out.wall, kGranite, seed, 10); else tint(out.wall, kLutetian, seed, 10); break;
         case S::Stone: if (land == Land::Brittany || land == Land::Alps || land == Land::Britain) tint(out.wall, kGranite, seed, 10); else tint(out.wall, kLimestone, seed, 10); break;
         case S::Brick: case S::Brownstone: tint(out.wall, kRedBrick, seed, 10); break;
@@ -214,12 +218,15 @@ FacadeLook chooseFacade(const BuildingTraits& t, double lat, double lon, double 
     else tint(out.roof, kShingle, seed, 20);
     // Couverture propre à chaque architecture, si la carte n'en dit rien.
     if (t.roof == RoofMaterial::Unknown) {
+        static const Tone kLeadDome[] = {{{142, 154, 158}}, {{134, 148, 152}}}, kTerracotta[] = {{{184, 96, 66}}, {{176, 90, 62}}};
         static const Tone kLead[] = {{{120, 126, 130}}, {{110, 118, 122}}}, kGlazed[] = {{{104, 112, 104}}, {{96, 104, 100}}}, kDomes[] = {{{70, 150, 152}}, {{62, 140, 150}}}, kThatch[] = {{{168, 144, 96}}, {{152, 130, 88}}};
         const Heritage place = heritageOf(lat, lon);
         const auto walls = [&](double k) { for (int c = 0; c < 3; ++c) out.roof[c] = quint8(out.wall[c] * k); };
         switch (style) {
             case S::Gothic: tint(out.roof, kLead, seed, 20); break;
             case S::Palace: tint(out.roof, kSlate, seed, 20); break;
+            case S::Basilica: tint(out.roof, kLeadDome, seed, 20); break;
+            case S::Duomo: tint(out.roof, kTerracotta, seed, 20); break;
             case S::Pagoda: tint(out.roof, kSlate, seed, 20); break;
             case S::Imperial: tint(out.roof, kGlazed, seed, 20); break;
             case S::Islamic: if (place == Heritage::MiddleEast && lon > 44 * kDeg) tint(out.roof, kDomes, seed, 20); else if (place == Heritage::MiddleEast && lon > 24 * kDeg) tint(out.roof, kLead, seed, 20); else walls(1.0); break;
@@ -241,7 +248,12 @@ const LandmarkSite* knownLandmark(double latRad, double lonRad, double height, d
         {48.8049, 2.1204, 320, L::Palace, 1200}, {48.8550, 2.3125, 170, L::Palace, 900}, {48.8720, 2.3316, 70, L::Palace, 3000}, {48.8661, 2.3125, 110, L::Palace, 3000},   // Versailles, Invalides, Opéra Garnier, Grand Palais
         {48.8564, 2.3525, 60, L::Palace, 3000}, {48.8600, 2.3266, 80, L::Palace, 4000}, {48.8482, 2.3371, 60, L::Palace, 2000}, {48.4021, 2.7000, 160, L::Palace, 600},   // Hôtel de Ville, Orsay, Luxembourg, Fontainebleau
         {47.6161, 1.5170, 80, L::Palace, 800}, {51.5014, -0.1419, 80, L::Palace, 2000}, {48.1845, 16.3122, 110, L::Palace, 1500}, {59.9404, 30.3138, 120, L::Palace, 3000},   // Chambord, Buckingham, Schönbrunn, Ermitage
-        {40.4180, -3.7143, 100, L::Palace, 3000}, {41.0732, 14.3264, 140, L::Palace, 4000}, {41.9022, 12.4534, 110, L::Palace, 5000}, {51.5138, -0.0984, 70, L::Palace, 3000},   // Madrid, Caserte, Saint-Pierre de Rome, Saint-Paul de Londres
+        {40.4180, -3.7143, 100, L::Palace, 3000}, {41.0732, 14.3264, 140, L::Palace, 4000},   // Madrid, Caserte
+        {41.9022, 12.4534, 140, L::Basilica, 60}, {41.9022, 12.4573, 130, L::Temple, 300}, {51.5138, -0.0984, 80, L::Basilica, 100, 0xDEDCD4},   // Saint-Pierre de Rome, sa colonnade, Saint-Paul de Londres
+        {41.8976, 12.4984, 70, L::Basilica, 300}, {41.8859, 12.5057, 80, L::Basilica, 300}, {41.8587, 12.4768, 90, L::Basilica, 300}, {45.4346, 12.3397, 45, L::Basilica, 300}, {45.4306, 12.3347, 40, L::Basilica, 300},   // Sainte-Marie-Majeure, Latran, Saint-Paul-hors-les-Murs, Saint-Marc et la Salute à Venise
+        {48.8867, 2.3431, 55, L::Basilica, 300, 0xF0EEE8, 0xECEAE4}, {59.9341, 30.3062, 65, L::Basilica, 1000, 0, 0xD2A446}, {52.5191, 13.4010, 70, L::Basilica, 1000, 0, 0x6E9C8C}, {48.1983, 16.3719, 45, L::Basilica, 300, 0xECE8DE, 0x6E9C8C},   // Sacré-Coeur, Saint-Isaac, cathédrale de Berlin, Saint-Charles de Vienne
+        {47.5009, 19.0540, 55, L::Basilica, 1000}, {47.7990, 18.7364, 70, L::Basilica, 1000, 0, 0x6E9C8C}, {60.1704, 24.9522, 50, L::Basilica, 500, 0xF2F1EC, 0x5C8C78},   // Budapest, Esztergom, Helsinki
+        {43.7731, 11.2560, 110, L::Duomo, 60}, {43.3177, 11.3290, 70, L::Duomo, 60}, {43.7232, 10.3960, 140, L::Duomo, 60}, {43.7686, 11.2622, 60, L::Duomo, 300}, {43.7746, 11.2494, 60, L::Duomo, 300},   // Florence, Sienne, Pise, Santa Croce, Santa Maria Novella
         {38.8899, -77.0091, 120, L::Palace, 5000},   // Capitole
         {-13.1633, -72.5456, 380, L::Ruin, 0, 0x9A958A}, {-13.5098, -71.9817, 260, L::Ruin, 0, 0x9A958A},   // Machu Picchu, Sacsayhuamán
         {40.7497, 14.4869, 560, L::Ruin, 0, 0xB49A78}, {40.8060, 14.3482, 110, L::Ruin, 0, 0xB49A78},   // Pompéi, Herculanum
@@ -276,6 +288,20 @@ const LandmarkSite* knownLandmark(double latRad, double lonRad, double height, d
         if (north * north + east * east < s.radius * s.radius && area >= s.area && (height >= 6 || s.kind == L::Ruin || s.kind == L::Khmer || s.kind == L::Imperial || s.glass)) return &s;
     }
     return nullptr;
+}
+
+/**
+ * @details Saint-Pierre : nef de 46,2 m et 136,6 m en tout ; Florence : 114,5 m en tout, 54,9 m de diamètre, tambour jusqu'à 53,9 m (Wikipédia, National Geographic). Saint-Paul de
+ * Londres et le Capitole : de mémoire, à vérifier.
+ */
+const DomeSite* domeSites(int& count) {
+    static const DomeSite kDomes[] = {
+        {41.90222, 12.45333, 26.0, 46.2, 136.6, Landmark::Basilica, 0, 0},
+        {43.77313, 11.25694, 27.4, 42.0, 114.5, Landmark::Duomo, 0, 0},
+        {51.51380, -0.09835, 18.5, 33.0, 111.0, Landmark::Basilica, 0xDEDCD4, 0},
+        {38.88981, -77.00908, 15.5, 27.0, 88.0, Landmark::Basilica, 0xF0EFEA, 0xEEEDE8}};
+    count = int(sizeof kDomes / sizeof kDomes[0]);
+    return kDomes;
 }
 
 Heritage heritageOf(double latRad, double lonRad) {
