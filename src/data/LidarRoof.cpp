@@ -559,6 +559,7 @@ int raiseRoofs(BuildingMesh& mesh, const RoofSurvey& survey) {
     const double unit = metersPerPixel(mesh.id.z, tileLat(mesh.id.y + 0.5, mesh.id.z), 1) / mesh.extent;
     int raised = 0;
     for (BuildingOutline& o : mesh.outlines) {
+        if (o.traits.model) continue;   // un ouvrage ajouré a déjà sa forme
         Roofer r{o, unit};
         RoofShape roof;
         if (!r.collect(safe, mesh.extent) || !r.build(roof)) continue;

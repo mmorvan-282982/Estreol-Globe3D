@@ -687,7 +687,18 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
     gather({url(source.url), url(source.lidarUrl), url(source.groundUrl), landmarkQuery}, key.source,
            {0, raw ? 1024 : 0, raw ? 256 : 0, 0}, [this, key, source, generation = m_generation](const Answers& a) {
         m_queue.release(key);
-        if (a.failed) { fail(key, a.absent); return; }
+        if (a.failed) {
+            // Tuile absente : souvent la mer, sous un pont. Il est dessiné quand même.
+            const auto bridge = QSharedPointer<gf::BuildingMesh>::create();
+            if (a.absent && gf::decodeBuildings({}, key.id, source.schema, *bridge) && bridge->onlyModels) {
+                gf::TilePayload p;
+                p.key = key;
+                p.ok = true;
+                p.buildings = bridge;
+                deliver(std::move(p), generation);
+            } else fail(key, a.absent);
+            return;
+        }
         m_pool.start([this, key, source, a, generation] {
             gf::TilePayload p;
             p.key = key;

@@ -4,6 +4,7 @@
  */
 #include "AppConfig.h"
 #include "MainWindow.h"
+#include "data/OpenModels.h"
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDebug>
@@ -51,6 +52,8 @@ int main(int argc, char** argv) {
     QString error;
     if (!config.load(parser.isSet(settings) ? parser.value(settings) : data + QStringLiteral("worldwind.xml"), error))
         qWarning().noquote() << error << "; réglages par défaut";
+    QFile places(data + QStringLiteral("monuments.json"));   // avant toute tuile : place des monuments et des ponts ajourés
+    if (places.open(QIODevice::ReadOnly)) gf::placeModels(places.readAll());
     if (parser.isSet(offline)) config.offline = true;
     if (parser.isSet(reset)) QFile::remove(configPath());
     MainWindow window(path, config, parser.isSet(catalog));

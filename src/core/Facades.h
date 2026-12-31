@@ -35,6 +35,8 @@ struct BuildingTraits {
     quint8 roofColor[3] = {0, 0, 0};   ///< Couleur relevée du toit, noire si elle est inconnue
     bool glass = false;   ///< Volume entièrement vitré, comme la pyramide du Louvre
     bool added = false;   ///< Coupole ajoutée par le programme : une vraie, venue de la carte, la remplace
+    bool arch = false;   ///< Arc de triomphe : le volume est percé d'un passage
+    qint8 model = 0;   ///< Ouvrage ajouré de modelSites(), rang + 1 ; 0 pour un bâtiment ordinaire
     bool part = false;   ///< Partie d'un monument : elle ne reçoit que la forme de toit écrite dans la carte
 };
 

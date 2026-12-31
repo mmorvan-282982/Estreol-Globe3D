@@ -3,6 +3,7 @@
  * @brief Implémentation du moteur de rendu Vulkan.
  */
 #include "GlobeRenderer.h"
+#include "data/OpenModels.h"
 #include <QFile>
 #include <QProcess>
 #include <QStandardPaths>
@@ -170,7 +171,7 @@ bool GlobeRenderer::buildPipelines(VkPipeline* out, QString& error) {
         {"terrain.vert", "shadow.frag", TileKind, 1, {}, VK_COMPARE_OP_LESS, false},
         {"building.vert", "building.frag", BaseKind, 2, kScene, VK_COMPARE_OP_GREATER, false},
         {"building.vert", "building.frag", BaseKind, 2, kScene, VK_COMPARE_OP_GREATER, true},
-        {"building.vert", "shadow.frag", BaseKind, 2, {}, VK_COMPARE_OP_LESS, false},
+        {"building.vert", "building_shadow.frag", BaseKind, 2, {}, VK_COMPARE_OP_LESS, false},
         {"tree.vert", "tree.frag", PostKind, 3, kScene, VK_COMPARE_OP_GREATER, false},
         {"tree.vert", "tree.frag", PostKind, 3, kScene, VK_COMPARE_OP_GREATER, true},
         {"tree.vert", "tree_shadow.frag", PostKind, 3, {}, VK_COMPARE_OP_LESS, false},
@@ -284,7 +285,7 @@ bool GlobeRenderer::reloadShaders(QString& error) {
     if (!m_vk) return false;
     const QString glslc = QStandardPaths::findExecutable(QStringLiteral("glslc"));
     if (!glslc.isEmpty() && m_pipelines[0])
-        for (const char* name : {"terrain.vert", "terrain.frag", "building.vert", "building.frag", "shadow.frag", "tree.vert", "tree.frag", "tree_shadow.frag", "fullscreen.vert", "contact.frag", "light.frag", "haze.frag", "reflect.frag", "glow.frag", "composite.frag",
+        for (const char* name : {"terrain.vert", "terrain.frag", "building.vert", "building.frag", "building_shadow.frag", "shadow.frag", "tree.vert", "tree.frag", "tree_shadow.frag", "fullscreen.vert", "contact.frag", "light.frag", "haze.frag", "reflect.frag", "glow.frag", "composite.frag",
                                  "smooth.frag", "sharpen.frag", "temporal.frag", "transmittance.comp", "ocean_spectrum.comp", "ocean_fft.comp", "ocean_maps.comp"}) {
             const QString source = m_shaderDir + QStringLiteral("/") + QString::fromLatin1(name);
             if (!QFile::exists(source)) continue;
@@ -1848,6 +1849,8 @@ void GlobeRenderer::prepareOcean() {
  * @return faux s'il n'y a rien à dessiner
  */
 bool GlobeRenderer::pickBlock(const TileId& cell, bool ask, Block& block) {
+    Block spare = block;   // ouvrage ajouté par le programme dans une tuile sans bâtiment : une autre source peut en avoir
+    spare.count = 0;
     for (int s = 0; s < int(m_layers.size()); ++s) {
         const LayerDesc& l = m_layers[s];
         if (l.type != LayerType::Buildings || !l.active() || !l.area.intersects(cell)) continue;
@@ -1863,9 +1866,12 @@ bool GlobeRenderer::pickBlock(const TileId& cell, bool ask, Block& block) {
         block.count = it->mesh->first[i + 1] - block.first;
         if (block.count == 0) continue;
         it->lastUse = m_frame;
+        if (it->mesh->onlyModels) { if (spare.count == 0) spare = block; continue; }
         return true;
     }
-    return false;
+    if (spare.count == 0) return false;
+    block = spare;
+    return true;
 }
 
 /**
@@ -1874,11 +1880,12 @@ bool GlobeRenderer::pickBlock(const TileId& cell, bool ask, Block& block) {
  * @details Une cellule est retenue dès qu'une de ses tuiles de terrain atteint le niveau d'activation : les bâtiments
  * apparaissent donc près de la caméra et pas à l'horizon. Rien n'est dessiné là où le relief affiché est un modèle de surface,
  * qui contient déjà les bâtiments. Les cellules voisines déjà chargées sont ajoutées pour leurs ombres,
- * si elles sont hors champ.
+ * si elles sont hors champ. Un grand ouvrage se voit de bien plus loin que ses voisins, et un pont dépasse sa cellule : la sienne est retenue tant que la caméra en est assez proche.
  *
  * @param tiles tuiles de terrain visibles
+ * @param eye position de la caméra (m, ECEF)
  */
-void GlobeRenderer::collectBlocks(const QList<VisibleTile>& tiles) {
+void GlobeRenderer::collectBlocks(const QList<VisibleTile>& tiles, const Vec3d& eye) {
     m_blocks.clear();
     int level = 99;
     for (const LayerDesc& l : std::as_const(m_layers))
@@ -1894,6 +1901,17 @@ void GlobeRenderer::collectBlocks(const QList<VisibleTile>& tiles) {
         const Texture* relief = bestHeights(t.id, source);
         if (relief && (relief->baked & VegetationMesh::Roofs)) covered.insert(cell);
     }
+    if (settings.farMonuments)
+        for (const ModelSite& s : modelSites()) {
+            const double lat = s.lat * kDeg, lon = s.lon * kDeg;
+            if (length(toEcef({lat, lon, 0}) - eye) > modelReach(s)) continue;
+            const TileId c{kBuildingCell, int(lonToTile(lon, kBuildingCell)), int(latToTile(lat, kBuildingCell))};
+            if (known.contains(c)) continue;
+            known.insert(c);
+            TileId source;
+            const Texture* relief = bestHeights(c, source);
+            if (relief && (relief->baked & VegetationMesh::Roofs)) covered.insert(c); else cells.append(c);
+        }
     Block block;
     for (const TileId& c : std::as_const(cells))
         if (!covered.contains(c) && pickBlock(c, true, block)) m_blocks.append(block);
@@ -2719,7 +2737,7 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
         if ((m_layers[s].type == LayerType::Rivers || m_layers[s].type == LayerType::Roads) && m_layers[s].active())
             for (const auto& t : tiles) ask(s, t.id, 0);
     if (relief != m_lastRelief) { m_lastRelief = relief; ++m_reliefEpoch; }
-    collectBlocks(tiles);
+    collectBlocks(tiles, sp.cam.position);
     settleBlocks();
     collectPlants(tiles);
     std::stable_sort(m_wanted.begin(), m_wanted.end(),

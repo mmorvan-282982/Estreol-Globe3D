@@ -5,6 +5,7 @@
 #include "AerialScene.h"
 #include "Check.h"
 #include "data/LidarRoof.h"
+#include "data/OpenModels.h"
 #include "Headless.h"
 #include "VectorTileWriter.h"
 #include "render/FacadeModels.h"
@@ -334,7 +335,98 @@ static void monuments() {
         most = qMax(most, v[1].cell[0]);
         ++walls;
     }
+    // Creux : vu du dessus, le milieu est au niveau de l'arène et non du dernier étage.
+    float middle = 0;
+    for (const BuildingVertex& v : std::as_const(merged.vertices))
+        if (v.index == 0 && !v.look[0] && v.normal[2] == 127) middle = v.height;
+    CHECK(middle > 0 && middle < 3);
     CHECK(walls == 90 && qFabs(most - std::round(most)) < 0.01f && most > 75 && most < 90);
+}
+
+/** @brief Monuments et ponts ajourés : géométrie saine, passages vraiment ouverts, place, remplacement des volumes pleins. */
+static void openModels() {
+    using Triangle = const ModelVertex*;
+    // Triangles pleins coupés par un segment, hors treillis : zéro si le regard passe.
+    const auto hits = [](const QList<ModelVertex>& m, Vec3d a, Vec3d b) {
+        int n = 0;
+        const Vec3d d = b - a;
+        for (qsizetype i = 0; i + 2 < m.size(); i += 3) {
+            Triangle t = &m[i];
+            if (t->look[3] & LatticeFacade) continue;
+            const Vec3d p{t[0].x, t[0].y, t[0].h}, e1 = Vec3d{t[1].x, t[1].y, t[1].h} - p, e2 = Vec3d{t[2].x, t[2].y, t[2].h} - p, h = cross(d, e2);
+            const double det = dot(e1, h);
+            if (qAbs(det) < 1e-12) continue;
+            const Vec3d s = a - p, q = cross(s, e1);
+            const double u = dot(s, h) / det, v = dot(d, q) / det, w = dot(e2, q) / det;
+            n += u >= 0 && v >= 0 && u + v <= 1 && w >= 0 && w <= 1;
+        }
+        return n;
+    };
+    const auto find = [](const char* name) -> const ModelSite& { for (const ModelSite& s : modelSites()) if (QByteArray(s.name) == QByteArray(name)) return s; return modelSites().first(); };
+    for (const ModelSite& s : modelSites()) {
+        QList<ModelVertex> m;
+        s.build(m);
+        bool sane = !m.isEmpty() && m.size() % 3 == 0 && m.size() < 200000;
+        double top = 0;
+        for (const ModelVertex& v : m) {
+            const double n = v.nx * v.nx + v.ny * v.ny + v.nh * v.nh;
+            sane = sane && qIsFinite(v.x) && qIsFinite(v.y) && qIsFinite(v.h) && qIsFinite(double(v.cell[0])) && qIsFinite(double(v.cell[1])) && qAbs(n - 1) < 1e-6 && v.look[0] > 0 && v.h > -8.5;
+            sane = sane && qAbs(v.x) < s.width / 2 + 30 && qAbs(v.y) < s.length / 2 + 60;
+            top = qMax(top, v.h);
+        }
+        if (!sane || qAbs(top - s.top) > 0.03 * s.top + 1) say(QStringLiteral("%1 : %2 sommets, haut de %3 m").arg(QString::fromUtf8(s.name)).arg(int(m.size())).arg(top));
+        CHECK(sane && qAbs(top - s.top) <= 0.03 * s.top + 1);
+    }
+    // Arc de l'Étoile : on passe sous les deux voûtes, pas à travers les massifs ni l'attique.
+    QList<ModelVertex> arc, tower, gard;
+    find("Arc de triomphe de l'Étoile").build(arc);
+    CHECK(hits(arc, {0.1, -60, 2}, {0.1, 60, 2}) == 0 && hits(arc, {0.1, -60, 27}, {0.1, 60, 27}) == 0 && hits(arc, {-60, 0.1, 2}, {60, 0.1, 2}) == 0 && hits(arc, {-60, 0.1, 17}, {60, 0.1, 17}) == 0);
+    CHECK(hits(arc, {15, -60, 12}, {15, 60, 12}) >= 2 && hits(arc, {0.1, -60, 33}, {0.1, 60, 33}) >= 2 && hits(arc, {-60, 0.1, 24}, {60, 0.1, 24}) >= 2 && hits(arc, {15, 9, 100}, {15, 9, 10}) >= 1);
+    // Tour Eiffel : le vide sous les arcs, et rien de plein à travers un pilier hormis ses arêtes.
+    find("Tour Eiffel").build(tower);
+    CHECK(hits(tower, {0.3, -90, 20}, {0.3, 90, 20}) == 0 && hits(tower, {-90, 0.3, 30}, {90, 0.3, 30}) == 0 && hits(tower, {-50, -90, 9}, {-50, -20, 9}) == 0 && hits(tower, {0.7, 0.4, 330}, {0.7, 0.4, 200}) > 0);
+    find("Pont du Gard").build(gard);
+    CHECK(hits(gard, {-20, 8 - 142.35 / 12, 5}, {20, 8 - 142.35 / 12, 5}) == 0 && hits(gard, {-20, 0, 30}, {20, 0, 30}) == 0 && hits(gard, {-20, 0, 45}, {20, 0, 45}) == 0 && hits(gard, {-20, 0, 40.9}, {20, 0, 40.9}) > 0);
+
+    // Dans une tuile : la boîte de la carte laisse la place au modèle, le voisin reste ; refaire l'opération ne change rien.
+    const auto tileOf = [&](const ModelSite& s) { return TileId{15, int(lonToTile(s.lon * kDeg, 15)), int(latToTile(s.lat * kDeg, 15))}; };
+    const ModelSite& eiffel = find("Tour Eiffel");
+    const TileId id = tileOf(eiffel);
+    const double x = (lonToTile(eiffel.lon * kDeg, 15) - id.x) * 4096, y = (latToTile(eiffel.lat * kDeg, 15) - id.y) * 4096, one = 1 / metersPerPixel(15, eiffel.lat * kDeg, 4096);
+    VectorTileWriter w;
+    w.polygon({square(std::round(x - 62 * one), std::round(y - 62 * one), std::round(124 * one))}, {{"h", 324}});
+    w.polygon({square(std::round(x - 170 * one), std::round(y), std::round(20 * one))}, {{"h", 12}});
+    BuildingSchema schema;
+    schema.layer = "b"; schema.height = "h";
+    BuildingMesh m, again;
+    CHECK(decodeBuildings(w.tile("b"), id, schema, m) && m.outlines.size() == 2 && m.outlines[0].top == 12 && m.outlines[1].traits.model > 0 && !m.onlyModels);
+    mergeLandmarkBuildings(m, BuildingMesh(), again);
+    CHECK(again.outlines.size() == 2 && again.vertices.size() == m.vertices.size() && again.feet.size() == 2);
+    int open = 0;
+    for (const BuildingVertex& v : std::as_const(m.vertices)) open += v.index > 0.5f && (v.look[3] & LatticeFacade);
+    CHECK(open > 3000);
+    // Tuile vide sous un pont : il est là, et signalé comme seul ; ailleurs, rien n'est inventé.
+    CHECK(decodeBuildings({}, tileOf(find("Golden Gate")), schema, m) && m.outlines.size() == 1 && m.onlyModels && !m.vertices.isEmpty());
+    CHECK(decodeBuildings({}, {15, 100, 12000}, schema, m) && m.outlines.isEmpty() && !m.onlyModels);
+    // Le nord du modèle est au nord : le bout y > 0 du Golden Gate est plus près du pôle.
+    CHECK(decodeBuildings({}, tileOf(find("Golden Gate")), schema, m));
+    double north = -1e9, south = 1e9;
+    for (const BuildingVertex& v : std::as_const(m.vertices)) { const double p = double(v.pos[2]); north = qMax(north, p); south = qMin(south, p); }
+    CHECK(m.feet[0].lat[3] > m.feet[0].lat[0] && north > 780 && south < -780 && north - south < 2000);
+
+    // Arc quelconque de la BD TOPO : un volume percé.
+    const TileId place{15, 17020, 11360};
+    const double unit = 1 / metersPerPixel(15, tileLat(place.y + 0.5, 15), 4096);
+    VectorTileWriter a;
+    a.polygon({{{1000, 1000}, {std::round(1000 + 18 * unit), 1000}, {std::round(1000 + 18 * unit), std::round(1000 + 7 * unit)}, {1000, std::round(1000 + 7 * unit)}}}, {{"h", 17}, {"n", 0, "Arc de triomphe"}});
+    schema.nature = "n";
+    CHECK(decodeBuildings(a.tile("b"), place, schema, m) && m.outlines.size() == 1 && m.outlines[0].traits.arch && m.vertices.size() > 1000);
+
+    // Correction des places : une valeur absurde est refusée. Les places d'origine sont remises.
+    const double lat = find("Golden Gate").lat, lon = find("Golden Gate").lon, cap = find("Golden Gate").bearing;
+    CHECK(placeModels("{\"Golden Gate\": {\"cap\": -7}, \"Tour Eiffel\": {\"lat\": 400}, \"inconnu\": {\"lat\": 1}}") == 1 && find("Golden Gate").bearing == -7 && find("Tour Eiffel").lat < 49);
+    CHECK(placeModels("pas du JSON") == 0);
+    placeModels(QJsonDocument(QJsonObject{{QStringLiteral("Golden Gate"), QJsonObject{{QStringLiteral("lat"), lat}, {QStringLiteral("lon"), lon}, {QStringLiteral("cap"), cap}}}}).toJson());
 }
 
 /** @brief Teste la reconstruction des toits, sur des bâtiments dont la forme est connue. */
@@ -527,6 +619,7 @@ int main(int argc, char** argv) {
     decoding();
     osmLandmarks();
     monuments();
+    openModels();
     roofs();
     facades();
     if (args.size() < 2) return 2;
@@ -546,6 +639,7 @@ int main(int argc, char** argv) {
     layers[2].tileLevel = 14;
     r.setLayers(layers);
     r.settings.atmosphere = r.settings.stars = false;
+    r.settings.farMonuments = false;   // une image ne montre que ce que le test y met
     Camera cam;
     cam.lat = 48.85 * kDeg;
     cam.lon = 2.35 * kDeg;

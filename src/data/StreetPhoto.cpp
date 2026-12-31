@@ -58,7 +58,7 @@ QList<Wall> outerWalls(const BuildingMesh& mesh) {
     QList<Wall> out;
     for (int b = 0; b < int(mesh.outlines.size()); ++b) {
         const BuildingOutline& o = mesh.outlines[b];
-        if (o.rings.isEmpty() || o.bottom > 0) continue;   // un étage en surplomb n'a pas de pied visible
+        if (o.rings.isEmpty() || o.bottom > 0 || o.traits.model) continue;   // un étage en surplomb n'a pas de pied visible
         const QList<RingPoint>& r = o.rings.first();
         double px = 0, py = 0;
         const auto place = [&](const RingPoint& p, double& e, double& n) {

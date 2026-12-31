@@ -40,6 +40,7 @@ BLOCK(0, 6, std430) readonly buffer Photos { Photo photos[]; };
 #include "atmosphere.glsl"
 #include "shadow.glsl"
 #include "screen.glsl"
+#include "lattice.glsl"
 
 // Couleur de la photo aérienne à l'aplomb du pixel ; alpha vaut 0 s'il n'y en a pas.
 vec4 roofPhoto() {
@@ -152,8 +153,14 @@ Skin readWall(vec2 cell, vec3 eye, vec3 light, vec2 perMeter, vec2 gx, vec2 gy, 
 }
 
 void main() {
+    // 0. Treillis : le vide entre deux barres n'écrit rien, ni couleur ni profondeur. On voit donc la suite derrière, sans tri ni mélange.
+    bool open = (vLook.w & OPEN_FACADE) != 0u, plain = open || (vLook.w & PLAIN_FACADE) != 0u;
+    if (latticeGap(vCell, vLook, screenGrain(gl_FragCoord.xy, uTemporal == 1 ? fract(uJitter.x * 3.7 + uJitter.y * 5.3) : 0.0))) discard;
+
     // 1. Toit ou mur, selon l'orientation de la face.
     vec3 n = normalize(vNormal);
+    if (plain && dot(n, vRel) > 0.0) n = -n;   // une barre se voit des deux côtés
+    vec3 flat_ = n;
     // Un toit mesuré par LiDAR est signalé par -1 : même très pentu, il reste un toit.
     float roof = vFacade < -0.5 ? 1.0 : smoothstep(0.5, 0.9, dot(n, uUp));
 
@@ -173,7 +180,10 @@ void main() {
     vec3 mx = dFdx(vRel), my = dFdy(vRel);
     bool monument = vLook.x > uint(FIRST_LANDMARK);
     if (monument) DEPTH = 1.2;
-    if (vLook.x > 0u && roof < 0.5 && uWallTextures == 1) {
+    if (plain) {
+        // Peinture mate : une légère usure, qui suit la hauteur. Les barres d'un treillis sont un peu plus sombres que les grosses pièces.
+        albedo = vTint.rgb * (0.90 + 0.16 * smudge(vec2(vHeight * 0.35, vCell.x * 0.7))) * (open ? 0.70 : 0.76);
+    } else if (vLook.x > 0u && roof < 0.5 && uWallTextures == 1) {
         // Travées et étages par mètre, tirés des variations d'un pixel à l'autre.
         vec2 perMeter = vec2(length(vec2(gx.x, gy.x)) / max(length(vec2(dot(mx, side), dot(my, side))), 1e-5), length(vec2(gx.y, gy.y)) / max(length(vec2(dot(mx, rise), dot(my, rise))), 1e-5));
         perMeter = clamp(perMeter, vec2(0.02), vec2(1.0));
@@ -226,7 +236,7 @@ void main() {
 
     // 4. Lumière directe du Soleil, filtrée par l'atmosphère et coupée par les ombres portées.
     float mu = dot(uUp, uSunDir);       // sinus de la hauteur du Soleil
-    vec3 sun = sunTransmittance(uTransmittance, R_GROUND + max(vAltitude, 0.0) * 0.001, mu) * sunVisibility(normalize(vNormal)) * lit;
+    vec3 sun = sunTransmittance(uTransmittance, R_GROUND + max(vAltitude, 0.0) * 0.001, mu) * sunVisibility(flat_) * lit;
 
     // 5. Lumière bleue du ciel. Un mur en voit la moitié, et moins encore près du sol.
     float skyLevel = smoothstep(-0.12, 0.35, mu);

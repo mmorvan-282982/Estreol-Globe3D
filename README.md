@@ -4,18 +4,9 @@
 
 Globe terrestre 3D en C++17, Qt 6 et Vulkan 1.3, qui recombine relief et imagerie en temps réel.
 
-[Télécharger la dernière version Windows 64 bits](https://github.com/mmorvan-282982/Estreol-Globe3D/releases/latest/download/EstreolGlobe3D-Windows-x64.zip). L’archive inclut Qt et ses mentions de licence. Nécessite un pilote graphique Vulkan 1.3 et le [Microsoft Visual C++ 2015–2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-
 ![Vue actuelle de Paris rendue par Estreol Globe 3D](docs/estreol-globe3d-current.png)
 
 *Capture de la vue actuelle de l’application : Paris, bâtiments 3D, végétation et couches cartographiques.*
-
-### Monuments sous les yeux
-
-| Colisée de Rome | Cité interdite de Pékin |
-| --- | --- |
-| ![Colisée de Rome](docs/colisee.jpg) | ![Cité interdite de Pékin](docs/cite-interdite.jpg) |
-| Vue réelle du Colisée. [Photographie Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Colosseo_2020.jpg). | Vue aérienne historique de la Cité interdite depuis Coal Hill. [Photographie Wikimedia Commons](https://commons.wikimedia.org/wiki/File:The_Forbidden_City_-_View_from_Coal_Hill.jpg). |
 
 ## Compiler sous Windows
 
@@ -163,7 +154,7 @@ sous leur nom. Les distances sont des ordres de grandeur, pour une vue de 900 pi
 - Sans LiDAR ni photo de rue, ou si des arbres cachent le toit, un bâtiment reste un volume simple à toit plat. L'aspect des murs est décrit dans « Façades ».
   Une hauteur absente est estimée d'après les étages (3 m chacun), sinon fixée à 5 m.
 - OpenStreetMap ne sert que là où l'IGN n'a aucun bâtiment, par carré d'environ 800 m.
-- À courte portée, le carreau visé peut aussi être interrogé auprès d'Overpass : si un repère nommé y est trouvé, ses `building:part` OSM géoréférencés et munis d'une hauteur ou d'un nombre d'étages explicites affinent le volume. Sans ces données, le maillage de base reste affiché ; aucune hauteur spécifique ni forme de toit n'est inférée. Les plans et scans ouverts sans géoréférencement et format 3D vérifiables ne sont pas importés.
+- À courte portée, le carreau visé peut aussi être interrogé auprès d'Overpass : si un repère nommé y est trouvé, ses `building:part` OSM géoréférencés et munis d'une hauteur ou d'un nombre d'étages explicites affinent le volume. Sans ces données, le maillage de base reste affiché ; la forme du toit d'un monument est lue ou déduite, voir « Façades ». Les plans et scans ouverts sans géoréférencement et format 3D vérifiables ne sont pas importés.
 - Relief de surface : les bâtiments de la carte y sont remplacés par leurs volumes, voir « Végétation ».
 - Le relief fin est fondu dans le relief mondial en ligne. Là où le LiDAR HD n'est pas disponible, le relief mondial reste.
 
@@ -177,20 +168,52 @@ Chaque mur prend la meilleure source disponible :
 
 1. **Vraie photo**, à moins de 900 m, si le mur a été bien vu. Les rues viennent de Panoramax. Pour les lieux connus, Wikimedia Commons cherche plus largement et utilise, quand elles existent, les données structurées du point de vue et de son orientation ; le contour des toits est quand même recalé sur la carte avant de redresser la façade. Les photos trop incertaines sont écartées. La couleur d'un bâtiment
    photographié est étendue à ses autres murs.
-2. **Texture en relief**, partout ailleurs : 25 familles, dont 7 pour les monuments, voir plus bas (pierre de taille à balcons, brique, colombages, enduit à volets, béton, verre, bardage, édifice religieux, bardeaux de bois,
+2. **Texture en relief**, partout ailleurs : 32 familles, dont 14 pour les monuments, voir plus bas (pierre de taille à balcons, brique, colombages, enduit à volets, béton, verre, bardage, édifice religieux, bardeaux de bois,
    maison japonaise...). Le choix suit l'usage, les matériaux et la date de la BD TOPO en France, la couleur relevée dans OpenStreetMap, puis la région, l'emprise et la hauteur
    (`src/core/Facades.cpp`). Travées et étages s'ajustent à chaque mur ; un mur mitoyen reste sans fenêtre.
 
-**Monuments.** Sept familles ont leur relief propre, profond de 1,2 m au lieu de 0,45, et un couronnement au dernier étage : gothique, arcades romaines, pagode, colonnade antique, arcs persans et
-ottomans, forteresse, treillis de fer. L'architecture vient, dans l'ordre, des attributs OSM (`building:architecture`, `religion`, `historic:civilization`, `castle_type`, `start_date`...), puis d'une liste
-d'une soixantaine de lieux célèbres reconnus à leur position (`knownLandmark` dans `src/core/Facades.cpp`), qui marche avec toutes les sources et hors ligne. Les parties OSM d'un monument, qui ne portent
+**Monuments.** Quatorze familles ont leur relief propre, profond de 1,2 m au lieu de 0,45, et un couronnement au dernier étage : gothique, arcades romaines, pagode, colonnade antique, arcs persans et
+ottomans, forteresse, treillis de fer, palais impérial, palais classique, ruine, pyramide, grès sculpté khmer ou indien, basilique, marbres de Toscane. L'architecture vient, dans l'ordre, des attributs OSM (`building:architecture`, `religion`, `historic:civilization`, `castle_type`, `start_date`...), puis d'une liste
+d'une centaine de lieux célèbres reconnus à leur position (`knownLandmark` dans `src/core/Facades.cpp`), qui marche avec toutes les sources et hors ligne. Les parties OSM d'un monument, qui ne portent
 souvent qu'une hauteur, héritent de son aspect. Sur un mur courbe, les travées se suivent sans coupure d'un point du contour à l'autre.
+
+**Formes des monuments.** Un monument n'est plus une boîte : toits de tuiles débordants aux angles relevés et étages en retrait pour une pagode ou un palais impérial, combles d'ardoise pour un palais,
+murs épais sans toit et pignons pour des ruines, pyramides lisses, à degrés ou de verre, coupoles, bulbes, tours khmères, fronton d'un temple, profil courbe et ajouré d'une tour de fer. Si la carte donne
+`roof:shape`, `roof:height` ou `roof:colour`, ils l'emportent ; sinon la forme vient de l'architecture, et ce que veut dire « palais », « château » ou « temple » dépend de l'aire culturelle (`heritageOf`).
+Un toit mesuré par LiDAR est gardé, sauf pour une ruine ou une pyramide. Le tout s'applique à tout monument reconnu, pas à une liste de lieux.
+
+Une grande église reçoit une coupole complète à sa croisée, trouvée comme le point le plus loin des murs : tambour percé de baies, calotte à nervures, lanterne et croix. Saint-Pierre de Rome, Florence,
+Saint-Paul de Londres et le Capitole ont leurs cotes propres (`domeSites`) ; leur coupole remplace les volumes ronds de la carte, et la nef redescend à sa hauteur.
+
+![Basiliques](docs/monuments-basiliques.jpg)
+
+![Formes des monuments](docs/monuments-formes.jpg)
 
 ![Monuments, avant et après](docs/monuments-avant-apres.jpg)
 
 *Volumes inventés ; textures, travées et shader du moteur, affichés dans un navigateur avec un éclairage simplifié. Autres familles : `docs/monuments.jpg`.*
 
-- Les positions de la liste ont été écrites de mémoire : à vérifier. Les vrais détails d'un monument (rosace, statues, toits retroussés, dômes) ne sont pas modélisés.
+**Monuments et ponts ajourés.** Une carte décrit un volume plein : la tour Eiffel devenait une pyramide, l'Arc de triomphe un immeuble, et un pont n'existait pas. Quinze ouvrages sont maintenant construits en mètres
+d'après leurs cotes (`src/data/OpenModels.cpp`) et remplacent les volumes de la carte : tour Eiffel, tour de Tokyo, arcs de l'Étoile et du Carrousel, Grande Arche, porte de Brandebourg, Gateway Arch, Golden Gate, ponts de
+Brooklyn et du 25-Avril, Tower Bridge, Harbour Bridge de Sydney, viaduc de Millau, pont du Gard, pont Alexandre-III. S'y ajoutent, sans liste : tout bâtiment rectangulaire que la BD TOPO ou OSM nomme « arc de triomphe », percé d'un passage
+voûté ; tout amphithéâtre d'un seul tenant, creusé de gradins ; toute tour de fer d'un seul contour, à jour.
+
+- **Transparence** : le vide n'est pas une texture translucide, qu'il faudrait trier. `shaders/lattice.glsl` calcule la part de chaque pixel couverte par une barre et écarte les autres (`discard`), donc ce qui est derrière se voit
+  toujours correctement. Une barre plus fine qu'un pixel est tirée au sort selon cette part : de loin, un treillis s'éclaircit au lieu de se boucher ou de disparaître. Un cumul temporel (DLSS ou natif) lisse le grain qui reste.
+- **Ombres** : `building_shadow.frag` applique la même découpe aux cartes d'ombre ; la lumière passe entre les barres.
+- **Matières** : métal peint sans photo aérienne plaquée dessus, pierre appareillée en mètres qui se raccorde d'une face à l'autre et sous les voûtes, vitrages.
+- **De loin** : ces ouvrages restent dessinés quand leurs voisins ne le sont plus (réglage « Grands monuments et ponts visibles de loin »), et un pont est présent même si la tuile de bâtiments est vide ou absente, en mer.
+- **Place** : `data/monuments.json`, lu au démarrage, donne la latitude, la longitude et le cap de chacun (degrés, du nord vers l'est ; direction du pont, ou du passage sous un arc). S'il en manque, les valeurs du programme servent.
+
+Cotes : Wikipédia (Arc de Triomphe, tour Eiffel, Tower Bridge, pont de Brooklyn), Structurae (Millau, Sydney, pont du Gard, Golden Gate), goldengate.org. Le reste est estimé, et signalé « de mémoire, à vérifier » dans le code : arc du Carrousel,
+Grande Arche, tour de Tokyo, pont du 25-Avril, hauteurs du pont Alexandre-III, caps des ponts et des portes. Un cap faux de 1° décale de 11 m le bout d'un pont long de 1 300 m : à recaler sur la photo aérienne.
+Les sculptures de l'Étoile et les quadriges sont des volumes simplifiés. Les huit fermes du pont Alexandre-III en remplacent quinze, et les arches du pont du Gard sont égales.
+
+![Monuments et ponts ajourés, avant et après](docs/monuments-ajoures.jpg)
+
+*Géométrie et shaders du projet (`building.vert`, `building.frag`, `building_shadow.frag`), exécutés par un pilote OpenGL logiciel hors de l'application, sans atmosphère ni passes finales. Emprises d'origine simplifiées.*
+
+- Les positions de la liste ont été écrites de mémoire : à vérifier. Une forme déduite est plausible, pas relevée : coupole centrale, étages d'une pagode ou hauteur de murs en ruine peuvent différer de la réalité. Terrasses de Machu Picchu : ce sont celles du relief et de la photo aérienne.
 
 **Suréchantillonnage et lissage.** Les textures sont peintes à 768 points de côté, leur relief est lissé, puis elles sont réduites à 256. Les photos sont redressées avec 4 à 16 points par
 pixel, puis débruitées sans toucher aux arêtes. À l'écran, chaque pixel de façade est la moyenne de quatre points, où le regard et l'ombre traversent le relief : fenêtres en retrait,

@@ -4,18 +4,9 @@
 
 A 3D globe built with C++17, Qt 6 and Vulkan 1.3, combining terrain and imagery in real time.
 
-[Download the latest Windows x64 release](https://github.com/mmorvan-282982/Estreol-Globe3D/releases/latest/download/EstreolGlobe3D-Windows-x64.zip). The archive includes the Qt runtime and license texts. Requires a Vulkan 1.3-capable graphics driver and the [Microsoft Visual C++ 2015–2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-
 ![Current Estreol Globe 3D view of Paris](docs/estreol-globe3d-current.png)
 
 *Screenshot of the application's current rendered view over Paris, with 3D buildings, vegetation and map layers.*
-
-### Monuments in view
-
-| Colosseum, Rome | Forbidden City, Beijing |
-| --- | --- |
-| ![Colosseum, Rome](docs/colisee.jpg) | ![Forbidden City, Beijing](docs/cite-interdite.jpg) |
-| Real view of the Colosseum. [Wikimedia Commons photo](https://commons.wikimedia.org/wiki/File:Colosseo_2020.jpg). | Historical aerial view of the Forbidden City from Coal Hill. [Wikimedia Commons photo](https://commons.wikimedia.org/wiki/File:The_Forbidden_City_-_View_from_Coal_Hill.jpg). |
 
 ## Build on Windows
 
@@ -67,6 +58,7 @@ A semi-transparent panel over the 3D view; its opacity can be adjusted and is re
   - *Antialiasing*: reduces jagged edges.
   - *Contact shadows*: darkens wall bases, courtyards and narrow streets; fades out at roughly 2–5 km.
   - *Aerial imagery on roofs*: uses the ground image when it is at least zoom level 15. Walls keep an approximate tint.
+  - *Large monuments and bridges visible from afar*: the Eiffel Tower, Golden Gate and 13 other open structures are built from their real dimensions, with see-through lattices and matching shadows. Positions and bearings can be corrected in `data/monuments.json`; several bearings are estimates.
   - *Street photos on buildings*: see “Street photos”.
   - *Sharpening*: enhances existing detail across the image.
 - **Vegetation**: wind strength, proportion of trees drawn, and grass and crop draw distances.
@@ -144,7 +136,7 @@ These layers are useful only nearby: they are neither downloaded nor displayed b
 - **Actual roofs** (France): IGN LiDAR HD provides each roof shape. Noisy point clouds are smoothed into clean roof planes; planes are found, aligned with walls, then split along ridges and setbacks. Gables extend to the roof, domes and vaults get curved surfaces, and chimneys and branches are discarded (`src/data/LidarRoof.cpp`).
 - Without LiDAR or a street photo, or when trees hide a roof, a building remains a simple flat-roofed volume. Wall appearance is described under “Facades”. Missing height is estimated from floors (3 m each), or defaults to 5 m.
 - OpenStreetMap is used only where IGN has no building data, in tiles of roughly 800 m.
-- At close range, the tile under the camera target can also be queried through Overpass. If it contains a named landmark, georeferenced OSM `building:part` outlines with explicit heights or floor counts refine its volume. Otherwise the base mesh remains; no specific height or roof shape is inferred. Open plans and scans without verified georeferencing and a usable 3D format are not imported.
+- At close range, the tile under the camera target can also be queried through Overpass. If it contains a named landmark, georeferenced OSM `building:part` outlines with explicit heights or floor counts refine its volume. Otherwise the base mesh remains; landmark roof shapes are read from OSM or inferred from the architecture. Open plans and scans without verified georeferencing and a usable 3D format are not imported.
 - In the surface model, mapped buildings are replaced by their volumes; see “Vegetation”.
 - Fine terrain is blended into online global terrain. Where LiDAR HD is unavailable, global terrain remains.
 
@@ -157,7 +149,7 @@ These layers are useful only nearby: they are neither downloaded nor displayed b
 Each wall uses the best available source:
 
 1. **Real photo**, within 900 m, when the wall is clearly visible. Street imagery comes from Panoramax. For well-known places, Wikimedia Commons searches a wider area and uses structured camera viewpoint and direction metadata when available; rooflines are still matched to the map before rectifying a facade. Uncertain matches are rejected. A photographed building's color is extended to its other walls.
-2. **Relief texture**, everywhere else: 25 families, 7 of them for landmarks: Gothic, Roman arcades, pagoda, classical colonnade, Persian and Ottoman arches, fortress, iron lattice; chosen from OSM tags, then from a built-in list of famous sites written from memory, to be verified (dressed stone with balconies, brick, half-timbering, shuttered render, concrete, glass, cladding, religious buildings, wooden shingles, Japanese houses, and more). Selection uses use, materials and BD TOPO construction date in France, OpenStreetMap color, then region, footprint and height (`src/core/Facades.cpp`). Window bays and floors fit each wall; a shared wall has no windows.
+2. **Relief texture**, everywhere else: 32 families, 14 of them for landmarks (with matching roof shapes: eaves, domes, spires, mansards, pyramids, roofless ruins): Imperial, classical palace, ruin, pyramid, Khmer, basilica and Tuscan marble cathedral with full domes, Gothic, Roman arcades, pagoda, classical colonnade, Persian and Ottoman arches, fortress, iron lattice; chosen from OSM tags, then from a built-in list of famous sites written from memory, to be verified (dressed stone with balconies, brick, half-timbering, shuttered render, concrete, glass, cladding, religious buildings, wooden shingles, Japanese houses, and more). Selection uses use, materials and BD TOPO construction date in France, OpenStreetMap color, then region, footprint and height (`src/core/Facades.cpp`). Window bays and floors fit each wall; a shared wall has no windows.
 
 **Supersampling and smoothing.** Textures are painted at 768 pixels square, their relief is smoothed, then they are reduced to 256. Photos are rectified at 4–16 samples per pixel and denoised without blurring edges. On screen, each facade pixel averages four samples, with view rays and shadows passing through the relief: recessed windows, shutters, balconies and cornices have real depth without shimmering. Windows reflect the sky; some are lit at night.
 

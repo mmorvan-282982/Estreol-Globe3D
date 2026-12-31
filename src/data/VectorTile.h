@@ -40,7 +40,7 @@ struct BuildingVertex {
     quint8 tint[4] = {200, 190, 170, 0};   ///< Teinte du mur ou du toit, sRGB, puis tirage propre au bâtiment
 };
 /** @brief Options d'un mur. */
-enum FacadeFlag : quint8 { BlankFacade = 1, ShopFacade = 2, DoorFacade = 4, RoofFacade = 8, DrumFacade = 16 };   ///< Sans ouverture ; vitrines au rez-de-chaussée ; porte d'entrée ; couverture d'un monument, sur une pente ; tambour de coupole
+enum FacadeFlag : quint8 { BlankFacade = 1, ShopFacade = 2, DoorFacade = 4, RoofFacade = 8, DrumFacade = 16, LatticeFacade = 32, PlainFacade = 64 };   ///< Sans ouverture ; vitrines au rez-de-chaussée ; porte d'entrée ; couverture d'un monument, sur une pente ; tambour de coupole ; treillis découpé par lattice.glsl ; matière peinte sans texture ni photo
 
 /** @brief Points au sol d'un bâtiment, qui donnent l'altitude de sa base. */
 struct BuildingFoot {
@@ -105,6 +105,7 @@ struct BuildingMesh {
     double extent = 4096;   ///< Côté de la tuile, dans les unités des contours
     QList<BuildingOutline> outlines;   ///< Contours et hauteurs, dans le même ordre que @ref feet
     QList<LandmarkZone> zones;   ///< Monuments nommés, remplis par decodeOsmLandmarkParts() seulement
+    bool onlyModels = false;   ///< Vrai si la source n'a rien ici : la tuile ne contient que des ouvrages ajoutés par le programme
     QList<QByteArray> facades;   ///< Photos de façades redressées, RGBA, kFacadeSide × kFacadeSide pixels ; vides une fois transférées
 };
 

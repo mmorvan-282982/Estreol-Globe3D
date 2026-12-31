@@ -4,6 +4,7 @@
  */
 #include "VectorTile.h"
 #include "Mvt.h"
+#include "OpenModels.h"
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -126,6 +127,7 @@ struct Builder {
     }
     /** @brief Note les côtés d'un bâtiment. Un mur commun à deux bâtiments est mitoyen : la part qui dépasse n'a pas de fenêtre. */
     void noteSides(const BuildingOutline& o) {
+        if (o.traits.model) return;
         for (const QList<RingPoint>& r : o.rings)
             for (qsizetype i = 0, j = r.size() - 1; i < r.size(); j = i++) {
                 const quint64 key = sideKey(r[j], r[i]);
@@ -319,6 +321,7 @@ struct Builder {
         int storeys = 1;   ///< Wall : étages de la façade
         double y0 = 0, scale = 1, shift = 0;   ///< Wall : étage = shift + (hauteur - y0) / scale
         bool door = false;
+        int open = 0;   ///< Slope : dessin de treillis (Lattice), 0 pour une surface pleine
         int drum = 0;   ///< Wall : baies du tambour sur le tour ; -1 pour une par pan ; 0 pour un mur ordinaire
     };
     static Cover paint(const quint8 c[3], double k = 1) {
@@ -441,6 +444,7 @@ struct Builder {
                     skin.from = c.drum < 0 ? 0 : run.start / run.length * c.drum;
                 }
                 if (c.kind == Cover::Slope) { skin.look[0] = quint8(int(c.style) + 1); skin.look[1] = 250; skin.look[2] = 250; skin.look[3] = c.roofing ? RoofFacade : 0; }
+                if (c.open) { skin.look[1] = quint8(c.open); skin.look[2] = 56; skin.look[3] = LatticeFacade; }
                 const double bays = qMax(1.0, std::round(run.length * unit / double(model.bay)));
                 for (qsizetype k = 0; k + 1 < levels.size(); ++k) {
                     if (along[k + 1] - along[k] < 1e-6) continue;
@@ -511,6 +515,28 @@ struct Builder {
         Cover plain = paint(tint);
         plain.smooth = true;
         loft(cell, levels, plain, look, 0, vertex);
+    }
+
+    /**
+     * @brief Pose un modèle construit en mètres.
+     *
+     * @param c origine du modèle, en unités de la tuile
+     * @param side direction de son axe x, sur la tuile ; son axe y en est la perpendiculaire vers le nord quand x va vers l'est
+     * @param unit mètres par unité de la tuile, à la latitude du modèle
+     */
+    template <class Make>
+    static void pose(Cell& cell, const QList<ModelVertex>& model, const RingPoint& c, const RingPoint& side, double unit, const Make& vertex) {
+        const double ex = side.x, nx = -side.y, ey = -nx, ny = ex;   // axes x et y du modèle, en est et nord
+        cell.reserve(cell.size() + model.size());
+        for (const ModelVertex& m : model) {
+            const double east = m.x * ex + m.y * ey, north = m.x * nx + m.y * ny;
+            BuildingVertex v = vertex({c.x + east / unit, c.y - north / unit}, m.nx * ex + m.ny * ey, m.nx * nx + m.ny * ny, m.nh, m.h);
+            std::copy(m.cell, m.cell + 2, v.cell);
+            std::copy(m.look, m.look + 4, v.look);
+            std::copy(m.tint, m.tint + 3, v.tint);
+            v.tint[3] = 0;   // un grand ouvrage a partout la même nuance
+            cell.append(v);
+        }
     }
 
     /**
@@ -701,14 +727,54 @@ struct Builder {
             return vaulted(cell, rings, half, top - rise, rise, roof, look, seed, vertex);
         }
 
-        // --- Tour de fer d'un seul tenant : le profil s'affine en courbe.
+        // --- Amphithéâtre : une enceinte, des gradins qui descendent vers l'arène, et le ciel au-dessus.
+        if (style == S::Arena && form == RoofForm::Auto && !traits.part && bottom <= 0 && solid && area < 9 * half * half && half > 15 && area > 1500 && top > 6) {
+            shell(top);
+            const double crest = 0.94 * top, floor = 1.0;
+            QList<Level> bowl{{rings, top}, {scaled(rings, 0.965), top}, {scaled(rings, 0.965), crest}};
+            constexpr int kTiers = 5;
+            for (int k = 0; k < kTiers; ++k) {   // galerie, puis cinq volées de gradins séparées par un mur
+                const double s0 = 0.93 - 0.45 * k / kTiers, s1 = 0.93 - 0.45 * (k + 0.82) / kTiers, h0 = crest + (floor + 2.5 - crest) * (k + 0.25) / kTiers, h1 = crest + (floor + 2.5 - crest) * (k + 1.0) / kTiers;
+                bowl.append({scaled(rings, s0), h0});
+                bowl.append({scaled(rings, s1), h1});
+            }
+            const Rings pit = scaled(rings, 0.48);
+            bowl.append({pit, floor + 2.5});
+            bowl.append({pit, floor});
+            loft(cell, bowl, paint(look.wall, 0.92), look, seed, vertex);
+            const quint8 sand[3] = {198, 178, 140};
+            lid(cell, pit, floor, sand, 1, vertex);
+            return true;
+        }
+
+        // --- Arc de triomphe : le passage traverse les deux grands côtés.
+        if (traits.arch && solid && outer.size() == 4 && bottom <= 0 && !traits.part && half > 1 && top > 5) {
+            const RingPoint c = middleOf(outer);
+            const auto side = [&](int a, int b) { return qHypot(outer[b].x - outer[a].x, outer[b].y - outer[a].y) * unit; };
+            const double e0 = (side(0, 1) + side(2, 3)) / 2, e1 = (side(1, 2) + side(3, 0)) / 2;
+            const int k = e0 >= e1 ? 0 : 1;   // premier point d'un grand côté
+            const double wide = qMax(e0, e1), deep = qMin(e0, e1), dx = outer[k + 1].x - outer[k].x, dy = outer[k + 1].y - outer[k].y, l = qHypot(dx, dy);
+            if (wide < 60 && qAbs(area / (wide * deep) - 1) < 0.15) {
+                ArchPlan plan{wide, deep, top, qMin(0.34 * wide, 0.62 * top), qMin(0.62 * top, 0.62 * top)};
+                std::copy(look.wall, look.wall + 3, plan.tint);
+                QList<ModelVertex> body;
+                buildArch(body, plan);
+                pose(cell, body, c, {dx / l, dy / l}, unit, vertex);
+                return true;
+            }
+        }
+
+        // --- Tour de fer d'un seul tenant : le profil s'affine en courbe, et l'on voit à travers.
         if (style == S::Iron && !traits.part && bottom <= 0 && compact && top > 60) {
             const double profile[][2] = {{0, 1}, {0.06, 0.80}, {0.12, 0.64}, {0.175, 0.53}, {0.176, 0.57}, {0.195, 0.57}, {0.196, 0.50}, {0.27, 0.37}, {0.35, 0.285}, {0.351, 0.32}, {0.37, 0.32}, {0.371, 0.26}, {0.50, 0.175}, {0.65, 0.12}, {0.83, 0.085}, {0.831, 0.13}, {0.86, 0.13}, {0.861, 0.06}, {0.92, 0.04}, {1, 0.006}};
             QList<Level> levels{{rings, base}};
             for (const auto& p : profile) levels.append({scaled(rings, p[1]), top * p[0]});
             roof.roofing = false;
+            roof.open = int(Lattice::Cross);
             std::copy(look.wall, look.wall + 3, roof.tint);
             loft(cell, levels, roof, look, seed, vertex);
+            for (qsizetype i = 0; outer.size() <= 8 && i < outer.size(); ++i)   // arêtes pleines
+                for (qsizetype s = 0; s + 1 < levels.size(); ++s) bar(cell, levels[s].rings.first()[i], levels[s].h, levels[s + 1].rings.first()[i], levels[s + 1].h, 0.9, 0.4, look.wall, 1, vertex);
             return true;
         }
 
@@ -1021,8 +1087,14 @@ struct Builder {
             lat = tileLat(id.y + p.y / extent, id.z);
             lon = tileLon(id.x + p.x / extent, id.z);
         };
+        const ModelSite* const site = shape.traits.model > 0 && shape.traits.model <= modelSites().size() ? &modelSites()[shape.traits.model - 1] : nullptr;
+        const double turn = site ? site->bearing * kDeg : 0, metre = site ? 1 / (metersPerPixel(id.z, site->lat * kDeg, 1) / extent) : 1;   // unités par mètre
+        const RingPoint origin = site ? RingPoint{(lonToTile(site->lon * kDeg, id.z) - id.x) * extent, (latToTile(site->lat * kDeg, id.z) - id.y) * extent} : RingPoint{};
+        const RingPoint side_{qCos(turn), qSin(turn)};   // axe x du modèle, sur la tuile
         BuildingFoot foot;
-        for (int k = 0; k < BuildingFoot::kPoints; ++k) geo(outer[outer.size() * k / BuildingFoot::kPoints], foot.lat[k], foot.lon[k]);
+        for (int k = 0; k < BuildingFoot::kPoints; ++k)
+            if (site) { const double x = site->feet[k][0] * metre, y = site->feet[k][1] * metre; geo({origin.x + x * side_.x + y * side_.y, origin.y + x * side_.y - y * side_.x}, foot.lat[k], foot.lon[k]); }
+            else geo(outer[outer.size() * k / BuildingFoot::kPoints], foot.lat[k], foot.lon[k]);
         out.feet.append(foot);
         out.outlines.append(shape);
 
@@ -1033,12 +1105,12 @@ struct Builder {
         BuildingTraits traits = shape.traits;
         const double midLat = tileLat(id.y + cy, id.z), midLon = tileLon(id.x + cx, id.z), ground = qAbs(area2(outer)) / 2 * unit * unit;
         if (traits.use != BuildingUse::Home && traits.use != BuildingUse::Farm)
-            if (const LandmarkSite* site = knownLandmark(midLat, midLon, top, ground)) {
-                if (traits.landmark == Landmark::None || site->glass) traits.landmark = site->kind;
-                traits.glass = traits.glass || site->glass;
+            if (const LandmarkSite* known = knownLandmark(midLat, midLon, top, ground)) {
+                if (traits.landmark == Landmark::None || known->glass) traits.landmark = known->kind;
+                traits.glass = traits.glass || known->glass;
                 for (int k = 0; k < 3; ++k) {
-                    if (site->wall && traits.landmark == site->kind) traits.color[k] = quint8(site->wall >> (16 - 8 * k));
-                    if (site->roof && traits.landmark == site->kind) traits.roofColor[k] = quint8(site->roof >> (16 - 8 * k));
+                    if (known->wall && traits.landmark == known->kind) traits.color[k] = quint8(known->wall >> (16 - 8 * k));
+                    if (known->roof && traits.landmark == known->kind) traits.roofColor[k] = quint8(known->roof >> (16 - 8 * k));
                 }
             }
         if (traits.glass) { traits.color[0] = 205; traits.color[1] = 212; traits.color[2] = 216; }
@@ -1066,9 +1138,15 @@ struct Builder {
             return BuildingVertex{{float(q.x), float(q.y), float(q.z)},
                                   {qint8(qRound(east * 127)), qint8(qRound(north * 127)), qint8(qRound(up * 127)), 0}, float(height), index, {place(p.x), place(p.y)}, {0, 0, 0}, {0, 0}, {0, 0, 0, 0}, {look.roof[0], look.roof[1], look.roof[2], seed}};
         };
+        if (site) {
+            QList<ModelVertex> body;
+            site->build(body);
+            pose(cell, body, origin, side_, 1 / metre, vertex);
+            return;
+        }
         const double base = bottom > 0 ? bottom : -kFoundation;
         // Un toit mesuré l'emporte, sauf s'il ne peut pas être vrai : verre traversé par le laser, intérieur d'une ruine.
-        const bool shaped = isLandmark(look.style) || look.style == FacadeStyle::Church || traits.form != RoofForm::Auto, open = look.style == FacadeStyle::Ruin || look.style == FacadeStyle::Pyramid;
+        const bool shaped = isLandmark(look.style) || traits.arch || look.style == FacadeStyle::Church || traits.form != RoofForm::Auto, open = look.style == FacadeStyle::Ruin || look.style == FacadeStyle::Pyramid;
         if (shaped && (!shape.roof || open) && !(fix && !fix->photos.isEmpty()) && monument(cell, shape, traits, look, top, seed, midLat, midLon, vertex)) return;
         if (shape.roof) { measured(cell, shape, fix, base, look, seed, main, runs, vertex); return; }
         const QList<int> corners = fix && fix->gable >= 0 && rings.size() == 1 ? ringCorners(outer) : QList<int>();
@@ -1241,6 +1319,41 @@ void addDomes(const TileId& id, double extent, QList<BuildingOutline>& list) {
 }
 
 /**
+ * @brief Pose les monuments et les ponts ajourés dont le centre est dans la tuile, à la place des volumes pleins de la carte.
+ *
+ * @details Tout ce qui est centré dans l'emprise d'un monument est retiré. Sous un pont, seuls partent les volumes du pont lui-même : ceux qui flottent ou qui atteignent le tablier ; un bâtiment
+ * plus bas reste. Refaire l'opération sur une liste déjà traitée donne le même résultat.
+ */
+void addModels(const TileId& id, double extent, QList<BuildingOutline>& list) {
+    for (qsizetype i = list.size() - 1; i >= 0; --i) if (list[i].traits.model) list.removeAt(i);
+    const QList<ModelSite>& all = modelSites();
+    for (qsizetype k = 0; k < all.size(); ++k) {
+        const ModelSite& s = all[k];
+        const double unit = metersPerPixel(id.z, s.lat * kDeg, 1) / extent, turn = s.bearing * kDeg;
+        const RingPoint c{(lonToTile(s.lon * kDeg, id.z) - id.x) * extent, (latToTile(s.lat * kDeg, id.z) - id.y) * extent}, side{qCos(turn), qSin(turn)};
+        if (c.x < 0 || c.y < 0 || c.x >= extent || c.y >= extent) continue;
+        const auto place = [&](double x, double y) { return RingPoint{c.x + (x * side.x + y * side.y) / unit, c.y + (x * side.y - y * side.x) / unit}; };
+        const double w = s.width / 2, l = s.length / 2;
+        const QList<RingPoint> ring{place(-w, l), place(w, l), place(w, -l), place(-w, -l)};
+        for (qsizetype i = list.size() - 1; i >= 0; --i) {
+            const BuildingOutline& o = list[i];
+            if (o.rings.isEmpty() || o.rings.first().isEmpty()) continue;
+            if (contains(ring, Builder::middleOf(o.rings.first())) && (s.deck <= 0 || o.bottom > 3 || o.top > 0.9 * s.deck)) list.removeAt(i);
+        }
+        BuildingOutline o;
+        o.rings = {ring};
+        o.top = s.top;
+        o.uncertainty = 1;
+        o.traits.model = qint8(k + 1);
+        list.append(o);
+    }
+}
+/** @brief Vrai si une tuile ne contient que des ouvrages ajoutés. */
+bool onlyModels(const QList<BuildingOutline>& list) {
+    return !list.isEmpty() && std::all_of(list.begin(), list.end(), [](const BuildingOutline& o) { return o.traits.model != 0; });
+}
+
+/**
  * @brief Construit les bâtiments d'une couche de la tuile.
  *
  * @details Premier passage : noms des attributs, valeurs et étendue, qui peuvent suivre les éléments. Second passage : chaque
@@ -1299,11 +1412,13 @@ bool readLayer(const Pbf& layer, const TileId& id, const BuildingSchema& schema,
         traits.year = qint16(found[Year] >= 1000 && found[Year] <= 2100 ? found[Year] : 0);
         traits.floors = qint16(qBound(0.0, found[Floors], 200.0));
         readColor(words[Shade], traits.color);
+        traits.arch = words[Nature] == QByteArray("Arc de triomphe");
         builder.feature(rings, top, qBound(0.0, found[MinHeight], top - 0.5), found[Height] > 0 ? 1.0 : found[Floors] > 0 ? 2.0 : 10.0, traits, list);
     }
     addGlassPyramid(id, extent, list);
     markParts(list);
     addDomes(id, extent, list);
+    addModels(id, extent, list);
     for (const BuildingOutline& o : std::as_const(list)) builder.noteSides(o);
     for (const BuildingOutline& o : std::as_const(list)) builder.add(o, nullptr);
     return true;
@@ -1403,6 +1518,7 @@ bool namedLandmark(const QJsonObject& tags) {
 BuildingTraits landmarkTraits(const QJsonObject& tags, double lat, double lon) {
     BuildingTraits t;
     t.landmark = landmarkOf(tags, lat, lon);
+    t.arch = anyOf(tag(tags, "name") + QLatin1Char('|') + tag(tags, "name:en") + QLatin1Char('|') + tag(tags, "name:fr"), {"arc de triomphe", "triumphal arch", "arco trionfale", "arc de triomf", "arco di trionfo", "triumphbogen"});
     const QString building = tag(tags, "building"), historic = tag(tags, "historic"), material = tag(tags, "building:material");
     for (const char* v : {"cathedral", "basilica", "church", "temple", "mosque", "synagogue", "pagoda", "shrine"}) if (building == QLatin1String(v)) t.use = BuildingUse::Religious;
     if (t.use == BuildingUse::Unknown && !building.isEmpty() && tag(tags, "amenity") == QLatin1String("place_of_worship")) t.use = BuildingUse::Religious;
@@ -1461,6 +1577,7 @@ void dressFromZones(const QList<LandmarkZone>& zones, BuildingOutline& shape) {
     const BuildingTraits& from = best->traits;
     if (t.use == BuildingUse::Unknown) t.use = from.use;
     if (t.landmark == Landmark::None) t.landmark = from.landmark;
+    t.arch = t.arch || (from.arch && !t.part);
     if (t.wall == WallMaterial::Unknown) t.wall = from.wall;
     if (t.color[0] + t.color[1] + t.color[2] == 0) std::copy(from.color, from.color + 3, t.color);
 }
@@ -1587,6 +1704,13 @@ bool decodeBuildings(const QByteArray& bytes, const TileId& id, const BuildingSc
         if (wanted && !readLayer(layer, id, schema, out, cells)) return false;
     }
     if (t.bad) return false;
+    if (out.outlines.isEmpty()) {   // tuile vide, en pleine mer ou en pleine campagne : un pont peut quand même y passer
+        QList<BuildingOutline> list;
+        addModels(id, out.extent, list);
+        Builder builder{id, out.extent, out, cells};
+        for (const BuildingOutline& o : std::as_const(list)) builder.add(o, nullptr);
+    }
+    out.onlyModels = onlyModels(out.outlines);
     out.first.append(0);
     for (const Cell& c : std::as_const(cells)) {
         out.vertices.append(c);
@@ -1630,7 +1754,7 @@ bool decodeOsmLandmarkParts(const QByteArray& bytes, const TileId& id, BuildingM
         const QJsonObject tags = tagsOf(element);
         if (!namedLandmark(tags)) continue;
         const BuildingTraits traits = landmarkTraits(tags, lat, lon);
-        if (traits.use == BuildingUse::Unknown && traits.landmark == Landmark::None) continue;
+        if (traits.use == BuildingUse::Unknown && traits.landmark == Landmark::None && !traits.arch) continue;
         const QString type = element.value(QStringLiteral("type")).toString();
         if (type == QLatin1String("node")) { if (element.contains(QStringLiteral("lat"))) out.zones.append(LandmarkZone{{local(element)}, traits}); continue; }
         QList<QList<RingPoint>> lines;
@@ -1724,6 +1848,7 @@ void mergeLandmarkBuildings(const BuildingMesh& base, const BuildingMesh& detail
     combined.id = base.id;
     combined.extent = base.extent;
     combined.facades = base.facades;
+    combined.onlyModels = base.onlyModels && detailed.outlines.isEmpty();
     for (const BuildingOutline& shape : base.outlines) {
         BuildingOutline kept = shape;
         bool replaced = false;
@@ -1760,6 +1885,7 @@ void mergeLandmarkBuildings(const BuildingMesh& base, const BuildingMesh& detail
         if (!covered) combined.outlines.append(part);
     }
     addDomes(base.id, base.extent, combined.outlines);
+    addModels(base.id, base.extent, combined.outlines);
     rebuildBuildings(combined, {}, base.facades, out);
 }
 
@@ -1797,6 +1923,7 @@ void rebuildBuildings(const BuildingMesh& in, const QList<BuildingFix>& fixes, c
     const int side = 1 << (kBuildingCell - in.id.z);
     QList<Cell> cells(qsizetype(side) * side);
     Builder builder{in.id, in.extent, out, cells};
+    out.onlyModels = in.onlyModels;
     for (const BuildingOutline& o : in.outlines) builder.noteSides(o);
     for (int i = 0; i < int(in.outlines.size()); ++i) builder.add(in.outlines[i], known.contains(i) ? &fixes[known.value(i)] : nullptr);
     out.first.append(0);

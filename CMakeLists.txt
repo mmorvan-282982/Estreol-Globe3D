@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(EstreolGlobe3D VERSION 0.17.0 LANGUAGES C CXX)
+project(EstreolGlobe3D VERSION 0.20.0 LANGUAGES C CXX)
 
 option(GF_ENABLE_CUDA "Calcul du relief sur GPU NVIDIA si CUDA est installé" ON)
 option(GF_ENABLE_GDAL "Lire d'autres formats et projections si GDAL est installé" ON)
@@ -28,7 +28,7 @@ add_library(gf_engine STATIC
   src/core/Flora.cpp src/core/Crops.cpp src/core/Facades.cpp src/core/Quadtree.cpp
   src/capture/AviWriter.cpp
   src/data/Codecs.cpp src/data/Tiff.cpp src/data/HeightReply.cpp src/data/Raster.cpp src/data/LocalLayer.cpp src/data/WorldWindConfig.cpp
-  src/data/Mvt.cpp src/data/VectorTile.cpp src/data/Rivers.cpp src/data/Greenery.cpp src/data/Fields.cpp src/data/Vegetation.cpp
+  src/data/Mvt.cpp src/data/VectorTile.cpp src/data/OpenModels.cpp src/data/Rivers.cpp src/data/Greenery.cpp src/data/Fields.cpp src/data/Vegetation.cpp
   src/data/LidarRoof.cpp src/data/StreetPhoto.cpp
   src/compute/relief_cpu.c src/compute/ReliefProcessor.cpp
   src/render/Vk.cpp src/render/Upscaler.cpp src/render/TreeModels.cpp src/render/FacadeModels.cpp src/render/GlobeRenderer.cpp)

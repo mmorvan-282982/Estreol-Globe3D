@@ -189,6 +189,7 @@ int main(int argc, char** argv) {
         };
         const auto restart = [&] { for (int& a : asked) a = 0; r.setLayers(layers); };
         r.settings.atmosphere = r.settings.stars = false;
+        r.settings.farMonuments = false;   // une image ne montre que ce que le test y met
         r.settings.bestLayer = true;
         restart();
         CHECK(colour() == 'R' && r.stats.baseLayer == Fine);

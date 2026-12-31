@@ -140,6 +140,7 @@ struct RenderSettings {
     bool roofPhotos = true;      ///< Photo aérienne sur les toits
     bool bestLayer = true;       ///< À chaque endroit, la photo du sol la plus fine passe devant les autres
     bool facadePhotos = true;    ///< Photos de rue sur les murs
+    bool farMonuments = true;    ///< Tour Eiffel, grands ponts... dessinés de loin
     bool wallTextures = true;    ///< Façades en relief selon le type de bâtiment et le lieu
     float windStrength = 0.35f;  ///< Force du vent dans les arbres, de 0 (immobiles) à 1 (tempête)
     float treeDensity = 1.f;     ///< Part des arbres dessinés, de 0 à 1
@@ -775,8 +776,9 @@ private:
      * @brief Dresse la liste des bâtiments de l'image et demande ceux qui manquent.
      *
      * @param tiles tuiles de terrain visibles
+     * @param eye position de la caméra (m, ECEF)
      */
-    void collectBlocks(const QList<VisibleTile>& tiles);
+    void collectBlocks(const QList<VisibleTile>& tiles, const Vec3d& eye);
     /** @brief Pose les bâtiments sur le relief chargé, quelques-uns par image. */
     void settleBlocks();
     /**
