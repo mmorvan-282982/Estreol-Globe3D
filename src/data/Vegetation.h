@@ -16,6 +16,7 @@ struct VegetationSchema {
     QByteArray nature = "class";   ///< Attribut principal
     QByteArray detail = "subclass";   ///< Attribut secondaire, facultatif
     QByteArray buildings = "building";   ///< Couche des bâtiments : rien n'y pousse
+    QByteArray water = "water";   ///< Couche des surfaces en eau : rien n'y pousse non plus
 };
 /** @brief Peuplement dont l'essence a été relevée. Contours en fraction de la tuile, de 0 à 1, l'axe y vers le sud. */
 struct ForestStand { int essence = 0; QList<QList<RingPoint>> rings; };

@@ -7,7 +7,7 @@
 // Entrée  : N couches d'imagerie, le relief, et ses grandeurs dérivées (pentes, vue du ciel) calculées en amont par CUDA ou en C.
 // Sortie  : une luminance, sans limite haute. L'atmosphère et l'exposition viennent ensuite, dans composite.frag.
 //
-// Étapes  : 1. images  2. mer  3. analyses du relief  4. éclairage  5. lumières de la nuit
+// Étapes  : 1. images  2. mer, fleuves et lacs  3. analyses du relief  4. éclairage  5. lumières de la nuit
 layout(location = 0) in vec3 vRel;                           // position relative à la caméra (m)
 layout(location = 1) in vec3 vUp;                            // verticale du lieu
 layout(location = 2) in vec2 vUv;                            // place dans la tuile, de 0 à 1
@@ -21,6 +21,7 @@ BIND(0, 1) uniform sampler2D uTransmittance;       // lumière du Soleil restant
 #include "atmosphere.glsl"
 #include "shadow.glsl"
 #include "water.glsl"
+#include "river.glsl"
 
 // Teinte selon l'altitude : bleus sous la mer, puis vert, jaune, brun, gris et blanc.
 vec3 hypsometric(float h) {
@@ -56,12 +57,16 @@ void main() {
     vec3 albedo = vec3(0.03, 0.06, 0.12);
     vec3 night = vec3(0.0);
     // Toutes les fusions s'écrivent c = c * m + b : ce qui se trouve au-dessus de l'eau est cumulé à part.
-    vec3 overM = vec3(1.0), overB = vec3(0.0);
+    vec3 overM = vec3(1.0), overB = vec3(0.0), topM = vec3(1.0), topB = vec3(0.0);   // au-dessus de la mer ; au-dessus des eaux intérieures
+    vec4 fresh = vec4(0.0);             // courant, pont, distance à la rive
+    float freshRange = 0.0, freshShare = 0.0;
+    vec3 bare = albedo;                 // sol sous les eaux intérieures
     for (int i = 0; i < uLayerCount; ++i) {
         vec4 c = texture(uPool[int(uLayers[i].tile.x)], vec3(vUv * uLayers[i].uv.xy + uLayers[i].uv.zw, uLayers[i].tile.y), uMipBias);
         vec4 info = uLayers[i].info;
         float w = info.x * c.a;
         int mode = int(info.y + 0.5);
+        if (mode == 5) { fresh = c; freshRange = info.z; freshShare = info.x; continue; }   // fleuves et lacs : une carte, pas une image
         if (mode == 4) w *= 1.0 - smoothstep(info.z, info.w, dist);   // sous-bois, tant que les arbres sont dessinés
         else if (uHasElevation == 1) w *= step(info.z, h) * step(h, info.w);
         if (mode == 3) { night += c.rgb * w; continue; }
@@ -69,17 +74,34 @@ void main() {
         vec3 b = mode == 1 ? vec3(0.0) : w * c.rgb;
         if (i < uWaterSlot) albedo = albedo * m + b;
         else { overM *= m; overB = overB * m + b; }
+        if (i < uInlandSlot) bare = bare * m + b;
+        else { topM *= m; topB = topB * m + b; }
     }
 
     // 2. Mer : là où le relief local descend sous l'altitude 0.
     float water = 0.0;
     if (uWaterSlot >= 0 && uHasElevation == 1) water = clamp(-h / max(fwidth(h), 0.02), 0.0, 1.0) * uWaterOpacity;
 
+    // 2 bis. Fleuves, rivières et lacs. La rive est une distance, et non un masque : elle reste nette de près.
+    float inland = 0.0, shore = 0.0;
+    vec2 flow = vec2(0.0);
+    if (uInlandSlot >= 0 && freshRange > 0.0) {
+        shore = (fresh.a * 2.0 - 1.0) * freshRange;
+        float pixel = max(fwidth(shore), 0.02);
+        inland = clamp(shore / pixel + 0.5, 0.0, 1.0) * step(0.02, fresh.a) * (1.0 - smoothstep(0.3, 0.7, fresh.b)) * (1.0 - water) * freshShare;
+        flow = (fresh.rg * 2.0 - 1.0) * 2.0;   // m/s, comme RiverImage::kFastest
+        // Terre mouillée au bord.
+        float damp = (1.0 - smoothstep(0.0, 1.4, -shore)) * step(shore, 0.0) * (1.0 - smoothstep(0.5, 2.0, pixel)) * (1.0 - fresh.b) * freshShare;
+        albedo *= 1.0 - 0.45 * damp;
+    }
+
     // 3. Analyses issues du relief, au-dessus de l'eau comme du sol.
     if (uHasElevation == 1) {
         float slope = degrees(atan(length(derived.xy)));
         overM *= 1.0 - uHypsometry;
         overB = mix(overB, hypsometric(h), uHypsometry);
+        topM *= 1.0 - uHypsometry;
+        topB = mix(topB, hypsometric(h), uHypsometry);
         overM *= 1.0 - uSlopeOverlay * (1.0 - water);
         overB = mix(overB, slopeColor(slope), uSlopeOverlay * (1.0 - water));
         if (uContours > 0.0 && h > 0.0) {
@@ -90,6 +112,8 @@ void main() {
             line = max(line * 0.6 * (1.0 - smoothstep(0.15, 0.45, fw)), major * (1.0 - smoothstep(0.15, 0.45, fw * 0.2)));
             overM *= 1.0 - line * uContours;
             overB = mix(overB, vec3(0.10, 0.05, 0.02), line * uContours);
+            topM *= 1.0 - line * uContours;
+            topB = mix(topB, vec3(0.10, 0.05, 0.02), line * uContours);
         }
     }
 
@@ -98,7 +122,7 @@ void main() {
     vec3 n = normalize(up - east * grad.x - north * grad.y);
     float r = R_GROUND + max(h, 0.0) * 0.001;
     float mu = dot(up, uSunDir);
-    vec3 sun = sunTransmittance(uTransmittance, r, mu) * sunVisibility(water > 0.5 ? up : n);
+    vec3 sun = sunTransmittance(uTransmittance, r, mu) * sunVisibility(max(water, inland) > 0.5 ? up : n);
     float skyView = mix(1.0, derived.z, uSkyOcclusion);
     // Le ciel éclaire moins les creux, et presque plus après le coucher du Soleil.
     float skyLevel = smoothstep(-0.12, 0.35, mu);
@@ -110,6 +134,12 @@ void main() {
         vec3 sea = shadeWater(albedo, -h, up, east, north, view, dist, sun, sky, mu);
         vec3 above = overB * (sun * max(mu, 0.0) + sky) / PI;
         color = mix(color, sea * overM + above, water);
+    }
+
+    if (inland > 0.0) {
+        float fall = max(0.0, -dot(derived.xy, flow) / max(length(flow), 0.05));   // pente du lit dans le sens du courant
+        vec3 lake = shadeInland(bare, max(shore, 0.0), flow, fall, up, east, north, view, sun, sky, mu);
+        color = mix(color, lake * topM + topB * (sun * max(mu, 0.0) + sky) / PI, inland);
     }
 
     // 5. Lumières nocturnes, seulement du côté sombre.

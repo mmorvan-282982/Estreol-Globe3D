@@ -12,8 +12,8 @@ BLOCK(1, 0, std430) readonly buffer Draw {
     int uHasElevation;                  // 0 tant que le relief n'est pas chargé
     int uLayerCount;                    // nombre d'images
     int uWaterSlot;                     // nombre d'images dessinées sous l'eau, -1 sans eau
-    int uUnused;
-    vec4 uWaveOrigin[7];                // coin de la tuile (x, y) et côté, en tours de motif ; 3 par taille, puis rafales
+    int uInlandSlot;                    // nombre d'images dessinées sous les fleuves et les lacs, -1 sans eux
+    vec4 uWaveOrigin[8];                // coin de la tuile (x, y) et côté, en tours de motif ; 3 par taille, puis rafales et rides d'eau douce
     Layer uLayers[];
 };
 BIND(2, 0) uniform sampler2D uHeightTex;    // altitudes (m)

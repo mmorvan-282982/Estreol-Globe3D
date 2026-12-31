@@ -9,6 +9,7 @@
 #include "../compute/ReliefProcessor.h"
 #include "../core/Quadtree.h"
 #include "Upscaler.h"
+#include "../data/Rivers.h"
 #include "FacadeModels.h"
 #include "TreeModels.h"
 #include "Vk.h"
@@ -27,7 +28,8 @@ enum class LayerType {
     Water,       ///< Mer calculée par les shaders, à l'altitude 0
     Detail,      ///< Relief fin et régional, fondu dans le relief mondial par le chargeur
     Buildings,   ///< Bâtiments en volume
-    Vegetation   ///< Arbres et arbustes en volume
+    Vegetation,  ///< Arbres et arbustes en volume
+    Rivers       ///< Fleuves, rivières et lacs, drapés à l'altitude du sol
 };
 /**
  * @brief Indique une couche drapée sur le terrain, donc rangée dans l'ordre de dessin.
@@ -148,6 +150,7 @@ struct RenderStats {
     int facades = 0;   ///< Photos de façades en mémoire
     int trees = 0;   ///< Arbres dessinés
     int nearestSpecies = -1;   ///< Essence de l'arbre le plus proche du point visé, -1 si aucun
+    bool rivers = false;   ///< Vrai si un fleuve ou un lac est affiché
     int tufts = 0;   ///< Carrés d'herbe et de culture dessinés
     Crop crop = Crop::None;   ///< Culture du point visé
     bool cropDeclared = false;   ///< Vrai si cette culture vient d'un registre, faux si elle est estimée
@@ -477,8 +480,8 @@ private:
     /** @brief Données d'une tuile de terrain, celles de terrain_draw.glsl ; les images suivent. */
     struct TerrainDraw {
         float offset[3], skirt, heightUv[4];
-        qint32 hasElevation, layerCount, waterSlot, unused;
-        float waveOrigin[7][4];
+        qint32 hasElevation, layerCount, waterSlot, inlandSlot;
+        float waveOrigin[8][4];
     };
     /** @brief Image drapée sur une tuile. */
     struct LayerDraw { float tile[4], uv[4], info[4]; };

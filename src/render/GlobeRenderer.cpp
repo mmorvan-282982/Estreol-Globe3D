@@ -1623,6 +1623,8 @@ static void uvTransform(const TileId& tile, const TileId& src, float out[4]) {
     out[3] = float(tile.y * s - src.y);
 }
 
+/** @brief Côté (m) du motif de rides des eaux intérieures, repris de river.glsl. */
+static constexpr double kRipplePatch = 64.0;
 /** @brief Côtés nominaux (m) des trois océans simulés, repris de ocean_common.glsl. */
 static constexpr double kOceanPatch[3] = {1600.0, 173.0, 23.0};
 /** @brief Côté nominal (m) du motif des rafales. */
@@ -2409,7 +2411,7 @@ void GlobeRenderer::drawTile(const TileId& id, const Vec3d& origin, int water, d
     d.head.heightUv[0] = d.head.heightUv[1] = 1.f;
     if (e) uvTransform(id, src, d.head.heightUv);
     d.head.hasElevation = e ? 1 : 0;
-    d.head.waterSlot = -1;
+    d.head.waterSlot = d.head.inlandSlot = -1;
     if (!shadow) {
         int slot = -1;
         const QList<Drape> images = drapes(id, water, slot);
@@ -2432,12 +2434,37 @@ void GlobeRenderer::drawTile(const TileId& id, const Vec3d& origin, int water, d
             uvTransform(id, under.id, ground.uv);
         }
         d.head.waterSlot = slot;
-        if (slot >= 0) {
+        // Fleuves et lacs : juste au-dessus de la photo du sol. Une carte opaque posée par-dessus les cache comme elle la cache.
+        const Texture* fresh = nullptr;
+        TileId source;
+        int rivers = -1;
+        for (int s = 0; s < int(m_layers.size()) && !fresh; ++s) {
+            const LayerDesc& l = m_layers[s];
+            if (l.type != LayerType::Rivers || !l.active() || l.servedLevel(id) < 0) continue;
+            const Texture* t = best(s, id, l.servedLevel(id), source);
+            if (t && t->pool >= 0 && t->width > 4) { fresh = t; rivers = s; }
+        }
+        int photo = images.isEmpty() ? 0 : -1;
+        for (int i = 0, at = 0; i < int(images.size()); ++i) {
+            const LayerDesc& l = m_layers[images[i].layer];
+            ++at;
+            if (i == above) ++at;   // le sous-bois est compté avec sa photo
+            if (l.photo && l.blend == BlendMode::Normal) photo = qMax(photo, at);
+        }
+        if (fresh && photo >= 0 && d.head.layerCount < kMaxImagery) {
+            d.head.inlandSlot = photo;
+            LayerDraw& out = d.layers[d.head.layerCount++];
+            const double range = metersPerPixel(source.z, tileLat(source.y + 0.5, source.z), fresh->width) * RiverImage::kReach;
+            out = {{float(fresh->pool), float(fresh->slice), 0.f, 0.f}, {}, {m_layers[rivers].opacity, 5.f, float(range), 0.f}};
+            uvTransform(id, source, out.uv);
+            stats.rivers = true;
+        }
+        if (slot >= 0 || d.head.inlandSlot >= 0) {
             // Position de la tuile dans chaque motif, calculée en double : les vagues restent fixées au globe. Le nombre
             // de motifs autour de la Terre est entier, donc sans raccord au 180e méridien.
             const double span = qPow(2.0, -id.z);
-            for (int i = 0; i < 7; ++i) {
-                const double patch = i < 6 ? kOceanPatch[i % 3] * waveScale * (1 + i / 3) : kGustPatch;
+            for (int i = 0; i < 8; ++i) {
+                const double patch = i < 6 ? kOceanPatch[i % 3] * waveScale * (1 + i / 3) : i == 6 ? kGustPatch : kRipplePatch;
                 const double turns = qMax(1.0, std::floor(2 * kPi * kWgsA / patch + 0.5));
                 const double x = id.x * span * turns, y = id.y * span * turns;
                 put(d.head.waveOrigin[i], Vec3d{x - std::floor(x), y - std::floor(y), span * turns});
@@ -2625,6 +2652,10 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
         while ((needed.size() >> (2 * coarser)) > kBudget && coarser < 4) ++coarser;
         for (const auto& n : std::as_const(needed)) ask(n.source, n.id, coarser);
     }
+    // Eaux intérieures : au niveau de la tuile, sans dépasser celui de la source.
+    for (int s = 0; s < int(m_layers.size()); ++s)
+        if (m_layers[s].type == LayerType::Rivers && m_layers[s].active())
+            for (const auto& t : tiles) ask(s, t.id, 0);
     if (relief != m_lastRelief) { m_lastRelief = relief; ++m_reliefEpoch; }
     collectBlocks(tiles);
     settleBlocks();
@@ -2711,6 +2742,8 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
     F.waveBlend = float(octave - std::floor(octave));
     m_oceanDue = false;
     if (water >= 0) prepareOcean();
+    F.time = float(std::fmod(m_time, 3600.0));   // les rivières coulent même sans la mer
+    F.windAngle = float((270.0 - double(settings.windDirection)) * kDeg);
     F.columns = 0;
     F.atmosphere = settings.atmosphere;
     F.stars = settings.stars;

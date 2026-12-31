@@ -40,18 +40,33 @@ public:
             for (qsizetype i = 1; i < r.size(); ++i) move(r[i]);
             varint(geometry, 7 | (1 << 3));
         }
-        for (const Tag& t : tags) {
-            varint(pairs, quint64(m_count));
-            varint(pairs, quint64(m_count++));
-            field(m_attributes, 3, QByteArray(t.key));
-            QByteArray value(9, char((3 << 3) | 1));
-            std::memcpy(value.data() + 1, &t.value, 8);
-            if (t.text) { value = {}; field(value, 1, QByteArray(t.text)); }
-            field(m_attributes, 4, value);
-        }
+        attributes(pairs, tags);
         field(feature, 2, pairs);
         varint(feature, 3 << 3);
         varint(feature, 3);
+        field(feature, 4, geometry);
+        field(m_features, 2, feature);
+    }
+    /**
+     * @brief Ajoute une ligne brisée.
+     *
+     * @param points sommets
+     * @param tags attributs
+     */
+    void line(const QList<gf::RingPoint>& points, const QList<Tag>& tags) {
+        QByteArray geometry, pairs, feature;
+        int x = 0, y = 0;
+        for (qsizetype i = 0; i < points.size(); ++i) {
+            if (i < 2) varint(geometry, i ? 2 | (quint64(points.size() - 1) << 3) : 1 | (1 << 3));
+            varint(geometry, zigzag(int(points[i].x) - x));
+            varint(geometry, zigzag(int(points[i].y) - y));
+            x = int(points[i].x);
+            y = int(points[i].y);
+        }
+        attributes(pairs, tags);
+        field(feature, 2, pairs);
+        varint(feature, 3 << 3);
+        varint(feature, 2);
         field(feature, 4, geometry);
         field(m_features, 2, feature);
     }
@@ -74,6 +89,18 @@ public:
     }
 
 private:
+    /** @brief Écrit les attributs d'un élément et leurs couples d'indices. */
+    void attributes(QByteArray& pairs, const QList<Tag>& tags) {
+        for (const Tag& t : tags) {
+            varint(pairs, quint64(m_count));
+            varint(pairs, quint64(m_count++));
+            field(m_attributes, 3, QByteArray(t.key));
+            QByteArray value(9, char((3 << 3) | 1));
+            std::memcpy(value.data() + 1, &t.value, 8);
+            if (t.text) { value = {}; field(value, 1, QByteArray(t.text)); }
+            field(m_attributes, 4, value);
+        }
+    }
     static quint64 zigzag(int v) { return v < 0 ? quint64(-qint64(v)) * 2 - 1 : quint64(v) * 2; }   ///< Entier signé vers non signé
     /**
      * @brief Écrit un entier de longueur variable.

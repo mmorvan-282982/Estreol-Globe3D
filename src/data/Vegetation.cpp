@@ -5,6 +5,7 @@
 #include "Vegetation.h"
 #include "Mvt.h"
 #include "Outline.h"
+#include "Rivers.h"
 #include <QtEndian>
 #include <algorithm>
 #include <utility>
@@ -350,10 +351,14 @@ bool plantTile(const QByteArray& bytes, const TileId& id, const VegetationSchema
         paintCover(greenery, woods, built, view, out);
     }
 
+    const QByteArray wet = waterMask(tile, schema.water, plain);
+    const auto drowned = [&](double x, double y) { return !wet.isEmpty() && wet.at(qsizetype(qBound(0, int(y * plain), plain - 1)) * plain + qBound(0, int(x * plain), plain - 1)); };
+
     struct Ranked { quint32 rank; TreeSpot spot; };
     QList<Ranked> all;
     const quint32 origin = scramble(quint32(id.x) * 73856093u ^ quint32(id.y) * 19349663u ^ quint32(id.z));
     const auto plant = [&](double x, double y, Habitat habitat, float tall, quint32 seed, double turn, const Crown* crown) {
+        if (drowned(x, y) && habitat != Habitat::Mangrove) return;
         const Vec3d p = toEcef({tileLat(id.y + y, id.z), tileLon(id.x + x, id.z), 0}) - out.center;
         TreeSpot s = {{float(p.x), float(p.y), float(p.z)}, {quint16(x * 65535), quint16(y * 65535)}, tall, habitat, 0, quint16(scramble(seed ^ 0x5bd1u)), float(turn), 0, {128, 128, 128}, 0};
         if (!essences.isEmpty() && habitat != Habitat::Hedge && habitat != Habitat::Lone && !inRows(habitat))
@@ -429,6 +434,7 @@ bool plantTile(const QByteArray& bytes, const TileId& id, const VegetationSchema
                     const qsizetype at = qsizetype(qint64(y) * g / plain) * g + qsizetype(qint64(x) * g / plain);
                     blocked = greenery.verdicts[at] == Greenery::Yes && greenery.owner[at] > 0;
                 }
+                blocked |= !wet.isEmpty() && wet.at(i);
                 if (v == kBuilt) town.data()[i] = char(255);
                 if (blocked) use[i] = quint8(GroundUse::Blocked);
             }

@@ -84,6 +84,7 @@
       "vectorLayer": "zone_de_vegetation",
       "natureField": "nature",
       "buildingLayer": "batiment",
+      "waterLayer": "surface_hydrographique",
       "bounds": [-5.3, 41.3, 9.7, 51.2],
       "attribution": "IGN, BD TOPO, BD Forêt, BD ORTHO, RPG et MNH LiDAR HD, Licence Ouverte Etalab 2.0",
       "cropsUrl": "https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=RPG.LATEST:parcelles_graphiques&OUTPUTFORMAT=application/json&SRSNAME=EPSG:3857&COUNT=2000&BBOX={bbox},EPSG:3857"
@@ -105,6 +106,7 @@
       "natureField": "class",
       "detailField": "subclass",
       "buildingLayer": "building",
+      "waterLayer": "water",
       "bounds": [3.3, 50.7, 7.3, 53.6],
       "attribution": "Végétation : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap ; AHN et BRP (CC0), photos Beeldmateriaal.nl, PDOK"
     },
@@ -121,6 +123,7 @@
       "natureField": "class",
       "detailField": "subclass",
       "buildingLayer": "building",
+      "waterLayer": "water",
       "bounds": [5.9, 45.8, 10.5, 47.85],
       "attribution": "Végétation : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap ; © swisstopo"
     },
@@ -137,6 +140,7 @@
       "natureField": "class",
       "detailField": "subclass",
       "buildingLayer": "building",
+      "waterLayer": "water",
       "bounds": [9.5, 46.3, 17.2, 49.1],
       "attribution": "Végétation : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap ; basemap.at, CC BY 4.0"
     },
@@ -153,6 +157,7 @@
       "natureField": "class",
       "detailField": "subclass",
       "buildingLayer": "building",
+      "waterLayer": "water",
       "bounds": [-9.4, 35.9, 4.4, 43.9],
       "attribution": "Végétation : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap ; PNOA, CC BY 4.0 scne.es"
     },
@@ -169,6 +174,7 @@
       "natureField": "class",
       "detailField": "subclass",
       "buildingLayer": "building",
+      "waterLayer": "water",
       "bounds": [-125.0, 24.4, -66.9, 49.4],
       "attribution": "Végétation : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap ; USDA NAIP, USGS The National Map"
     },
@@ -185,6 +191,7 @@
       "natureField": "class",
       "detailField": "subclass",
       "buildingLayer": "building",
+      "waterLayer": "water",
       "bounds": [122.9, 24.0, 146.0, 45.6],
       "attribution": "Végétation : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap ; photos de l'Autorité d'information géospatiale du Japon (GSI)"
     },
@@ -199,7 +206,16 @@
       "natureField": "class",
       "detailField": "subclass",
       "buildingLayer": "building",
+      "waterLayer": "water",
       "attribution": "Végétation : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap"
+    },
+    {
+      "name": "Fleuves, rivières et lacs (monde)",
+      "type": "rivers",
+      "tileJson": "https://tiles.openfreemap.org/planet",
+      "minLevel": 7,
+      "maxLevel": 14,
+      "attribution": "Eaux : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap"
     },
     {
       "name": "Relief fin LiDAR HD, sol nu (France)",

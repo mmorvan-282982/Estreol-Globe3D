@@ -4,6 +4,7 @@
  */
 #include "TileFetcher.h"
 #include "data/LidarRoof.h"
+#include "data/Rivers.h"
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -176,6 +177,14 @@ void TileFetcher::start(const gf::TileKey& key) {
                 deliver(std::move(p), generation);
                 return;
             }
+            if (source.desc.type == gf::LayerType::Rivers) {   // tuile vectorielle, dessinée ici
+                gf::RiverImage water;
+                p.ok = gf::paintRivers(bytes, key.id, {}, water);
+                p.width = p.height = water.side;
+                p.rgba = std::move(water.rgba);
+                deliver(std::move(p), generation);
+                return;
+            }
             const QImage image = QImage::fromData(bytes).convertToFormat(QImage::Format_RGBA8888);
             QByteArray rgba;
             if (!image.isNull()) rgba = QByteArray(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());
@@ -224,7 +233,7 @@ QString TileFetcher::tileUrl(const QString& pattern, const gf::TileId& id) {
  */
 QNetworkReply* TileFetcher::get(const QString& url, bool fresh) {
     QNetworkRequest request{QUrl(url)};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.15 (open source, Qt)"));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.16 (open source, Qt)"));
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
                          m_offline ? QNetworkRequest::AlwaysCache : fresh ? QNetworkRequest::PreferNetwork : QNetworkRequest::PreferCache);
     request.setTransferTimeout(m_timeout);

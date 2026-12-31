@@ -205,7 +205,8 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         const bool detail = o.value(QStringLiteral("type")).toString() == QLatin1String("detail");
         const bool buildings = o.value(QStringLiteral("type")).toString() == QLatin1String("buildings");
         const bool plants = o.value(QStringLiteral("type")).toString() == QLatin1String("vegetation");
-        s.desc.type = plants ? gf::LayerType::Vegetation : relief ? gf::LayerType::Elevation : detail ? gf::LayerType::Detail
+        const bool rivers = o.value(QStringLiteral("type")).toString() == QLatin1String("rivers");
+        s.desc.type = rivers ? gf::LayerType::Rivers : plants ? gf::LayerType::Vegetation : relief ? gf::LayerType::Elevation : detail ? gf::LayerType::Detail
                     : buildings ? gf::LayerType::Buildings : gf::LayerType::Imagery;
         s.surface = o.value(QStringLiteral("surface")).toBool(false);
         s.groundUrl = o.value(QStringLiteral("groundUrl")).toString();
@@ -223,6 +224,7 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         s.desc.resolution = float(qBound(0.0, o.value(QStringLiteral("resolution")).toDouble(0), 100000.0));
         s.blackIsTransparent = o.value(QStringLiteral("blackIsTransparent")).toBool(false);
         s.whiteIsTransparent = o.value(QStringLiteral("whiteIsTransparent")).toBool(false);
+        if (rivers) s.tileJson = o.value(QStringLiteral("tileJson")).toString();
         if (plants) {
             const auto name = [&o](const QString& key) { return o.value(key).toString().toUtf8(); };
             s.tileJson = o.value(QStringLiteral("tileJson")).toString();
@@ -231,6 +233,7 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
             s.plants.nature = name(QStringLiteral("natureField"));
             s.plants.detail = name(QStringLiteral("detailField"));
             s.plants.buildings = name(QStringLiteral("buildingLayer"));
+            s.plants.water = name(QStringLiteral("waterLayer"));
             s.canopyUrl = o.value(QStringLiteral("canopyUrl")).toString();
             s.infraredUrl = o.value(QStringLiteral("infraredUrl")).toString();
             s.colorUrl = o.value(QStringLiteral("colorUrl")).toString();
@@ -282,7 +285,7 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
             warnings << QStringLiteral("« %1 » : ni « url » ni « files »").arg(s.desc.name);
             continue;
         }
-        if (detail || buildings || plants) {
+        if (detail || buildings || plants || rivers) {
             out.push_back(s);
             continue;
         }
