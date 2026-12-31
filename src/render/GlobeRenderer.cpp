@@ -587,6 +587,7 @@ void GlobeRenderer::setLayers(QList<LayerDesc> layers) {
     m_order.clear();
     m_blocks.clear();
     m_plots.clear();
+    m_covers.clear();
     m_forestKey.clear();
     ++m_reliefEpoch;
     for (int i = 0; i < int(m_layers.size()); ++i) {
@@ -807,6 +808,11 @@ void GlobeRenderer::upload(TilePayload& p) {
         t.grownEpoch = QList<quint64>(chunks, 0);
         t.grownGround = QList<float>(chunks, 0.f);
         t.bytes = p.plants->spots.size() * qsizetype(sizeof(TreeSpot) + sizeof(GrownTree));
+        constexpr int side = VegetationMesh::kCover;
+        if (p.plants->cover.size() == qsizetype(side) * side * 4) {   // sans place sur la carte, la photo reste simplement telle quelle
+            t.pool = takeSlice(side, side, t.slice);
+            if (t.pool >= 0) fillImage(m_pools[t.pool].tex, t.slice, p.plants->cover.constData(), VkDeviceSize(side) * side * 4);
+        }
         t.ready = true;
         t.failed = false;
         return;
@@ -826,7 +832,7 @@ void GlobeRenderer::upload(TilePayload& p) {
         t.heights = std::move(p.heights);
         t.lo = p.minHeight;
         t.hi = p.maxHeight;
-        t.surface = p.surface;
+        t.baked = p.baked;
         ++m_reliefEpoch;
     } else {
         t.pool = takeSlice(p.width, p.height, t.slice);
@@ -1813,7 +1819,7 @@ void GlobeRenderer::collectBlocks(const QList<VisibleTile>& tiles) {
         if (!known.contains(cell)) { known.insert(cell); cells.append(cell); }
         TileId source;
         const Texture* relief = bestHeights(t.id, source);
-        if (relief && relief->surface) covered.insert(cell);
+        if (relief && (relief->baked & VegetationMesh::Roofs)) covered.insert(cell);
     }
     Block block;
     for (const TileId& c : std::as_const(cells))
@@ -1964,6 +1970,7 @@ void GlobeRenderer::drawBlocks(const Vec3d& origin, const ShadowBox* box) {
  */
 void GlobeRenderer::collectPlants(const QList<VisibleTile>& tiles) {
     m_plots.clear();
+    m_covers.clear();
     int level = 99;
     for (const LayerDesc& l : std::as_const(m_layers))
         if (l.type == LayerType::Vegetation && l.active()) level = qMin(level, qMax(l.minLevel, kBuildingCell));
@@ -1985,6 +1992,7 @@ void GlobeRenderer::collectPlants(const QList<VisibleTile>& tiles) {
             if (!any) continue;
             it->lastUse = m_frame;
             m_plots.append(p);
+            if (it->pool >= 0) m_covers.insert(cell, key);
             return;
         }
     };
@@ -1997,7 +2005,7 @@ void GlobeRenderer::collectPlants(const QList<VisibleTile>& tiles) {
         known.insert(cell);
         TileId source;
         const Texture* relief = bestHeights(t.id, source);
-        if (!relief || !relief->surface) cells.append(cell);
+        if (!relief || !(relief->baked & VegetationMesh::Trees)) cells.append(cell);
     }
     for (const TileId& c : std::as_const(cells)) pick(c, true);
     if (!settings.shadows) return;
@@ -2114,6 +2122,7 @@ void GlobeRenderer::chooseTrees(int viewportH) {
             budget -= count;
         }
 
+    m_treeFull = 15.0 * scale / 22.0 * m_treeLoad;
     double tallest = 0, nearest = 1e300;
     int shown = 0;
     const double aim = v.nearPlane * 1000;   // distance du point visé, dont vient le plan proche
@@ -2233,11 +2242,23 @@ void GlobeRenderer::drawTile(const TileId& id, const Vec3d& origin, int water, d
     if (!shadow) {
         int slot = -1;
         const QList<Drape> images = drapes(id, water, slot);
+        // Là où des arbres sont dessinés, le sous-bois remplace leur image à plat, juste au-dessus de la dernière photo du sol.
+        const TileKey under = id.z >= kBuildingCell && m_shownTrees > 0 ? m_covers.value(id.ancestor(kBuildingCell), TileKey{-1, {}}) : TileKey{-1, {}};
+        const auto cover = under.source >= 0 ? m_textures.constFind(under) : m_textures.constEnd();
+        int above = -1;
+        for (int i = 0; i < int(images.size()) && cover != m_textures.constEnd() && cover->pool >= 0 && images.size() < kMaxImagery; ++i)
+            if (m_layers[images[i].layer].photo && m_layers[images[i].layer].blend == BlendMode::Normal) above = i;
+        if (above >= 0 && above < slot) ++slot;
         for (const Drape& i : images) {
             const LayerDesc& l = m_layers[i.layer];
             LayerDraw& out = d.layers[d.head.layerCount++];
             out = {{float(i.texture->pool), float(i.texture->slice), 0.f, 0.f}, {}, {l.opacity, float(int(l.blend)), l.heightMin, l.heightMax}};
             uvTransform(id, i.source, out.uv);
+            if (&i - images.constData() != above) continue;
+            LayerDraw& ground = d.layers[d.head.layerCount++];
+            // Mode 4 : s'efface avec la distance, quand les arbres dessinés se font plus rares et que la photo suffit.
+            ground = {{float(cover->pool), float(cover->slice), 0.f, 0.f}, {}, {qBound(0.f, settings.treeDensity, 1.f), 4.f, float(m_treeFull), float(m_treeFull * 2.5)}};
+            uvTransform(id, under.id, ground.uv);
         }
         d.head.waterSlot = slot;
         if (slot >= 0) {

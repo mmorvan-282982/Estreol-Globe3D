@@ -70,7 +70,7 @@ find_package(Qt6 6.5 CONFIG REQUIRED COMPONENTS Core)
 add_library(gf_engine STATIC
   src/core/Quadtree.cpp src/core/Synthetic.cpp src/core/Flora.cpp
   src/capture/AviWriter.cpp
-  src/data/Codecs.cpp src/data/Tiff.cpp src/data/Raster.cpp src/data/LocalLayer.cpp src/data/Mvt.cpp src/data/StreetPhoto.cpp src/data/Vegetation.cpp src/data/VectorTile.cpp src/data/WorldWindConfig.cpp
+  src/data/Codecs.cpp src/data/Tiff.cpp src/data/Raster.cpp src/data/LocalLayer.cpp src/data/Mvt.cpp src/data/Greenery.cpp src/data/LidarRoof.cpp src/data/StreetPhoto.cpp src/data/Vegetation.cpp src/data/VectorTile.cpp src/data/WorldWindConfig.cpp
   src/app/LayerState.cpp
   src/compute/relief_cpu.c src/compute/ReliefProcessor.cpp
   src/render/GlobeRenderer.cpp src/render/Vk.cpp src/render/Upscaler.cpp src/render/TreeModels.cpp)
@@ -138,9 +138,31 @@ if(GF_BUILD_APP)
     src/app/MainWindow.h src/app/MainWindow.cpp)
   target_link_libraries(GlobeFusion PRIVATE gf_engine Qt6::Widgets Qt6::OpenGLWidgets Qt6::Network)
   # Shaders et couches lus à côté de l'exécutable.
+  find_program(GF_GLSLC_EXECUTABLE
+    NAMES glslc
+    HINTS "$ENV{VULKAN_SDK}/Bin" "C:/VulkanSDK/*/Bin"
+  )
   add_custom_command(TARGET GlobeFusion POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/shaders" "$<TARGET_FILE_DIR:GlobeFusion>/shaders"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:GlobeFusion>/data")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:GlobeFusion>/data"
+    VERBATIM)
+  if(GF_GLSLC_EXECUTABLE)
+    file(GLOB GF_SHADER_SOURCES CONFIGURE_DEPENDS
+      "${CMAKE_SOURCE_DIR}/shaders/*.vert"
+      "${CMAKE_SOURCE_DIR}/shaders/*.frag"
+      "${CMAKE_SOURCE_DIR}/shaders/*.comp")
+    foreach(GF_SHADER_SOURCE IN LISTS GF_SHADER_SOURCES)
+      get_filename_component(GF_SHADER_NAME "${GF_SHADER_SOURCE}" NAME)
+      add_custom_command(TARGET GlobeFusion POST_BUILD
+        COMMAND "${GF_GLSLC_EXECUTABLE}" --target-env=vulkan1.3 -O
+          "${GF_SHADER_SOURCE}" -o "$<TARGET_FILE_DIR:GlobeFusion>/shaders/${GF_SHADER_NAME}.spv"
+        DEPENDS "${GF_SHADER_SOURCE}"
+        COMMENT "Compilation SPIR-V : ${GF_SHADER_NAME}"
+        VERBATIM)
+    endforeach()
+  else()
+    message(WARNING "glslc introuvable : les shaders seront recompilés au lancement si glslc est disponible")
+  endif()
   if(WIN32 AND TARGET Qt6::windeployqt)
     add_custom_command(TARGET GlobeFusion POST_BUILD
       COMMAND Qt6::windeployqt --no-translations "$<TARGET_FILE:GlobeFusion>")

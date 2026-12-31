@@ -3,6 +3,7 @@
  * @brief Implémentation du chargeur de tuiles.
  */
 #include "TileFetcher.h"
+#include "data/LidarRoof.h"
 #include "core/Synthetic.h"
 #include <QImage>
 #include <QJsonArray>
@@ -64,6 +65,7 @@ void TileFetcher::setSources(const QList<LayerSource>& sources) {
     m_queue.clear();
     m_errors.clear();
     m_details.clear();
+    m_cells.clear();
     m_waiting = 0;
     for (QNetworkReply* reply : m_net.findChildren<QNetworkReply*>()) reply->abort();   // libère les connexions
     m_sources = sources;
@@ -122,7 +124,19 @@ void TileFetcher::start(const gf::TileKey& key) {
         if (!details.isEmpty()) { startDetailed(key, details); return; }
     }
 
-    if (source.desc.type == gf::LayerType::Vegetation) { startPlants(key); return; }
+    if (source.desc.type == gf::LayerType::Buildings) { startBuildings(key); return; }
+    if (source.desc.type == gf::LayerType::Vegetation) {
+        withPlants(key, [this, key, generation](const QSharedPointer<gf::VegetationMesh>& mesh, bool absent) {
+            m_queue.release(key);
+            if (!mesh) { fail(key, absent); return; }
+            gf::TilePayload p;
+            p.key = key;
+            p.ok = true;
+            p.plants = mesh;
+            deliver(std::move(p), generation);
+        });
+        return;
+    }
 
     if (source.url.isEmpty() || source.url.startsWith(QLatin1String("synthetic://"))) {
         m_pool.start([this, key, source, base, generation] {
@@ -162,13 +176,6 @@ void TileFetcher::start(const gf::TileKey& key) {
         m_pool.start([this, key, bytes, source, base, generation] {
             gf::TilePayload p;
             p.key = key;
-            if (source.desc.type == gf::LayerType::Buildings) {
-                const auto mesh = QSharedPointer<gf::BuildingMesh>::create();
-                p.ok = gf::decodeBuildings(bytes, key.id, source.schema, *mesh);
-                if (p.ok) p.buildings = mesh;
-                deliver(std::move(p), generation);
-                return;
-            }
             if (source.encoding.raw16 && source.desc.type == gf::LayerType::Elevation) {
                 // Altitudes brutes ; une réponse d'une autre taille est un message d'erreur du serveur.
                 const int side = gf::HeightEncoding::rawSide(bytes.size());
@@ -220,7 +227,7 @@ QString TileFetcher::tileUrl(const QString& pattern, const gf::TileId& id) {
  */
 QNetworkReply* TileFetcher::get(const QString& url, bool fresh) {
     QNetworkRequest request{QUrl(url)};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.12 (open source, Qt)"));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.13 (open source, Qt)"));
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
                          m_offline ? QNetworkRequest::AlwaysCache : fresh ? QNetworkRequest::PreferNetwork : QNetworkRequest::PreferCache);
     request.setTransferTimeout(m_timeout);
@@ -276,6 +283,9 @@ struct TileFetcher::ReliefJob {
     bool incomplete = false;   ///< Vrai si un relief fin est en panne
     int left = 0;   ///< Réponses attendues
     int generation = 0;   ///< Catalogue pour lequel la tuile a été lancée
+    int remove = 0;   ///< Ce qu'il faut ôter d'un relief de surface
+    QByteArray ground;   ///< Altitudes du sol nu, pour cela
+    QSharedPointer<gf::VegetationMesh> plants;   ///< Où sont arbres et bâtiments
 };
 
 /**
@@ -287,8 +297,8 @@ struct TileFetcher::ReliefJob {
  * @param layer indice de la couche
  * @return faux si le serveur est en panne et qu'un essai vient d'avoir lieu
  */
-bool TileFetcher::detailUsable(int layer) {
-    DetailHealth& health = m_details[layer];
+bool TileFetcher::detailUsable(int layer, int part) {
+    DetailHealth& health = m_details[layer + part * 65536];
     if (health.failures < FetchQueue::kDownAfter) return true;
     if (health.probe.isValid() && health.probe.elapsed() < 30000) return false;
     health.probe.start();
@@ -303,8 +313,8 @@ bool TileFetcher::detailUsable(int layer) {
  * @param layer indice de la couche
  * @param ok vrai si le serveur a bien répondu
  */
-void TileFetcher::noteDetail(int layer, bool ok) {
-    int& failures = m_details[layer].failures;
+void TileFetcher::noteDetail(int layer, bool ok, int part) {
+    int& failures = m_details[layer + part * 65536].failures;
     const bool before = failures >= FetchQueue::kDownAfter;
     failures = ok ? 0 : failures + 1;
     const bool after = failures >= FetchQueue::kDownAfter;
@@ -360,8 +370,21 @@ void TileFetcher::startDetailed(const gf::TileKey& key, const QList<ReliefDetail
     };
     wait(get(tileUrl(source.url, job->base)), -1);
     for (int i = 0; i < int(details.size()); ++i) {
-        if (detailUsable(details.at(i).layer)) wait(get(tileUrl(details.at(i).url, key.id)), i);
-        else job->incomplete = true;
+        const ReliefDetail& d = details.at(i);
+        if (!detailUsable(d.layer)) { job->incomplete = true; continue; }
+        wait(get(tileUrl(d.url, key.id)), i);
+        if (d.plants < 0 || d.groundUrl.isEmpty() || key.id.z < gf::kBuildingCell || job->remove) continue;
+        // Relief de surface : il faut aussi le sol nu, et savoir où sont les arbres et les bâtiments à ôter.
+        job->remove = d.remove;
+        job->left += 2;
+        gather({tileUrl(d.groundUrl, key.id)}, d.layer, {256}, [this, job](const Answers& a) {
+            job->ground = a.parts.at(0);
+            if (--job->left == 0) finishDetailed(job);
+        });
+        withPlants({d.plants, key.id.ancestor(gf::kBuildingCell)}, [this, job](const QSharedPointer<gf::VegetationMesh>& mesh, bool) {
+            job->plants = mesh;
+            if (--job->left == 0) finishDetailed(job);
+        });
     }
 }
 
@@ -397,8 +420,16 @@ void TileFetcher::finishDetailed(const QSharedPointer<ReliefJob>& job) {
             QList<float> heights, weights;
             bool any = false;
             if (job->parts.at(i).isEmpty() || !gf::decodeRaw32(job->parts.at(i), 256, heights, weights, any) || !any) continue;
+            if (job->details.at(i).surface) {
+                p.baked = gf::VegetationMesh::Trees | gf::VegetationMesh::Roofs;
+                QList<float> ground, known;
+                bool bare = false;
+                if (job->remove && job->plants && !job->plants->baked.isEmpty() && gf::decodeRaw32(job->ground, 256, ground, known, bare) && bare) {
+                    gf::clearSurface(heights, ground, known, job->key.id, *job->plants, job->remove);
+                    p.baked &= ~job->remove;
+                }
+            }
             fine.append(std::make_pair(std::move(heights), std::move(weights)));
-            p.surface |= job->details.at(i).surface;
         }
         const bool readable = !rgba.isEmpty();
         if (readable) assemble(source, m_relief, job->base, std::move(rgba), width, height, p, fine);
@@ -419,15 +450,6 @@ void TileFetcher::finishDetailed(const QSharedPointer<ReliefJob>& job) {
         deliver(std::move(p), job->generation);
     });
 }
-
-/** @brief Végétation en cours d'assemblage : zones, hauteurs et essences attendues. */
-struct TileFetcher::PlantJob {
-    gf::TileKey key;   ///< Tuile demandée
-    QByteArray parts[3];   ///< Zones, hauteurs, peuplements ; vide si la réponse manque
-    bool failed = false, absent = false;   ///< Zones en panne ; zones absentes du serveur
-    int left = 0;   ///< Réponses attendues
-    int generation = 0;   ///< Catalogue pour lequel la tuile a été lancée
-};
 
 /**
  * @brief Lit les peuplements forestiers d'une réponse GeoJSON.
@@ -475,60 +497,131 @@ static QList<gf::ForestStand> readStands(const QByteArray& bytes, const gf::Tile
 }
 
 /**
- * @brief Télécharge les zones de végétation d'une tuile, avec leurs hauteurs et leurs essences si la source les donne.
- *
- * @details Lance les requêtes ensemble ; la dernière réponse déclenche la plantation, dans le pool de threads. Seules les zones sont
- * indispensables : sans hauteurs ni essences, les arbres prennent une taille et une essence plausibles pour la région.
- *
- * @param key tuile
+ * @brief Décode une photo aérienne ; vide si la réponse n'est pas une image.
  */
-void TileFetcher::startPlants(const gf::TileKey& key) {
-    const LayerSource source = m_sources.at(key.source);
-    const auto job = QSharedPointer<PlantJob>::create();
-    job->key = key;
-    job->generation = m_generation;
-    const auto finishJob = [this, job, source] {
-        m_queue.release(job->key);
-        if (job->failed) { fail(job->key, job->absent); return; }
-        m_pool.start([this, job, source] {
-            gf::TilePayload p;
-            p.key = job->key;
-            gf::CanopyGrid canopy;
-            gf::decodeCanopy(job->parts[1], canopy);
-            const auto mesh = QSharedPointer<gf::VegetationMesh>::create();
-            p.ok = gf::plantTile(job->parts[0], job->key.id, source.plants, readStands(job->parts[2], job->key.id), canopy, *mesh);
-            if (p.ok) p.plants = mesh;
-            deliver(std::move(p), job->generation);
-        });
-    };
-    const auto wait = [this, job, finishJob](const QString& url, int part) {
-        ++job->left;
-        QNetworkReply* reply = get(tileUrl(url, job->key.id));
-        connect(reply, &QNetworkReply::finished, this, [this, reply, job, part, finishJob] {
+static gf::AerialImage readPhoto(const QByteArray& bytes) {
+    gf::AerialImage out;
+    const QImage image = bytes.isEmpty() ? QImage() : QImage::fromData(bytes).convertToFormat(QImage::Format_RGBA8888);
+    if (image.isNull()) return out;
+    out.width = image.width();
+    out.height = image.height();
+    out.rgba = QByteArray(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());
+    return out;
+}
+
+/**
+ * @brief Envoie plusieurs requêtes et attend toutes les réponses.
+ *
+ * @details Les compléments ne bloquent jamais : en panne, ils sont laissés de côté puis essayés de nouveau de temps en temps. Une page d'erreur
+ * envoyée comme une réponse normale se reconnaît à sa taille ou à son début.
+ */
+void TileFetcher::gather(const QStringList& urls, int layer, const QList<int>& raw, const std::function<void(const Answers&)>& done) {
+    const auto answers = QSharedPointer<Answers>::create();
+    const auto left = QSharedPointer<int>::create(0);
+    answers->parts = QList<QByteArray>(urls.size());
+    const int generation = m_generation;
+    QList<int> asked;
+    for (int i = 0; i < int(urls.size()); ++i)
+        if (i == 0 || (!urls.at(i).isEmpty() && detailUsable(layer, i))) asked.append(i);
+    *left = int(asked.size());
+    for (int part : std::as_const(asked)) {
+        QNetworkReply* reply = get(urls.at(part));
+        const int side = raw.value(part);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, answers, left, part, side, layer, generation, done] {
             reply->deleteLater();
-            if (job->generation != m_generation) return;
+            if (generation != m_generation) return;
             const bool ok = reply->error() == QNetworkReply::NoError;
-            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), layer = job->key.source;
-            if (ok) {
-                job->parts[part] = reply->readAll();
-                if (!reply->attribute(QNetworkRequest::SourceIsFromCacheAttribute).toBool()) m_received += job->parts[part].size();
-            }
-            // Une page d'erreur envoyée comme une réponse normale compte aussi comme une panne du complément.
-            const bool readable = ok && (part == 1 ? job->parts[1].size() % 4096 == 0 : part == 2 ? job->parts[2].trimmed().startsWith('{') : true);
-            if (part == 0 && !ok) {
-                job->failed = true;
-                job->absent = status == 404;
-            }
-            if (part > 0) noteDetail(layer, readable);
-            if (!readable && !(part == 0 && status == 404))
-                m_errors[layer] = QStringLiteral("%1 : %2").arg(m_hosts.at(layer), status && !ok ? QStringLiteral("erreur HTTP %1").arg(status) : ok ? QStringLiteral("réponse illisible") : reply->errorString());
-            if (--job->left == 0) finishJob();
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            QByteArray bytes = ok ? reply->readAll() : QByteArray();
+            if (ok && !reply->attribute(QNetworkRequest::SourceIsFromCacheAttribute).toBool()) m_received += bytes.size();
+            const bool readable = ok && (side == 0 ? part == 0 || !bytes.trimmed().startsWith("<") : bytes.size() == qsizetype(side) * side * 4);
+            const bool absent = status == 404;
+            if (part == 0 && !ok) { answers->failed = true; answers->absent = absent; }
+            if (part > 0) noteDetail(layer, readable || absent, part);
+            if (!readable && !absent)
+                m_errors[layer] = QStringLiteral("%1 : %2").arg(m_hosts.at(layer), ok ? QStringLiteral("réponse illisible") : status ? QStringLiteral("erreur HTTP %1").arg(status) : reply->errorString());
+            if (readable) answers->parts[part] = std::move(bytes);
+            if (--*left == 0) done(*answers);
         });
+    }
+}
+
+/**
+ * @brief Télécharge les bâtiments d'une tuile avec les mesures LiDAR de leurs toits.
+ *
+ * @details Sans mesures, les bâtiments gardent leur volume simple.
+ */
+void TileFetcher::startBuildings(const gf::TileKey& key) {
+    const LayerSource source = m_sources.at(key.source);
+    const auto url = [&key](const QString& pattern) { return pattern.isEmpty() ? QString() : tileUrl(pattern, key.id); };
+    gather({url(source.url), url(source.lidarUrl), url(source.groundUrl)}, key.source, {0, 1024, 256}, [this, key, source, generation = m_generation](const Answers& a) {
+        m_queue.release(key);
+        if (a.failed) { fail(key, a.absent); return; }
+        m_pool.start([this, key, source, a, generation] {
+            gf::TilePayload p;
+            p.key = key;
+            const auto mesh = QSharedPointer<gf::BuildingMesh>::create();
+            p.ok = gf::decodeBuildings(a.parts.at(0), key.id, source.schema, *mesh);
+            gf::RoofSurvey survey;
+            bool any = false;
+            if (p.ok && gf::decodeCanopy(a.parts.at(1), survey.heights) && survey.heights.size) {
+                if (gf::decodeRaw32(a.parts.at(2), 256, survey.ground.heights, survey.ground.known, any) && any) survey.ground.size = 256;
+                gf::raiseRoofs(*mesh, survey);
+            }
+            if (p.ok) p.buildings = mesh;
+            deliver(std::move(p), generation);
+        });
+    });
+}
+
+/**
+ * @brief Fournit la plantation d'une tuile, calculée une seule fois pour tous ceux qui la demandent.
+ *
+ * @details Zones de la carte, hauteurs LiDAR, peuplements, photo infrarouge et photo en couleurs partent ensemble. Seules les zones sont
+ * indispensables, et encore : si la carte n'a rien ici, les hauteurs suffisent à trouver les arbres. Le calcul se fait dans le pool de threads,
+ * les appels en retour dans le thread de l'interface.
+ */
+void TileFetcher::withPlants(const gf::TileKey& key, const PlantsReady& ready) {
+    PlantCell& cell = m_cells[key];
+    cell.use = ++m_cellUse;
+    if (cell.done) { const QSharedPointer<gf::VegetationMesh> mesh = cell.mesh; ready(mesh, false); return; }
+    cell.waiting.append(ready);
+    if (cell.waiting.size() > 1) return;   // déjà en route
+    const LayerSource source = m_sources.at(key.source);
+    const int generation = m_generation;
+    const auto url = [&key](const QString& pattern) { return pattern.isEmpty() ? QString() : tileUrl(pattern, key.id); };
+    const auto finishCell = [this, key, generation](const QSharedPointer<gf::VegetationMesh>& mesh, bool absent) {
+        if (generation != m_generation) return;
+        const QList<PlantsReady> waiting = m_cells.value(key).waiting;
+        if (mesh) {
+            PlantCell& done = m_cells[key];
+            done.mesh = mesh;
+            done.done = true;
+            done.waiting.clear();
+            while (m_cells.size() > kPlantCells) {   // oublie la plus ancienne ; celles en cours restent
+                auto oldest = m_cells.end();
+                for (auto it = m_cells.begin(); it != m_cells.end(); ++it)
+                    if (it->done && !(it.key() == key) && (oldest == m_cells.end() || it->use < oldest->use)) oldest = it;
+                if (oldest == m_cells.end()) break;
+                m_cells.erase(oldest);
+            }
+        } else m_cells.remove(key);
+        for (const PlantsReady& f : waiting) f(mesh, absent);
     };
-    const bool extras = (!source.canopyUrl.isEmpty() || !source.standsUrl.isEmpty()) && detailUsable(key.source);
-    wait(source.url, 0);
-    if (extras && !source.canopyUrl.isEmpty()) wait(source.canopyUrl, 1);
-    if (extras && !source.standsUrl.isEmpty()) wait(source.standsUrl, 2);
+    gather({url(source.url), url(source.canopyUrl), url(source.standsUrl), url(source.infraredUrl), url(source.colorUrl)}, key.source, {0, 1024, 0, 0, 0},
+           [this, key, source, generation, finishCell](const Answers& a) {
+        if (a.failed && !(a.absent && !a.parts.at(1).isEmpty())) { finishCell({}, a.absent); return; }
+        m_pool.start([this, key, source, a, generation, finishCell] {
+            gf::CanopyGrid canopy;
+            gf::decodeCanopy(a.parts.at(1), canopy);
+            gf::AerialView view;
+            view.infrared = readPhoto(a.parts.at(3));
+            view.color = readPhoto(a.parts.at(4));
+            auto mesh = QSharedPointer<gf::VegetationMesh>::create();
+            if (!gf::plantTile(a.parts.at(0), key.id, source.plants, readStands(a.parts.at(2), key.id), canopy, view, *mesh)) mesh.reset();
+            QMetaObject::invokeMethod(this, [this, finishCell, mesh, generation] { if (generation == m_generation) finishCell(mesh, false); }, Qt::QueuedConnection);
+        });
+    });
 }
 
 /**

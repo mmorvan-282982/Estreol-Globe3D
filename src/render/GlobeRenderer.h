@@ -312,7 +312,7 @@ private:
         float lo = 0, hi = 0;   ///< Altitudes extrêmes (m)
         quint64 lastUse = 0;   ///< Dernière image où la tuile a servi
         double retryAt = 0;   ///< Date du prochain essai après un échec (s)
-        bool surface = false;   ///< Relief : contient déjà les bâtiments
+        int baked = 0;   ///< Relief : arbres et bâtiments qu'il contient déjà, selon VegetationMesh::Baked
         QSharedPointer<BuildingMesh> mesh;   ///< Bâtiments, sans leurs sommets une fois transférés
         vk::Buffer vertices, bases;   ///< Tampons : sommets, altitude du sol de chaque bâtiment
         qsizetype bytes = 0;   ///< Mémoire graphique des bâtiments (octets)
@@ -797,6 +797,7 @@ private:
     /** @brief Zone de végétation : une cellule d'une tuile chargée. */
     struct Plot { TileKey key; int x = 0, y = 0; };   ///< Tuile, puis premier carré de la cellule
     static constexpr int kTreePasses = 3, kTreeShapes = kSpecies * TreeModels::kVariants * TreeModels::kDetails;   ///< Vue et deux ombres ; formes possibles
+    QHash<TileId, TileKey> m_covers;   ///< Végétation affichée dans chaque cellule, pour en peindre le sous-bois
     QList<Plot> m_plots;   ///< Végétation de l'image en cours
     QList<QList<TreeInstance>> m_forest;   ///< Arbres à dessiner, par passe puis par forme
     struct Batch { quint32 first, count; };   ///< Arbres d'une forme dans le tampon de l'image
@@ -805,6 +806,7 @@ private:
     vk::Buffer m_treeVertices, m_treeIndices;   ///< Formes sur la carte graphique
     vk::Image m_leaves;   ///< Dessins des feuillages
     DescriptorSet m_treeSet;   ///< Liaison des feuillages
+    double m_treeFull = 0;   ///< Distance jusqu'à laquelle tous les arbres sont dessinés (m)
     double m_treeLoad = 1;   ///< Part des arbres gardée pour tenir la limite, de 0 à 1
     QList<double> m_forestKey;   ///< Vue et réglages pour lesquels les arbres ont été choisis
     int m_shownTrees = 0, m_nearestSpecies = -1;   ///< Arbres choisis dans la vue ; essence la plus proche du point visé

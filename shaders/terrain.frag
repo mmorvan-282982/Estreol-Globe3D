@@ -61,8 +61,9 @@ void main() {
         vec4 c = texture(uPool[int(uLayers[i].tile.x)], vec3(vUv * uLayers[i].uv.xy + uLayers[i].uv.zw, uLayers[i].tile.y), uMipBias);
         vec4 info = uLayers[i].info;
         float w = info.x * c.a;
-        if (uHasElevation == 1) w *= step(info.z, h) * step(h, info.w);
         int mode = int(info.y + 0.5);
+        if (mode == 4) w *= 1.0 - smoothstep(info.z, info.w, dist);   // sous-bois, tant que les arbres sont dessinés
+        else if (uHasElevation == 1) w *= step(info.z, h) * step(h, info.w);
         if (mode == 3) { night += c.rgb * w; continue; }
         vec3 m = mode == 1 ? 1.0 - w + w * c.rgb : mode == 2 ? 1.0 - w * c.rgb : vec3(1.0 - w);
         vec3 b = mode == 1 ? vec3(0.0) : w * c.rgb;

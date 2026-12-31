@@ -223,7 +223,11 @@ void GlobeWidget::setLayerVisible(int layer, bool visible) {
     if (layer < 0 || layer >= m_sources.size()) return;
     m_sources[layer].desc.visible = visible;
     if (layer < int(m_renderer.layers().size())) m_renderer.layers()[layer].visible = visible;
-    if (m_sources.at(layer).desc.type == gf::LayerType::Detail) relinkRelief();
+    const gf::LayerType type = m_sources.at(layer).desc.type;
+    bool relink = type == gf::LayerType::Detail;
+    if (type == gf::LayerType::Vegetation || type == gf::LayerType::Buildings)   // le relief de surface doit reprendre ou perdre ses arbres et ses toits
+        for (const LayerSource& s : std::as_const(m_sources)) relink |= s.desc.type == gf::LayerType::Detail && s.surface && s.desc.visible;
+    if (relink) relinkRelief();
     update();
 }
 

@@ -132,28 +132,57 @@ private:
      * @param job relief assemblé
      */
     void finishDetailed(const QSharedPointer<ReliefJob>& job);
-    /** @brief Végétation en cours d'assemblage : zones, hauteurs et essences attendues. */
-    struct PlantJob;
+    /** @brief Réponses d'un groupe de requêtes : la première est indispensable, les autres sont des compléments. */
+    struct Answers {
+        QList<QByteArray> parts;   ///< Contenus, vides pour une adresse vide ou en panne
+        bool failed = false, absent = false;   ///< Première requête en panne ; absente du serveur (404)
+    };
     /**
-     * @brief Télécharge les zones de végétation d'une tuile, avec leurs hauteurs et leurs essences si la source les donne.
+     * @brief Envoie plusieurs requêtes et attend toutes les réponses.
+     *
+     * @param urls adresses complètes ; une adresse vide, ou un complément en panne, est ignorée
+     * @param layer couche concernée, pour signaler les pannes
+     * @param raw taille de grille attendue pour chaque réponse, 0 si elle n'est pas une grille de nombres
+     * @param done fonction appelée avec les réponses, sauf si le catalogue a changé entre-temps
+     */
+    void gather(const QStringList& urls, int layer, const QList<int>& raw, const std::function<void(const Answers&)>& done);
+    /**
+     * @brief Télécharge les bâtiments d'une tuile avec les mesures LiDAR de leurs toits.
      *
      * @param key tuile
      */
-    void startPlants(const gf::TileKey& key);
+    void startBuildings(const gf::TileKey& key);
+    using PlantsReady = std::function<void(const QSharedPointer<gf::VegetationMesh>&, bool absent)>;   ///< Plantation, nulle en cas d'échec
+    /**
+     * @brief Fournit la plantation d'une tuile, calculée une seule fois pour tous ceux qui la demandent.
+     *
+     * Le relief de surface en a besoin autant que l'affichage des arbres : c'est elle qui sait ce qu'il faut ôter.
+     *
+     * @param key tuile de végétation
+     * @param ready fonction appelée quand elle est prête, aussitôt si elle l'est déjà
+     */
+    void withPlants(const gf::TileKey& key, const PlantsReady& ready);
+    /** @brief Plantation calculée ou en cours. */
+    struct PlantCell { QSharedPointer<gf::VegetationMesh> mesh; QList<PlantsReady> waiting; bool done = false; quint64 use = 0; };
+    static constexpr int kPlantCells = 48;   ///< Plantations gardées en mémoire
+    QHash<gf::TileKey, PlantCell> m_cells;   ///< Plantations récentes
+    quint64 m_cellUse = 0;   ///< Compteur d'usage, pour oublier la plus ancienne
     /**
      * @brief Note la réponse d'un relief fin et signale un changement d'état.
      *
      * @param layer indice de la couche
      * @param ok vrai si le serveur a bien répondu
+     * @param part numéro du complément, 0 pour la couche elle-même : chacun a sa propre santé
      */
-    void noteDetail(int layer, bool ok);
+    void noteDetail(int layer, bool ok, int part = 0);
     /**
      * @brief Indique si un relief fin peut être demandé.
      *
      * @param layer indice de la couche
+     * @param part numéro du complément, 0 pour la couche elle-même
      * @return faux si le serveur est en panne et qu'un essai vient d'avoir lieu
      */
-    bool detailUsable(int layer);
+    bool detailUsable(int layer, int part = 0);
     /**
      * @brief Assemble une tuile à partir du fond et des fichiers locaux ; exécutée dans le pool de threads.
      *

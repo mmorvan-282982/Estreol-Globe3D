@@ -14,6 +14,9 @@ struct ReliefDetail {
     QString url;   ///< Adresse avec {bbox} ou {z} {x} {y}, altitudes flottantes sur 32 bits
     gf::Coverage area;   ///< Zone et niveaux servis
     bool surface = false;   ///< Contient les bâtiments et la végétation
+    QString groundUrl;   ///< Surface : altitudes du sol nu, pour ôter ce que le moteur dessine lui-même ; facultatif
+    int plants = -1;   ///< Surface : couche de végétation affichée qui sait où sont arbres et bâtiments, -1 si aucune
+    int remove = 0;   ///< Surface : ce qu'il faut ôter, selon gf::VegetationMesh::Baked
 };
 
 /** @brief Couche et origine de ses données. */
@@ -34,6 +37,10 @@ struct LayerSource {
     gf::VegetationSchema plants;   ///< Végétation : noms des attributs
     QString canopyUrl;   ///< Végétation : hauteurs mesurées, facultatif ; adresse avec {bbox}, valeurs flottantes sur 32 bits
     QString standsUrl;   ///< Végétation : peuplements et essences, facultatif ; adresse avec {bbox}, réponse GeoJSON en EPSG:3857
+    QString infraredUrl;   ///< Végétation : photo infrarouge fausses couleurs, facultatif ; adresse avec {bbox}
+    QString colorUrl;   ///< Végétation : photo en couleurs naturelles, facultatif ; adresse avec {bbox}
+    QString lidarUrl;   ///< Bâtiments : hauteurs LiDAR au-dessus du sol, facultatif ; adresse avec {bbox}
+    QString groundUrl;   ///< Bâtiments, relief de surface : altitudes du sol nu, facultatif ; adresse avec {bbox}
     bool surface = false;   ///< Relief fin : modèle de surface, avec bâtiments et végétation
     QList<ReliefDetail> details = {};   ///< Relief mondial : reliefs fins cochés, calculés par linkDetails()
     bool whiteIsTransparent = false;   ///< Rend transparent le blanc pur qui part du bord, remplissage hors zone

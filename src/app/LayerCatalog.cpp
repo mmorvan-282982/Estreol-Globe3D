@@ -128,6 +128,14 @@ QStringList expandFiles(const QJsonValue& value, const QDir& base) {
  */
 void linkDetails(QList<LayerSource>& sources) {
     QList<ReliefDetail> details;
+    // Un relief de surface contient des arbres et des bâtiments que le moteur dessine mieux : ils en seront ôtés si leurs couches sont affichées.
+    int plants = -1, remove = 0;
+    for (int i = 0; i < int(sources.size()); ++i) {
+        const LayerSource& s = sources.at(i);
+        if (!s.desc.visible) continue;
+        if (s.desc.type == gf::LayerType::Vegetation && !s.canopyUrl.isEmpty() && plants < 0) { plants = i; remove |= gf::VegetationMesh::Trees; }
+        if (s.desc.type == gf::LayerType::Buildings) remove |= gf::VegetationMesh::Roofs;
+    }
     for (int i = 0; i < int(sources.size()); ++i) {
         const LayerSource& s = sources.at(i);
         if (s.desc.type != gf::LayerType::Detail || !s.desc.visible) continue;
@@ -138,6 +146,7 @@ void linkDetails(QList<LayerSource>& sources) {
         d.area.minLevel = s.desc.minLevel;
         d.area.maxLevel = s.desc.maxLevel;
         d.surface = s.surface;
+        if (s.surface && plants >= 0) { d.groundUrl = s.groundUrl; d.plants = plants; d.remove = remove; }
         details.append(d);
     }
     for (LayerSource& s : sources) {
@@ -206,6 +215,8 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         s.desc.type = plants ? gf::LayerType::Vegetation : relief ? gf::LayerType::Elevation : detail ? gf::LayerType::Detail
                     : buildings ? gf::LayerType::Buildings : gf::LayerType::Imagery;
         s.surface = o.value(QStringLiteral("surface")).toBool(false);
+        s.groundUrl = o.value(QStringLiteral("groundUrl")).toString();
+        s.lidarUrl = o.value(QStringLiteral("lidarUrl")).toString();
         s.desc.minLevel = qBound(0, o.value(QStringLiteral("minLevel")).toInt(0), 19);
         s.desc.maxLevel = qBound(s.desc.minLevel, o.value(QStringLiteral("maxLevel")).toInt(8), 19);
         s.desc.opacity = float(qBound(0.0, o.value(QStringLiteral("opacity")).toDouble(1.0), 1.0));
@@ -225,6 +236,8 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
             s.plants.detail = name(QStringLiteral("detailField"));
             s.plants.buildings = name(QStringLiteral("buildingLayer"));
             s.canopyUrl = o.value(QStringLiteral("canopyUrl")).toString();
+            s.infraredUrl = o.value(QStringLiteral("infraredUrl")).toString();
+            s.colorUrl = o.value(QStringLiteral("colorUrl")).toString();
             s.standsUrl = o.value(QStringLiteral("standsUrl")).toString();
         }
         if (buildings) {

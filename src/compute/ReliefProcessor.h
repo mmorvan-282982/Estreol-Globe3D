@@ -31,7 +31,7 @@ struct TilePayload {
     QSharedPointer<BuildingMesh> buildings;   ///< Bâtiments en volume
     QSharedPointer<VegetationMesh> plants;   ///< Arbres et arbustes
     bool refined = false;   ///< Bâtiments améliorés par des photos de rue : remplacent ceux déjà chargés
-    bool surface = false;   ///< Le relief contient déjà les bâtiments et la végétation
+    int baked = 0;   ///< Relief de surface : arbres et bâtiments encore présents, selon VegetationMesh::Baked
     /** @brief Altitudes extrêmes (m). */
     float minHeight = 0, maxHeight = 0;
 };
