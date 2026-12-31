@@ -3,3 +3,4 @@ out/build/
 .vs/
 *.user
 docs/doxygen/
+*.spv

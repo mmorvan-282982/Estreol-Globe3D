@@ -1,0 +1,129 @@
+/**
+ * @file
+ * @brief Bâtiments en volume, tirés de tuiles vectorielles au format Mapbox (MVT).
+ */
+#pragma once
+#include "core/Geo.h"
+#include <QByteArray>
+#include <QList>
+#include <QSharedPointer>
+
+namespace gf {
+
+/** @brief Niveau des cellules d'affichage des bâtiments : environ 800 m de côté en France. */
+constexpr int kBuildingCell = 15;
+
+/** @brief Noms des attributs d'une source de bâtiments ; un nom vide est ignoré. */
+struct BuildingSchema {
+    QByteArray layer = "building";   ///< Couche de la tuile vectorielle
+    QByteArray height = "render_height";   ///< Hauteur au-dessus du sol (m)
+    QByteArray minHeight;   ///< Hauteur du bas du volume (m), pour les étages en surplomb
+    QByteArray floors;   ///< Nombre d'étages, utilisé si la hauteur manque
+    QByteArray hidden;   ///< Attribut vrai pour les emprises à ne pas dessiner en volume
+};
+
+/** @brief Sommet d'un bâtiment, 28 octets. */
+struct BuildingVertex {
+    float pos[3];   ///< Position à l'altitude 0, relative au centre de la tuile (m, ECEF)
+    qint8 normal[4];   ///< Normale est, nord, verticale, sur 127
+    float height;   ///< Hauteur au-dessus du sol du bâtiment (m)
+    float index;   ///< Numéro du bâtiment
+    quint16 place[2];   ///< Place dans la tuile, de -0,5 à 1,5 sur 65535, pour la photo aérienne
+    float wall[3] = {0, 0, 0};   ///< Photo de façade : place le long du mur, hauteur relative, numéro + 1 (0 sans photo, -1 sur un toit mesuré)
+};
+
+/** @brief Points au sol d'un bâtiment, qui donnent l'altitude de sa base. */
+struct BuildingFoot {
+    static constexpr int kPoints = 4;   ///< Points répartis sur le contour
+    double lat[kPoints], lon[kPoints];   ///< Positions (rad)
+};
+
+/** @brief Côté d'une photo de façade redressée (pixels). */
+constexpr int kFacadeSide = 256;
+
+/** @brief Point d'un contour de bâtiment, dans une unité quelconque. */
+struct RingPoint { double x = 0, y = 0; };
+
+/** @brief Face d'un toit mesuré, polygone convexe. */
+struct RoofFace {
+    QList<RingPoint> points;   ///< Contour, en unités de la tuile
+    QList<float> heights;   ///< Hauteur de chaque point (m)
+    double normal[3] = {0, 0, 0};   ///< Orientation : est, nord, verticale
+    QList<Vec3d> smooth;   ///< Orientation de chaque point, pour une surface courbe ; vide pour une face plane
+    bool roof = false;   ///< Faux pour un petit mur entre deux niveaux
+};
+/** @brief Toit mesuré. */
+struct RoofShape {
+    struct Span { double t0, t1, h0, h1; int pane; };   ///< Morceau du haut d'un mur : début et fin, de 0 à 1, et leurs hauteurs (m)
+    QList<RoofFace> faces;
+    QList<QList<Span>> walls;   ///< Haut de chaque mur, dans l'ordre des contours
+};
+
+/** @brief Bâtiment tel que le serveur le décrit, gardé pour pouvoir refaire son volume. */
+struct BuildingOutline {
+    QList<QList<RingPoint>> rings;   ///< Contour extérieur, puis cours intérieures, en unités de la tuile
+    double top = 0, bottom = 0;   ///< Hauteurs du haut et du bas (m)
+    double uncertainty = 10;   ///< Écart type de la hauteur (m) : 1 si la source la donne, 2 d'après les étages, 10 si elle est inconnue
+    QSharedPointer<RoofShape> roof;   ///< Toit mesuré par LiDAR, nul s'il est inconnu
+};
+
+/** @brief Amélioration d'un bâtiment, tirée de photos de rue. */
+struct BuildingFix {
+    int building = 0;   ///< Numéro du bâtiment
+    double top = 0;   ///< Hauteur du haut des murs (m)
+    double ridge = 0;   ///< Hauteur du faîte au-dessus des murs (m) ; 0 pour un toit plat
+    int gable = -1;   ///< Mur en pignon, -1 pour un toit plat
+    struct Photo { int wall; int image; };   ///< Mur, et numéro de sa photo redressée
+    QList<Photo> photos;
+};
+
+/** @brief Bâtiments d'une tuile, prêts à être envoyés au GPU. */
+struct BuildingMesh {
+    Vec3d center;   ///< Origine des positions (m, ECEF)
+    Vec3d up;   ///< Verticale au centre de la tuile
+    QList<BuildingVertex> vertices;   ///< Triangles, rangés par cellule
+    QList<int> first;   ///< Premier sommet de chaque cellule, plus la fin : cellules + 1 valeurs
+    QList<BuildingFoot> feet;   ///< Un élément par bâtiment
+    TileId id;   ///< Tuile d'origine
+    double extent = 4096;   ///< Côté de la tuile, dans les unités des contours
+    QList<BuildingOutline> outlines;   ///< Contours et hauteurs, dans le même ordre que @ref feet
+    QList<QByteArray> facades;   ///< Photos de façades redressées, RGBA, 256 × 256 pixels ; vides une fois transférées
+};
+
+/**
+ * @brief Décode une tuile vectorielle et construit les volumes.
+ *
+ * @param bytes tuile, éventuellement compressée en gzip ; vide si la zone n'a rien
+ * @param id adresse de la tuile, au niveau kBuildingCell ou plus grossier
+ * @param schema noms des attributs
+ * @param[out] out volumes ; sans sommet si la tuile n'a pas de bâtiment
+ * @return faux si la tuile est illisible
+ */
+bool decodeBuildings(const QByteArray& bytes, const TileId& id, const BuildingSchema& schema, BuildingMesh& out);
+
+/**
+ * @brief Refait les volumes d'une tuile avec des hauteurs, toits et photos améliorés.
+ *
+ * @param in tuile déjà décodée
+ * @param fixes améliorations, une au plus par bâtiment
+ * @param facades photos redressées, citées par les améliorations
+ * @param[out] out nouvelle tuile, avec les mêmes numéros de bâtiments
+ */
+void rebuildBuildings(const BuildingMesh& in, const QList<BuildingFix>& fixes, const QList<QByteArray>& facades, BuildingMesh& out);
+/**
+ * @brief Coins utiles d'un contour : les points alignés sont retirés.
+ *
+ * @param ring contour
+ * @return les indices des coins conservés
+ */
+QList<int> ringCorners(const QList<RingPoint>& ring);
+
+/**
+ * @brief Découpe un polygone en triangles.
+ *
+ * @param rings contour extérieur puis trous, sans répéter le premier point
+ * @return les sommets des triangles, trois par trois
+ */
+QList<RingPoint> triangulate(const QList<QList<RingPoint>>& rings);
+
+} // namespace gf

@@ -1,0 +1,23 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// HOULE, étape 3 : préparation pour l'affichage (calcul)
+//
+// Rôle    : range la surface et l'écume dans deux textures que water.glsl lit pour chaque pixel de mer.
+// Textures lues par le terrain. Leurs niveaux réduits gardent la moyenne des pentes et de leurs carrés :
+// la différence donne la rugosité des vagues trop petites pour être vues.
+layout(local_size_x = 8, local_size_y = 8) in;
+STORE(2, 0, rgba32f) uniform readonly image2DArray uField;
+STORE(2, 1, rgba16f) uniform writeonly image2DArray uWaves;     // hauteur, pente est, pente nord, resserrement
+STORE(2, 2, rgba16f) uniform image2DArray uMoments;             // pentes au carré, produit, écume
+
+void main() {
+    ivec3 p = ivec3(gl_GlobalInvocationID);
+    vec4 f = imageLoad(uField, p);
+    imageStore(uWaves, p, f);
+    // L'écume naît sur les crêtes resserrées, puis s'efface peu à peu.
+    float fresh = p.z == 2 ? 0.0 : smoothstep(uFoamThreshold, uFoamThreshold * 1.6, f.w);
+    float foam = max(fresh, imageLoad(uMoments, p).a * uFoamKeep);
+    // Les carrés des pentes serviront à retrouver la rugosité une fois les vagues trop petites pour être vues.
+    imageStore(uMoments, p, vec4(f.y * f.y, f.z * f.z, f.y * f.z, foam));
+}

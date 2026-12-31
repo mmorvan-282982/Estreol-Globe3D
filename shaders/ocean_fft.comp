@@ -1,0 +1,42 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// HOULE, étape 2 : des ondes à la surface (calcul)
+//
+// Rôle    : additionne les 65 536 ondes en chaque point, par transformée de Fourier rapide inverse.
+// Lancé deux fois : sur les lignes, puis sur les colonnes. Un groupe de travail traite une ligne (ou une colonne) entière.
+layout(local_size_x = 256) in;
+STORE(2, 0, rgba32f) uniform image2DArray uField;
+#include "ocean_common.glsl"
+shared vec4 line[OCEAN_N];              // deux nombres complexes par case
+
+// Case numéro i de la ligne ou de la colonne de ce groupe.
+ivec3 cell(uint i) {
+    ivec3 g = ivec3(gl_WorkGroupID);
+    return uColumns == 1 ? ivec3(g.y, i, g.z) : ivec3(i, g.y, g.z);
+}
+
+void main() {
+    uint i = gl_LocalInvocationID.x;
+    // Lecture dans l'ordre des bits renversés, demandé par l'algorithme.
+    line[bitfieldReverse(i) >> 24] = imageLoad(uField, cell(i));
+    // Huit étages de papillons : 2^8 = 256.
+    for (uint half_ = 1u; half_ < uint(OCEAN_N); half_ <<= 1) {
+        // Attend que toutes les cases de l'étage précédent soient écrites.
+        memoryBarrierShared();
+        barrier();
+        if (i < uint(OCEAN_N / 2)) {
+            uint r = i % half_, a = i / half_ * half_ * 2u + r, b = a + half_;
+            float t = 3.14159265359 * float(r) / float(half_);
+            vec2 w = vec2(cos(t), sin(t));
+            // Papillon : la case b est tournée de l'angle w, puis ajoutée à a et retranchée de a.
+            vec4 u = line[a], v = line[b];
+            v = vec4(v.x * w.x - v.y * w.y, v.x * w.y + v.y * w.x, v.z * w.x - v.w * w.y, v.z * w.y + v.w * w.x);
+            line[a] = u + v;
+            line[b] = u - v;
+        }
+    }
+    memoryBarrierShared();
+    barrier();
+    imageStore(uField, cell(i), line[i]);
+}

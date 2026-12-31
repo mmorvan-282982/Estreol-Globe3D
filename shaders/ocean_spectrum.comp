@@ -1,0 +1,70 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// HOULE, étape 1 : les ondes présentes à l'instant t (calcul)
+//
+// Rôle    : donne à chaque onde plane, de vecteur k, son amplitude et son avancement.
+// Entrée  : l'heure, la hauteur des vagues et le vent.
+// Sortie  : une case par onde, relue par ocean_fft.comp.
+layout(local_size_x = 8, local_size_y = 8) in;
+STORE(2, 0, rgba32f) uniform writeonly image2DArray uOut;
+#include "ocean_common.glsl"
+const float PI = 3.14159265359, G = 9.81;
+
+// Mélange les bits d'un entier : des numéros voisins donnent des résultats sans rapport.
+uint mixBits(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
+
+// Tirage gaussien reproductible pour la case n (Box-Muller).
+vec2 gauss(ivec2 n, int layer) {
+    uint s = mixBits(uint(n.x + 512) + uint(n.y + 512) * 2048u + uint(layer) * 8388608u);
+    uint t = mixBits(s + 0x9e3779b9u);
+    float a = (float(s >> 8) + 1.0) / 16777217.0, b = float(t >> 8) / 16777216.0 * 2.0 * PI;
+    return sqrt(-2.0 * log(a)) * vec2(cos(b), sin(b));
+}
+
+// Énergie d'une onde : spectre de Pierson-Moskowitz, calé sur la hauteur significative.
+float energy(vec2 k, float len) {
+    float hs = max(uWaveHeight, 0.03);
+    float wind = sqrt(hs * G / 0.21);              // vent qui lève cette mer
+    float wp = 0.855 * G / wind, w = sqrt(G * len);
+    float r = wp / w, r4 = r * r * r * r;
+    float s = 0.3125 * hs * hs * r4 / w * exp(-1.25 * r4);
+    float c = dot(k / len, vec2(cos(uWindAngle), sin(uWindAngle)));
+    // Longues vagues alignées sur le vent, petites vagues dans presque toutes les directions.
+    float aligned = c > 0.0 ? 2.0 / PI * c * c : 0.0;
+    float spread = mix(aligned, 0.5 / PI, clamp(0.18 * log2(max(w / wp, 1.0)), 0.0, 0.6));
+    return s * 0.5 * sqrt(G / len) / len * spread;
+}
+
+// Amplitude au départ d'une onde : un tirage au hasard, pondéré par l'énergie que le vent lui donne.
+vec2 amplitude(ivec2 n, int layer, float dk, float len) {
+    return gauss(n, layer) * 0.5 * sqrt(energy(vec2(n) * dk, len)) * dk;
+}
+
+void main() {
+    // Numéro d'onde de la case : la seconde moitié de l'image porte les nombres négatifs, comme le veut la transformée.
+    ivec3 p = ivec3(gl_GlobalInvocationID);
+    ivec2 n = p.xy - OCEAN_N * ivec2(greaterThanEqual(p.xy, ivec2(OCEAN_N / 2)));
+    float dk = 2.0 * PI / OCEAN_SIZE[p.z];
+    vec2 k = vec2(n) * dk;
+    float len = length(k);
+    // Chaque océan ne porte que ses propres longueurs d'onde : rien n'est compté deux fois. Ses vagues sont au moins sept
+    // fois plus courtes que son côté, sans quoi la répétition du motif se verrait.
+    float low = p.z == 0 ? 0.0 : 7.0 * dk;
+    float high = p.z == OCEAN_CASCADES - 1 ? 1e9 : 7.0 * 2.0 * PI / OCEAN_SIZE[p.z + 1];
+    if (len <= low || len > high || any(equal(n, ivec2(-OCEAN_N / 2))) || len == 0.0) {
+        imageStore(uOut, p, vec4(0.0));
+        return;
+    }
+    // Pulsation arrondie pour que l'animation se répète exactement au bout d'une heure.
+    float w0 = 2.0 * PI / 3600.0;
+    float w = floor(sqrt(G * len * (1.0 + len * len / 136900.0)) / w0 + 0.5) * w0;
+    // Angle parcouru depuis le départ, gardé petit pour rester précis.
+    float a = mod(w * uTime, 2.0 * PI);
+    vec2 e = vec2(cos(a), sin(a));
+    vec2 h1 = amplitude(n, p.z, dk, len), h2 = amplitude(-n, p.z, dk, len);
+    // Avance dans le sens de k : exp(-iwt) ; le conjugué de l'onde opposée rend la surface réelle.
+    vec2 h = vec2(h1.x * e.x + h1.y * e.y, h1.y * e.x - h1.x * e.y) + vec2(h2.x * e.x + h2.y * e.y, -(h2.y * e.x - h2.x * e.y));
+    // Quatre champs réels dans deux nombres complexes : hauteur + i pente est, pente nord + i resserrement.
+    imageStore(uOut, p, vec4(h * (1.0 - k.x), vec2(-h.y, h.x) * (k.y + len)));
+}
