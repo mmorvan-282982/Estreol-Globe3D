@@ -63,7 +63,7 @@ vec4 roofPhoto() {
 
 // ---- Façades en relief ----
 const float FRONT = 0.60;   // comme kFacadeFront
-const int FIRST_LANDMARK = 18, STYLES = 25;   // comme kFirstLandmark et FacadeStyle::Count
+const int FIRST_LANDMARK = 18, STYLES = 30;   // comme kFirstLandmark et FacadeStyle::Count
 float DEPTH = 0.45;   // comme FacadeModel::depth ; les monuments ont un relief plus profond, réglé au début de main()
 
 float pick(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
@@ -75,6 +75,7 @@ float layerAt(vec2 cell) {
     else if (storey <= 0) part = (flags & 2) != 0 || ((flags & 4) != 0 && bay == int(vTint.a * 255.0 + 0.5) % bays) ? 1 : 0;
     // Une maison n'a pas une fenêtre à chaque travée.
     int style = int(vLook.x) - 1;
+    if ((flags & 8) != 0) return float(STYLES * 5 - FIRST_LANDMARK + style - FIRST_LANDMARK);   // couverture : après les couronnements
     // Le dernier étage d'un monument est son couronnement : galerie, attique, mâchicoulis. Ces couches suivent toutes les autres.
     if (style >= FIRST_LANDMARK && part == 2 && storey == storeys - 1) return float(STYLES * 4 + style - FIRST_LANDMARK);
     if (part != 1 && storeys <= 3 && bays > 1 && (style < 5 || style == 13 || style == 15) && pick(vec3(bay, vIndex, vTint.a * 91.0)) < 0.18) part = 3;
@@ -155,6 +156,10 @@ void main() {
     // Un toit mesuré par LiDAR est signalé par -1 : même très pentu, il reste un toit.
     float roof = vFacade < -0.5 ? 1.0 : smoothstep(0.5, 0.9, dot(n, uUp));
 
+    float skyward = max(roof, smoothstep(0.0, 0.9, dot(n, uUp)));   // ce qui voit le ciel, même couvert d'une matière peinte
+    if (vLook.x > 0u && vLook.w >= 8u) roof = 0.0;
+    if (vLook.x > uint(FIRST_LANDMARK)) roof = 0.0;   // une pente de pyramide garde sa pierre
+
     // 2. Teinte de base, un peu différente d'un bâtiment à l'autre pour distinguer les volumes accolés.
     float tint = fract(sin(vIndex * 12.9898) * 43758.5453);
     vec3 albedo = vTint.rgb * (0.88 + 0.24 * fract(tint * 7.31)) * mix(0.72, 0.82, roof);
@@ -162,18 +167,18 @@ void main() {
     // 2 bis. Façade en relief. Chaque pixel est la moyenne de quatre points, lus deux fois plus finement que lui : le relief gagne en netteté sans crénelage
     // ni scintillement. De loin, un seul point suffit et le relief s'efface.
     float glass = 0.0, lit = 1.0, window = 0.0;
-    vec3 ray = normalize(vRel), side = normalize(cross(uUp, n));
+    vec3 ray = normalize(vRel), side = normalize(cross(uUp, n) + vec3(1e-6)), rise = cross(n, side);   // « rise » monte le long de la face : la verticale sur un mur
     vec2 gx = dFdx(vCell), gy = dFdy(vCell);
     vec3 mx = dFdx(vRel), my = dFdy(vRel);
     bool monument = vLook.x > uint(FIRST_LANDMARK);
     if (monument) DEPTH = 1.2;
     if (vLook.x > 0u && roof < 0.5 && uWallTextures == 1) {
         // Travées et étages par mètre, tirés des variations d'un pixel à l'autre.
-        vec2 perMeter = vec2(length(vec2(gx.x, gy.x)) / max(length(vec2(dot(mx, side), dot(my, side))), 1e-5), length(vec2(gx.y, gy.y)) / max(length(vec2(dot(mx, uUp), dot(my, uUp))), 1e-5));
+        vec2 perMeter = vec2(length(vec2(gx.x, gy.x)) / max(length(vec2(dot(mx, side), dot(my, side))), 1e-5), length(vec2(gx.y, gy.y)) / max(length(vec2(dot(mx, rise), dot(my, rise))), 1e-5));
         perMeter = clamp(perMeter, vec2(0.02), vec2(1.0));
         float width = max(length(gx / perMeter), length(gy / perMeter));   // taille du pixel sur le mur (m)
         float near = 1.0 - smoothstep(0.06, 0.16, monument ? width * 0.4 : width);   // un relief profond se voit de plus loin
-        vec3 eye = vec3(dot(-ray, side), dot(-ray, uUp), dot(-ray, n)), light = vec3(dot(uSunDir, side), dot(uSunDir, uUp), dot(uSunDir, n));
+        vec3 eye = vec3(dot(-ray, side), dot(-ray, rise), dot(-ray, n)), light = vec3(dot(uSunDir, side), dot(uSunDir, rise), dot(uSunDir, n));
         const vec2 GRID[4] = vec2[](vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(0.125, 0.375), vec2(-0.375, 0.125));
         int count = width < 0.5 ? 4 : 1;
         float finer = exp2(uMipBias) * (count == 4 ? 0.5 : 1.0);
@@ -191,11 +196,11 @@ void main() {
             // Patine : grandes nuances, coulures de pluie et pied plus sombre. Elle suit le mur en mètres, sans se répéter d'une travée à l'autre.
             vec2 at = vCell * vec2(5.0, 8.0);   // environ des mètres
             float age = 0.55 * smudge(at * vec2(0.11, 0.07)) + 0.30 * smudge(at * vec2(0.9, 0.10)) + 0.15 * smudge(at * 0.7);
-            albedo *= mix(1.0, 0.72 + 0.50 * age, vLook.x == 21u ? 0.35 : 1.0) * mix(0.84, 1.0, smoothstep(0.0, 3.0, vHeight));
+            albedo *= mix(1.0, 0.72 + 0.50 * age, (vLook.x == 21u || vLook.x == 26u) || (vLook.x == 29u && vLook.w >= 8u) ? 0.35 : 1.0) * mix(0.84, 1.0, smoothstep(0.0, 3.0, vHeight));
         }
         glass *= part;
         lit *= part;
-        n = normalize(n + (side * slope.x + uUp * slope.y) * part * 1.1);
+        n = normalize(n + (side * slope.x + rise * slope.y) * part * 1.1);
         window = pick(vec3(floor(vCell), vIndex + vTint.a * 57.0));
     }
 
@@ -225,16 +230,16 @@ void main() {
     // 5. Lumière bleue du ciel. Un mur en voit la moitié, et moins encore près du sol.
     float skyLevel = smoothstep(-0.12, 0.35, mu);
     vec3 sky = mix(vec3(0.05, 0.07, 0.14), vec3(0.16, 0.26, 0.45), skyLevel) * skyLevel * 0.55 + vec3(0.0010, 0.0014, 0.0024) * (1.0 - skyLevel);
-    float skyView = mix(1.0, mix(0.5 * mix(0.55, 1.0, smoothstep(0.0, 9.0, vHeight)), 1.0, roof), uSkyOcclusion);
+    float skyView = mix(1.0, mix(0.5 * mix(0.55, 1.0, smoothstep(0.0, 9.0, vHeight)), 1.0, skyward), uSkyOcclusion);
 
     vec3 air = mix(sky, vec3(dot(sky, vec3(0.30, 0.55, 0.15))) * vec3(1.28, 1.25, 1.33), 0.55 * uIndirect);   // après un ou deux rebonds, elle est moins bleue
 
     // 6. Un peu de lumière renvoyée par le sol vers les murs, puis somme des trois.
-    vec3 bounce = sun * max(mu, 0.0) * 0.10 * (1.0 - roof);
+    vec3 bounce = sun * max(mu, 0.0) * 0.10 * (1.0 - skyward);
     vec3 irradiance = sun * max(dot(n, uSunDir), 0.0) + air * skyView + bounce;
     // Éclairage public supposé : chaud, au pied des murs. Sa place réelle est inconnue ; light.frag le renvoie ensuite vers la rue.
     float dark = 1.0 - smoothstep(-0.12, 0.02, mu);
-    if (dark > 0.0) irradiance += vec3(1.0, 0.60, 0.28) * dark * uNightLights * (1.0 - roof) * 0.34 * exp(-abs(vHeight - 3.5) / 3.2) * (0.35 + 0.65 * pow(0.5 + 0.5 * cos(vCell.x * 1.57), 2.0));
+    if (dark > 0.0) irradiance += vec3(1.0, 0.60, 0.28) * dark * uNightLights * (1.0 - skyward) * 0.34 * exp(-abs(vHeight - 3.5) / 3.2) * (0.35 + 0.65 * pow(0.5 + 0.5 * cos(vCell.x * 1.57), 2.0));
     vec3 result = albedo * irradiance / PI;
 
     // 7. Vitres : elles reflètent le ciel, surtout en vue rasante, et le Soleil. Chacune est posée un peu de travers. La nuit, une partie est éclairée.

@@ -18,7 +18,9 @@ enum class WallMaterial : quint8 { Unknown, Stone, Concrete, Brick, Block, Wood,
 /** @brief Matériau de la toiture. */
 enum class RoofMaterial : quint8 { Unknown, Tile, Slate, Zinc, Concrete, Other };
 /** @brief Architecture d'un monument ; elle l'emporte sur l'usage et la région. Même ordre que les dernières familles de FacadeStyle. */
-enum class Landmark : quint8 { None, Gothic, Arena, Pagoda, Temple, Islamic, Fortress, Iron };
+enum class Landmark : quint8 { None, Gothic, Arena, Pagoda, Temple, Islamic, Fortress, Iron, Imperial, Palace, Ruin, Pyramid, Khmer };
+/** @brief Forme d'un toit ; Auto laisse l'architecture décider. */
+enum class RoofForm : quint8 { Auto, Flat, Hip, Gable, Mansard, Spire, Dome, Onion };
 /** @brief Ce que la carte dit d'un bâtiment, en plus de sa forme. */
 struct BuildingTraits {
     BuildingUse use = BuildingUse::Unknown;
@@ -28,12 +30,17 @@ struct BuildingTraits {
     qint16 floors = 0;   ///< Étages, rez-de-chaussée compris, 0 si leur nombre est inconnu
     quint8 color[3] = {0, 0, 0};   ///< Couleur relevée des murs, noire si elle est inconnue
     Landmark landmark = Landmark::None;   ///< Architecture reconnue d'un monument
+    RoofForm form = RoofForm::Auto;   ///< Forme du toit, si la carte la donne
+    float rise = 0;   ///< Hauteur du toit seul (m), 0 si elle est inconnue
+    quint8 roofColor[3] = {0, 0, 0};   ///< Couleur relevée du toit, noire si elle est inconnue
+    bool glass = false;   ///< Volume entièrement vitré, comme la pyramide du Louvre
+    bool part = false;   ///< Partie d'un monument : elle ne reçoit que la forme de toit écrite dans la carte
 };
 
 /** @brief Familles de façades ; chacune a ses propres textures. */
 enum class FacadeStyle : quint8 {
     Render, Shutters, Stone, Brick, HalfTimber, Haussmann, Concrete, Modern, Glass, Metal, Barn, Church, Classical, Clapboard, Brownstone, JapanHouse, JapanFlats, Shop,
-    Gothic, Arena, Pagoda, Temple, Islamic, Fortress, Iron,   // monuments, à garder en dernier : building.frag les reconnaît à leur rang
+    Gothic, Arena, Pagoda, Temple, Islamic, Fortress, Iron, Imperial, Palace, Ruin, Pyramid, Khmer,   // monuments, à garder en dernier : building.frag les reconnaît à leur rang
     Count
 };
 constexpr int kFirstLandmark = int(FacadeStyle::Gothic);   ///< Première famille de monument ; comme FIRST_LANDMARK dans building.frag
@@ -68,14 +75,29 @@ struct FacadeLook {
  */
 FacadeLook chooseFacade(const BuildingTraits& traits, double lat, double lon, double area, double height, quint32 seed);
 
+/** @brief Architecture habituelle des palais, des châteaux et des temples d'un lieu, quand la carte ne la précise pas. */
+enum class Heritage : quint8 { Europe, Japan, China, SouthAsia, MiddleEast, Andes, MesoAmerica, Other };
+/** @brief Aire culturelle d'un lieu (rad), par grands rectangles. */
+Heritage heritageOf(double lat, double lon);
+
+/** @brief Monument de la liste intégrée ; les couleurs valent 0xRRVVBB, 0 si la famille décide. */
+struct LandmarkSite {
+    double lat, lon, radius;   ///< Position (degrés) et rayon (m)
+    Landmark kind;   ///< Architecture
+    double area = 0;   ///< Emprise minimale d'un bâtiment (m²) : écarte les immeubles voisins
+    quint32 wall = 0, roof = 0;   ///< Teintes
+    bool glass = false;   ///< Volume vitré
+};
 /**
  * @brief Reconnaît un monument célèbre à sa position, sans réseau ni attribut.
  *
  * @param lat latitude du centre du bâtiment (rad)
  * @param lon longitude du centre du bâtiment (rad)
- * @param height hauteur du bâtiment (m) ; les constructions basses alentour sont ignorées
+ * @param height hauteur du bâtiment (m) ; les constructions basses alentour sont ignorées, sauf pour des ruines
+ * @param area emprise au sol (m²)
+ * @return le monument, ou nullptr
  */
-Landmark knownLandmark(double lat, double lon, double height);
+const LandmarkSite* knownLandmark(double lat, double lon, double height, double area);
 
 /** @brief Usage d'après les attributs « usage » et « nature » de la BD TOPO. */
 BuildingUse buildingUse(const QByteArray& usage, const QByteArray& nature);

@@ -664,7 +664,7 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
     const bool raw = source.heightFormat == gf::HeightFormat::Raw32;
     QString landmarkQuery;
     const int zoom = key.id.z;
-    if (source.landmarkSearch && !m_offline && m_camera.range <= 3500.0 &&
+    if (source.landmarkSearch && !m_offline && m_camera.range <= 12000.0 &&
         key.id.x == int(gf::lonToTile(m_camera.lon, zoom)) && key.id.y == int(gf::latToTile(m_camera.lat, zoom))) {
         const double west = gf::tileLon(key.id.x, zoom) / gf::kDeg;
         const double east = gf::tileLon(key.id.x + 1, zoom) / gf::kDeg;
@@ -673,8 +673,8 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
         const QString bbox = QStringLiteral("(%1,%2,%3,%4)").arg(south, 0, 'f', 7).arg(west, 0, 'f', 7).arg(north, 0, 'f', 7).arg(east, 0, 'f', 7);
         const QString query = QStringLiteral("[out:json][timeout:12];("
             "way[\"building:part\"]%1;"
-            "nwr[\"name\"][\"building\"~\"^(cathedral|church|temple|mosque|synagogue|castle|palace|pagoda|shrine|amphitheatre)$\"]%1;"
-            "nwr[\"name\"][\"historic\"~\"^(monument|castle|cathedral|fort|city_gate)$\"]%1;"
+            "nwr[\"name\"][\"building\"~\"^(cathedral|church|temple|mosque|synagogue|castle|palace|pagoda|shrine|amphitheatre|pyramid|ruins)$\"]%1;"
+            "nwr[\"name\"][\"historic\"~\"^(monument|castle|cathedral|fort|city_gate|palace|manor|ruins|archaeological_site)$\"]%1;"
             "nwr[\"name\"][\"tourism\"~\"^(museum|attraction)$\"]%1;"
             "nwr[\"name\"][\"amenity\"=\"place_of_worship\"]%1;"
             ");out geom;").arg(bbox);

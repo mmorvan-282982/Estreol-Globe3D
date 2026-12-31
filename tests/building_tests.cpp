@@ -209,8 +209,9 @@ static void osmLandmarks() {
 /** @brief Monuments : reconnaissance, emprises OSM, travées continues sur une courbe, couronnement. */
 static void monuments() {
     // Position : le monument, pas ses voisins ni une construction basse.
-    const auto known = [](double lat, double lon, double height) { return knownLandmark(lat * kDeg, lon * kDeg, height); };
+    const auto known = [](double lat, double lon, double height) { const LandmarkSite* s = knownLandmark(lat * kDeg, lon * kDeg, height, 5000); return s ? s->kind : Landmark::None; };
     CHECK(known(48.8530, 2.3499, 35) == Landmark::Gothic && known(41.8902, 12.4922, 48) == Landmark::Arena && known(48.8583, 2.2945, 300) == Landmark::Iron);
+    CHECK(known(-13.1633, -72.5456, 5) == Landmark::Ruin && known(39.9163, 116.3972, 5) == Landmark::Imperial && known(48.8604, 2.3385, 28) == Landmark::Palace && known(29.9792, 31.1342, 138) == Landmark::Pyramid);
     CHECK(known(48.8530, 2.3499, 4) == Landmark::None && known(48.8570, 2.3499, 35) == Landmark::None && known(0, 0, 50) == Landmark::None);
 
     // Une tour de cathédrale haute de 69 m, sans autre attribut que sa hauteur, n'est pas un immeuble de verre.
@@ -244,6 +245,42 @@ static void monuments() {
     CHECK(decode(named("Grande Mosquée", "building", "mosque"), false, true, m) && styleOf(m) == FacadeStyle::Islamic);
     CHECK(decode(named("五重塔", "building", "pagoda"), false, true, m) && styleOf(m) == FacadeStyle::Pagoda);
     CHECK(decode(named("Temple de Mars", "building", "temple", "historic:civilization", "ancient_roman"), false, true, m) && styleOf(m) == FacadeStyle::Temple);
+
+    CHECK(decode(named("Schloss Test", "building", "palace"), false, true, m) && styleOf(m) == FacadeStyle::Palace);
+    CHECK(decode(named("Site ancien", "historic", "ruins"), false, true, m) && styleOf(m) == FacadeStyle::Ruin);
+    CHECK(decode(named("Temple hindou", "building", "temple", "religion", "hindu"), false, true, m) && styleOf(m) == FacadeStyle::Khmer);
+    CHECK(heritageOf(35.0 * kDeg, 135.7 * kDeg) == Heritage::Japan && heritageOf(37.58 * kDeg, 126.98 * kDeg) == Heritage::China && heritageOf(-13.2 * kDeg, -72.5 * kDeg) == Heritage::Andes && heritageOf(48.9 * kDeg, 2.3 * kDeg) == Heritage::Europe);
+
+    // Formes : toute architecture, tout toit, tout contour. Jamais de nombre invalide, jamais plus haut que la carte sauf coupole ajoutée, ruine et pyramide sans mesure.
+    const double perMetre = 1 / (metersPerPixel(15, tileLat(id.y + 0.5, 15), 1) / 4096);
+    QList<QList<QList<RingPoint>>> plans{{square(2000, 2000, 20 * perMetre)}, {square(2000, 2000, 1.2 * perMetre)}, {{{2000, 2000}, {2000 + 60 * perMetre, 2000}, {2000 + 60 * perMetre, 2000 + 14 * perMetre}, {2000, 2000 + 14 * perMetre}}},
+        {{{2000, 2000}, {2000 + 50 * perMetre, 2000}, {2000 + 50 * perMetre, 2000 + 12 * perMetre}, {2000 + 12 * perMetre, 2000 + 12 * perMetre}, {2000 + 12 * perMetre, 2000 + 40 * perMetre}, {2000, 2000 + 40 * perMetre}}}};
+    QList<RingPoint> disc, court = square(2000 + 15 * perMetre, 2000 + 15 * perMetre, 30 * perMetre);
+    for (int k = 0; k < 24; ++k) disc.append({2000 + 9 * perMetre * qCos(k * kPi / 12), 2000 + 9 * perMetre * qSin(k * kPi / 12)});
+    std::reverse(court.begin(), court.end());
+    plans.append({disc});
+    plans.append({square(2000, 2000, 60 * perMetre), court});
+    for (int kind = 1; kind <= int(Landmark::Khmer); ++kind)
+        for (int form = 0; form <= int(RoofForm::Onion); ++form)
+            for (const auto& plan : plans)
+                for (double high : {3.0, 5.0, 12.0, 70.0}) {
+                    BuildingMesh in = m, out;   // seules la tuile et son origine servent
+                    in.zones = {};
+                    BuildingOutline o;
+                    o.rings = plan;
+                    o.top = high;
+                    o.uncertainty = 1;
+                    o.traits.landmark = Landmark(kind);
+                    o.traits.form = RoofForm(form);
+                    in.outlines = {o};
+                    rebuildBuildings(in, {}, {}, out);
+                    float peak = 0;
+                    bool sane = !out.vertices.isEmpty() && out.vertices.size() % 3 == 0 && out.vertices.size() < 60000;
+                    for (const BuildingVertex& v : out.vertices) { sane = sane && qIsFinite(v.pos[0]) && qIsFinite(v.height) && qIsFinite(v.cell[0]) && qIsFinite(v.cell[1]) && qAbs(v.pos[0]) < 1e5f; peak = qMax(peak, v.height); }
+                    const bool free = kind == int(Landmark::Ruin) || kind == int(Landmark::Pyramid) || kind == int(Landmark::Islamic);
+                    if (!(sane && peak > 1 && (free || peak < high * 1.35 + 1.5))) say(QStringLiteral("forme %1, toit %2, hauteur %3 : sommet %4").arg(kind).arg(form).arg(high).arg(double(peak)));
+                    CHECK(sane && peak > 1 && (free || peak < high * 1.35 + 1.5));
+                }
 
     // Sans partie détaillée, le monument donne son aspect au volume de base, et à lui seul. Contour : une ellipse de 188 m sur 156 m.
     const double unit = metersPerPixel(15, tileLat(id.y + 0.5, 15), 1) / 4096;
@@ -431,7 +468,7 @@ static void facades() {
     }
     CHECK(walls >= 40 && blank == 12 && doors == 12);   // six sommets par mur : un mur mitoyen et une porte par bâtiment
 
-    const auto isMasonry = [](S s) { return s == S::Arena || s == S::Temple || s == S::Fortress || s == S::Iron; };   // monuments sans vitrage
+    const auto isMasonry = [](S s) { return s == S::Arena || s == S::Temple || s == S::Fortress || s == S::Iron || s == S::Ruin || s == S::Pyramid || s == S::Khmer; };   // monuments sans vitrage
 
     // Textures : raccord d'une travée à l'autre, relief dans ses bornes, vitres là où il en faut.
     for (int s = 0; s < int(S::Count); ++s) {
