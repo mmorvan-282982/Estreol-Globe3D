@@ -74,7 +74,9 @@ const FacadeModel& facadeModel(FacadeStyle style) {
     static const FacadeModel kModels[] = {
         {"enduit", 2.9f, 2.8f}, {"enduit à volets", 3.0f, 2.8f}, {"pierre de pays", 3.0f, 2.7f}, {"brique", 2.6f, 2.8f}, {"colombages", 2.8f, 2.6f}, {"pierre de taille à balcons", 2.3f, 3.2f},
         {"béton", 3.2f, 2.8f}, {"logement récent", 3.4f, 2.9f}, {"verre", 3.0f, 3.5f}, {"bardage métallique", 5.0f, 4.5f}, {"grange", 4.5f, 4.0f}, {"édifice religieux", 5.5f, 11.0f},
-        {"pierre classique", 3.4f, 4.6f}, {"bardeaux de bois", 3.0f, 2.9f}, {"brique américaine", 2.5f, 3.2f}, {"maison japonaise", 3.2f, 2.8f}, {"immeuble japonais", 3.4f, 2.9f}, {"commerce", 4.5f, 4.2f}};
+        {"pierre classique", 3.4f, 4.6f}, {"bardeaux de bois", 3.0f, 2.9f}, {"brique américaine", 2.5f, 3.2f}, {"maison japonaise", 3.2f, 2.8f}, {"immeuble japonais", 3.4f, 2.9f}, {"commerce", 4.5f, 4.2f},
+        {"gothique", 5.2f, 10.0f, 1.2f}, {"arcades romaines", 6.6f, 11.5f, 1.2f}, {"pagode", 3.4f, 5.0f, 1.2f}, {"colonnade antique", 4.2f, 12.0f, 1.2f}, {"arcs persans et ottomans", 5.0f, 9.0f, 1.2f},
+        {"forteresse", 5.0f, 6.0f, 1.2f}, {"treillis de fer", 6.0f, 6.0f, 1.2f}};
     static_assert(sizeof kModels / sizeof kModels[0] == size_t(FacadeStyle::Count));
     return kModels[qMin(int(style), int(FacadeStyle::Count) - 1)];
 }
@@ -92,7 +94,8 @@ FacadeLook chooseFacade(const BuildingTraits& t, double lat, double lon, double 
     const double r = chance(seed, 1);
     const int year = t.year;
     S style = S::Render;
-    switch (t.use) {
+    if (t.landmark != Landmark::None) style = S(kFirstLandmark + int(t.landmark) - 1);
+    else switch (t.use) {
         case BuildingUse::Religious: style = S::Church; break;
         case BuildingUse::Monument: style = S::Classical; break;
         case BuildingUse::Industry: style = S::Metal; break;
@@ -143,8 +146,10 @@ FacadeLook chooseFacade(const BuildingTraits& t, double lat, double lon, double 
     const double storey = double(facadeModel(style).storey);
     out.storeys = qBound(1, qRound(height / storey), 250);
     // Un nombre d'étages relevé n'est suivi que s'il donne des étages d'une hauteur plausible.
-    if (t.floors > 0 && style != S::Church && style != S::Metal && height / t.floors > 2.2 && height / t.floors < 5.5) out.storeys = t.floors;
-    out.shops = style == S::Shop || (out.storeys >= 3 && (style == S::Haussmann || style == S::Brownstone || style == S::JapanFlats ? chance(seed, 3) < 0.55 : flats && chance(seed, 3) < 0.22));
+    if (style == S::Pagoda) { if (t.floors > 0 && height / t.floors > 3 && height / t.floors < 9) out.storeys = t.floors; }
+    else if (isLandmark(style)) {}   // un étage de monument n'est pas un étage d'habitation
+    else if (t.floors > 0 && style != S::Church && style != S::Metal && height / t.floors > 2.2 && height / t.floors < 5.5) out.storeys = t.floors;
+    out.shops = !isLandmark(style) && (style == S::Shop || (out.storeys >= 3 && (style == S::Haussmann || style == S::Brownstone || style == S::JapanFlats ? chance(seed, 3) < 0.55 : flats && chance(seed, 3) < 0.22)));
 
     // Teintes.
     static const Tone kCream[] = {{{226, 214, 188}}, {{216, 200, 172}}, {{232, 226, 210}}, {{208, 194, 170}}, {{222, 206, 184}}, {{204, 198, 186}}};
@@ -160,7 +165,18 @@ FacadeLook chooseFacade(const BuildingTraits& t, double lat, double lon, double 
     static const Tone kBarn[] = {{{128, 100, 74}}, {{112, 90, 70}}, {{146, 122, 96}}};
     static const Tone kConcrete[] = {{{196, 190, 180}}, {{206, 204, 198}}, {{182, 176, 168}}, {{214, 204, 186}}};
     static const Tone kTiles[] = {{{204, 192, 174}}, {{186, 170, 150}}, {{214, 210, 204}}, {{160, 140, 124}}, {{176, 176, 174}}};
+    static const Tone kTravertine[] = {{{212, 194, 160}}, {{206, 186, 150}}, {{218, 202, 172}}};
+    static const Tone kVermilion[] = {{{172, 58, 38}}, {{158, 50, 36}}, {{180, 70, 46}}};
+    static const Tone kGold[] = {{{214, 166, 70}}, {{222, 178, 86}}};
+    static const Tone kMarble[] = {{{232, 222, 202}}, {{226, 214, 190}}, {{236, 228, 212}}};
+    static const Tone kIron[] = {{{132, 104, 78}}, {{126, 98, 74}}};
     switch (style) {
+        case S::Gothic: if (land == Land::Brittany) tint(out.wall, kGranite, seed, 10); else tint(out.wall, kLutetian, seed, 10); break;
+        case S::Arena: tint(out.wall, kTravertine, seed, 10); break;
+        case S::Pagoda: if (land == Land::Hot || (land == Land::EastAsia && lat < 21 * kDeg && lon < 106 * kDeg)) tint(out.wall, kGold, seed, 10); else tint(out.wall, kVermilion, seed, 10); break;
+        case S::Temple: case S::Islamic: tint(out.wall, kMarble, seed, 10); break;
+        case S::Fortress: if (land == Land::Brittany || land == Land::Alps || land == Land::Britain) tint(out.wall, kGranite, seed, 10); else tint(out.wall, kLimestone, seed, 10); break;
+        case S::Iron: tint(out.wall, kIron, seed, 10); break;
         case S::Haussmann: case S::Classical: case S::Church: if (land == Land::Brittany) tint(out.wall, kGranite, seed, 10); else tint(out.wall, kLutetian, seed, 10); break;
         case S::Stone: if (land == Land::Brittany || land == Land::Alps || land == Land::Britain) tint(out.wall, kGranite, seed, 10); else tint(out.wall, kLimestone, seed, 10); break;
         case S::Brick: case S::Brownstone: tint(out.wall, kRedBrick, seed, 10); break;
@@ -183,13 +199,51 @@ FacadeLook chooseFacade(const BuildingTraits& t, double lat, double lon, double 
                       kFlat[] = {{{128, 126, 122}}, {{146, 142, 136}}}, kShingle[] = {{{104, 98, 92}}, {{88, 84, 82}}, {{118, 104, 92}}};
     RoofMaterial cover = t.roof;
     if (cover == RoofMaterial::Unknown)
-        cover = style == S::Haussmann ? RoofMaterial::Zinc : flats || style == S::Metal || style == S::Shop ? RoofMaterial::Concrete : land == Land::Brittany || land == Land::Britain || land == Land::Japan ? RoofMaterial::Slate : america ? RoofMaterial::Other : RoofMaterial::Tile;
+        cover = style == S::Gothic ? RoofMaterial::Zinc : style == S::Pagoda ? RoofMaterial::Slate : style == S::Fortress ? RoofMaterial::Slate : isLandmark(style) ? RoofMaterial::Concrete : style == S::Haussmann ? RoofMaterial::Zinc : flats || style == S::Metal || style == S::Shop ? RoofMaterial::Concrete : land == Land::Brittany || land == Land::Britain || land == Land::Japan ? RoofMaterial::Slate : america ? RoofMaterial::Other : RoofMaterial::Tile;
     if (cover == RoofMaterial::Tile) { if (land == Land::South || land == Land::Italy || land == Land::Iberia) tint(out.roof, kCanal, seed, 20); else tint(out.roof, kTile, seed, 20); }
     else if (cover == RoofMaterial::Slate) tint(out.roof, kSlate, seed, 20);
     else if (cover == RoofMaterial::Zinc) tint(out.roof, kZinc, seed, 20);
     else if (cover == RoofMaterial::Concrete) tint(out.roof, kFlat, seed, 20);
     else tint(out.roof, kShingle, seed, 20);
+    // Terrasse d'un monument de pierre ou plate-forme de fer : la matière des murs, un peu plus sombre.
+    if (t.roof == RoofMaterial::Unknown && (style == S::Arena || style == S::Temple || style == S::Islamic || style == S::Iron))
+        for (int k = 0; k < 3; ++k) out.roof[k] = quint8(out.wall[k] * 0.9);
     return out;
+}
+
+/** @details Positions et rayons écrits de mémoire, arrondis à quelques dizaines de mètres : à vérifier avant d'en ajouter d'autres sur ce modèle. */
+Landmark knownLandmark(double latRad, double lonRad, double height) {
+    using L = Landmark;
+    static const struct { double lat, lon, radius; L kind; } kSites[] = {
+        {48.8530, 2.3499, 70, L::Gothic}, {48.8554, 2.3450, 25, L::Gothic},   // Notre-Dame, Sainte-Chapelle
+        {49.2538, 4.0341, 80, L::Gothic}, {48.4477, 1.4877, 75, L::Gothic}, {49.8947, 2.3022, 80, L::Gothic},   // Reims, Chartres, Amiens
+        {48.5818, 7.7510, 65, L::Gothic}, {49.4402, 1.0950, 75, L::Gothic},   // Strasbourg, Rouen
+        {50.9413, 6.9583, 80, L::Gothic}, {48.2085, 16.3731, 60, L::Gothic}, {50.0909, 14.4005, 65, L::Gothic},   // Cologne, Vienne, Prague
+        {45.4641, 9.1919, 85, L::Gothic}, {37.3858, -5.9931, 80, L::Gothic}, {42.3408, -3.7044, 60, L::Gothic},   // Milan, Séville, Burgos
+        {41.4036, 2.1744, 65, L::Gothic}, {40.7585, -73.9760, 45, L::Gothic},   // Sagrada Família, Saint-Patrick de New York
+        {51.4993, -0.1273, 70, L::Gothic}, {51.4995, -0.1246, 110, L::Gothic},   // abbaye et palais de Westminster
+        {41.8902, 12.4922, 90, L::Arena}, {43.8349, 4.3596, 70, L::Arena}, {43.6777, 4.6308, 70, L::Arena},   // Colisée, Nîmes, Arles
+        {45.4390, 10.9944, 75, L::Arena}, {44.8732, 13.8502, 70, L::Arena}, {35.2964, 10.7069, 80, L::Arena},   // Vérone, Pula, El Jem
+        {35.7148, 139.7967, 80, L::Pagoda}, {34.9804, 135.7480, 110, L::Pagoda}, {34.6147, 135.7342, 60, L::Pagoda},   // Senso-ji, To-ji, Horyu-ji
+        {35.0394, 135.7292, 20, L::Pagoda}, {34.9949, 135.7850, 60, L::Pagoda}, {34.6890, 135.8398, 50, L::Pagoda},   // Kinkaku-ji, Kiyomizu-dera, Todai-ji
+        {34.8394, 134.6939, 55, L::Pagoda}, {34.6873, 135.5262, 45, L::Pagoda},   // châteaux de Himeji et d'Osaka
+        {39.8822, 116.4066, 45, L::Pagoda}, {39.9163, 116.3972, 350, L::Pagoda}, {37.5796, 126.9770, 180, L::Pagoda},   // temple du Ciel, Cité interdite, Gyeongbokgung
+        {13.7437, 100.4889, 45, L::Pagoda}, {16.7983, 96.1497, 90, L::Pagoda},   // Wat Arun, Shwedagon
+        {37.9715, 23.7267, 45, L::Temple}, {37.9756, 23.7215, 22, L::Temple}, {41.8986, 12.4769, 40, L::Temple},   // Parthénon, Héphaïstéion, Panthéon de Rome
+        {48.8462, 2.3461, 55, L::Temple}, {48.8700, 2.3245, 55, L::Temple}, {43.8383, 4.3561, 20, L::Temple},   // Panthéon et Madeleine à Paris, Maison carrée
+        {38.8893, -77.0502, 40, L::Temple}, {52.5163, 13.3777, 25, L::Temple},   // Lincoln Memorial, porte de Brandebourg
+        {27.1751, 78.0421, 70, L::Islamic}, {41.0086, 28.9802, 60, L::Islamic}, {41.0054, 28.9768, 60, L::Islamic}, {41.0162, 28.9640, 60, L::Islamic},   // Taj Mahal, Sainte-Sophie, Mosquée bleue, Süleymaniye
+        {31.7780, 35.2354, 35, L::Islamic}, {33.6085, -7.6327, 110, L::Islamic}, {24.4128, 54.4750, 160, L::Islamic},   // dôme du Rocher, Hassan II, Cheikh Zayed
+        {39.6548, 66.9757, 100, L::Islamic}, {32.6546, 51.6777, 80, L::Islamic}, {31.6239, -7.9936, 50, L::Islamic}, {37.8789, -4.7794, 90, L::Islamic},   // Registan, Ispahan, Koutoubia, Cordoue
+        {51.5081, -0.0761, 100, L::Fortress}, {43.2064, 2.3646, 90, L::Fortress}, {55.9486, -3.1999, 100, L::Fortress},   // Tour de Londres, Carcassonne, Édimbourg
+        {41.9031, 12.4663, 55, L::Fortress}, {43.9509, 4.8075, 70, L::Fortress}, {47.4701, -0.5600, 90, L::Fortress}, {40.9525, -4.1325, 45, L::Fortress},   // château Saint-Ange, palais des Papes, Angers, Ségovie
+        {48.8583, 2.2945, 75, L::Iron}, {35.6586, 139.7454, 45, L::Iron}};   // tours Eiffel et de Tokyo
+    if (height < 6) return L::None;
+    for (const auto& s : kSites) {
+        const double north = (latRad - s.lat * kDeg) * 6371000.0, east = (lonRad - s.lon * kDeg) * 6371000.0 * qCos(latRad);
+        if (north * north + east * east < s.radius * s.radius) return s.kind;
+    }
+    return L::None;
 }
 
 /** @details Valeurs de la BD TOPO : une nature remarquable l'emporte sur l'usage. */

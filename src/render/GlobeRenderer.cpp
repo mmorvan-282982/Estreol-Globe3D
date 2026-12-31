@@ -500,7 +500,7 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
     // Façades : peintes en arrière-plan, bien avant que le premier bâtiment ne soit à l'écran.
     m_wallCells = QList<FacadeCell>(kFacadeLayers);
     FacadeCell* const cells = m_wallCells.data();
-    for (int k = 0; k < kFacadeLayers; ++k) m_painters.start([cells, k] { cells[k] = paintFacade(FacadeStyle(k / kFacadeParts), FacadePart(k % kFacadeParts)); });
+    for (int k = 0; k < kFacadeLayers; ++k) m_painters.start([cells, k] { cells[k] = paintFacadeLayer(k); });
 
     // Arbres : formes et feuillages sont calculés ici une fois pour toutes.
     m_trees.build();

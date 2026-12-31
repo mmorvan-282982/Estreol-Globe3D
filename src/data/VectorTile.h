@@ -88,6 +88,12 @@ struct BuildingFix {
     QList<Photo> photos;
 };
 
+/** @brief Emprise d'un monument nommé dans OSM : elle donne son aspect aux volumes qu'elle contient. */
+struct LandmarkZone {
+    QList<RingPoint> ring;   ///< Contour, en unités de la tuile ; un seul point si le monument est un simple repère
+    BuildingTraits traits;   ///< Usage, architecture, matériaux et couleur
+};
+
 /** @brief Bâtiments d'une tuile, prêts à être envoyés au GPU. */
 struct BuildingMesh {
     Vec3d center;   ///< Origine des positions (m, ECEF)
@@ -98,6 +104,7 @@ struct BuildingMesh {
     TileId id;   ///< Tuile d'origine
     double extent = 4096;   ///< Côté de la tuile, dans les unités des contours
     QList<BuildingOutline> outlines;   ///< Contours et hauteurs, dans le même ordre que @ref feet
+    QList<LandmarkZone> zones;   ///< Monuments nommés, remplis par decodeOsmLandmarkParts() seulement
     QList<QByteArray> facades;   ///< Photos de façades redressées, RGBA, kFacadeSide × kFacadeSide pixels ; vides une fois transférées
 };
 
@@ -115,11 +122,12 @@ bool decodeBuildings(const QByteArray& bytes, const TileId& id, const BuildingSc
 /**
  * @brief Construit les volumes de parties de bâtiments OSM détaillées, uniquement si le carreau contient un repère nommé.
  *
+ * Les emprises des monuments, chemins et relations, sont rendues dans BuildingMesh::zones même sans partie détaillée.
  * Les contours sans hauteur ni nombre d'étages explicites sont ignorés ; les bâtiments de base restent alors inchangés.
  */
 bool decodeOsmLandmarkParts(const QByteArray& bytes, const TileId& id, BuildingMesh& out);
 
-/** @brief Remplace les volumes de base recouverts par des parties OSM détaillées puis reconstruit le maillage. */
+/** @brief Remplace les volumes de base recouverts par des parties OSM détaillées, donne aux autres l'aspect du monument qui les contient, puis reconstruit le maillage. */
 void mergeLandmarkBuildings(const BuildingMesh& base, const BuildingMesh& detailed, BuildingMesh& out);
 
 /**

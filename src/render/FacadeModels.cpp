@@ -375,13 +375,511 @@ void compose(Wall& m, FacadeStyle style, FacadePart part) {
             m.each(0.0, 0.0, m.w, 1.10, [&](double x, double y, qsizetype i) { const double fx = x / 0.227 - std::floor(x / 0.227), fy = y / 0.06 - std::floor(y / 0.06); if (fx < 0.03 || fy < 0.09) { m.rgb[i * 3] *= 0.8f; m.rgb[i * 3 + 1] *= 0.8f; m.rgb[i * 3 + 2] *= 0.8f; } });
             m.rect(0, 1.10, m.w, 1.16, {0.40, 0.41, 0.42}, 0.17);
             break;
-        case S::Shop: case S::Count:
+        case S::Shop: default:
             cover(m, Ground::Ribs);
             if (ground && !blank) { window(m, c, 0.15, m.w - 0.3, 2.6, 0.10, kDarkFrame, entry ? 4 : 3, 1, 0, 0.05, false); m.rect(0, 2.95, m.w, 3.7, {0.24, 0.32, 0.42}, 0.10, 0.2); m.rect(0, 2.80, m.w, 2.95, {0.3, 0.3, 0.3}, 0.16); }
             break;
     }
 }
 
+// ---- Monuments ----
+
+/** @brief Distance (m) d'un point au bord d'une baie en arc, positive à l'intérieur. @p x et @p y partent du centre de la naissance de l'arc ; @p r = @p half donne un plein cintre, plus grand un arc brisé. */
+double archway(double x, double y, double half, double r) { return y <= 0 ? half - qAbs(x) : r - qHypot(qAbs(x) + r - half, y); }
+/** @brief Applique f(x, y, indice, distance au bord) dans une baie en arc élargie de @p border. */
+template <class F>
+void arch(Wall& m, double x, double y0, double spring, double half, double r, double border, const F& f) {
+    const double rise = qSqrt(qMax(0.0, r * r - (r - half) * (r - half)));
+    m.each(x - half - border, y0, x + half + border, spring + rise + border * 2, [&](double px, double py, qsizetype i) {
+        const double d = archway(px - x, py - spring, half, r);
+        if (d > -border) f(px, py, i, d);
+    });
+}
+/** @brief Pierre : grain et légère variation d'un bloc à l'autre, à la teinte du bâtiment. */
+Color stone(double x, double y, double light) {
+    const double k = light * (0.93 + 0.10 * noise(x * 9, y * 9, 4096, 4096, 61) + 0.05 * noise(x * 40, y * 40, 4096, 4096, 62));
+    return {k, k * 0.992, k * 0.975};
+}
+/** @brief Moulure filante à profil : bandeau, gorge, larmier. */
+void cornice(Wall& m, double y, double h, double out, double light = 1) {
+    m.each(0, y, m.w, y + h, [&](double x, double py, qsizetype i) {
+        const double t = (py - y) / h, step = t < 0.22 ? 0.35 : t < 0.34 ? 0.25 : t < 0.70 ? 0.45 + 0.35 * (t - 0.34) / 0.36 : 1.0;
+        m.put(i, stone(x, py, light * (t > 0.92 ? 0.86 : 1)), out * step, 1);
+    });
+}
+/** @brief Colonne ou demi-colonne ronde, cannelée si @p flutes n'est pas nul. */
+void column(Wall& m, double x, double y0, double y1, double radius, double base, double out, int flutes, double light = 1) {
+    m.each(x - radius, y0, x + radius, y1, [&](double px, double py, qsizetype i) {
+        const double t = (py - y0) / (y1 - y0), r = radius * (1 - 0.14 * t * t), u = (px - x) / r;
+        if (qAbs(u) >= 1) return;
+        const double groove = flutes ? 0.5 + 0.5 * qCos(qAsin(u) * 2 * flutes) : 0;
+        m.put(i, stone(px, py, light * (1.02 - 0.16 * groove)), base + (out - base) * qSqrt(1 - u * u) - 0.035 * groove, 1);
+    });
+}
+/** @brief Vitrail : verres de couleur sertis de plomb. */
+void stained(Wall& m, qsizetype i, double x, double y, double depth) {
+    const double u = x / 0.17 + 0.5 * qSin(y * 4.1), v = y / 0.23, fu = u - std::floor(u), fv = v - std::floor(v), t = hash(int(std::floor(u)), int(std::floor(v)), 71), k = 0.75 + 0.5 * hash(int(std::floor(u)), int(std::floor(v)), 72);
+    if (qMin(qMin(fu, 1 - fu) * 0.17, qMin(fv, 1 - fv) * 0.23) < 0.012) { m.put(i, {0.02, 0.02, 0.022}, depth + 0.015, 0); return; }
+    const Color c = t < 0.42 ? Color{0.035, 0.065, 0.24} : t < 0.64 ? Color{0.22, 0.025, 0.03} : t < 0.76 ? Color{0.24, 0.15, 0.03} : t < 0.88 ? Color{0.03, 0.13, 0.07} : Color{0.12, 0.13, 0.15};
+    m.put(i, c * k, depth, 0, 0.55);
+}
+/** @brief Rose ou oculus polylobé : anneau de pierre, lobes de vitrail. */
+void oculus(Wall& m, double x, double y, double radius, int lobes, double front, double back) {
+    m.each(x - radius, y - radius, x + radius, y + radius, [&](double px, double py, qsizetype i) {
+        const double dx = px - x, dy = py - y, r = qHypot(dx, dy);
+        if (r > radius) return;
+        const double sector = 2 * kPi / lobes, a = std::atan2(dy, dx) - kPi / 2, turned = a - sector * std::round(a / sector), ring = radius * 0.50;
+        const bool open = r < radius * 0.22 || qHypot(r * qCos(turned) - ring, r * qSin(turned)) < qMin(radius * 0.36, ring * qSin(sector / 2) * 0.90);
+        if (open) stained(m, i, px, py, back); else m.put(i, stone(px, py, 0.98), front - 0.05 * qBound(0.0, (radius - r) / 0.08, 1.0), 1);
+    });
+}
+
+/** @brief Gothique : contreforts à pinacle, grandes verrières à remplage, portail à voussures, galerie haute. */
+void gothic(Wall& m, FacadePart part) {
+    const double c = m.w / 2;
+    cover(m, Ground::Ashlar);
+    if (part == BlankWall) { cornice(m, 0, 0.35, 0.16); cornice(m, 6.2, 0.22, 0.09); return; }
+    const auto buttress = [&](double top) {
+        for (double x : {0.0, m.w})
+            m.each(x - 0.56, 0, x + 0.56, top, [&](double px, double py, qsizetype i) {
+                const double d = qAbs(px - x), slim = py > 5.6 ? 0.44 : 0.56, bevel = py > 5.2 && py < 5.6 ? (5.6 - py) / 0.4 : py <= 5.2 ? 1.0 : 0.0;
+                if (d > slim) return;
+                const double course = py / 0.42 - std::floor(py / 0.42);
+                m.put(i, stone(px, py, course < 0.03 ? 0.75 : 1.0), 0.32 + 0.14 * bevel - (course < 0.03 ? 0.012 : 0), 1);
+            });
+        // Pinacle : flèche mince à crochets.
+        for (double x : {0.0, m.w})
+            m.each(x - 0.60, top - 0.1, x + 0.60, m.h, [&](double px, double py, qsizetype i) {
+                const double t = (py - top) / (m.h - top), d = qAbs(px - x), hook = std::fmod(py, 0.34) < 0.15 ? 0.09 : 0.0;
+                if (d < 0.46 * (1 - t) + hook * (1 - t * 0.6)) m.put(i, stone(px, py, 1.03), 0.30 + 0.14 * qMax(0.0, 1 - d / 0.46), 1);
+            });
+    };
+    // Verrière : ébrasement mouluré, deux lancettes, oculus, meneaux.
+    const auto stainedWindow = [&](double y0, double spring, double half) {
+        const double r = half * 2, back = -0.62, stoneAt = -0.40;
+        arch(m, c, y0 - 0.2, spring, half, r, 0.40, [&](double x, double y, qsizetype i, double d) {
+            if (y < y0 && d > 0) { m.put(i, stone(x, y, 1.0), 0.10 - 0.5 * qMax(0.0, y - y0 + 0.2), 1); return; }
+            if (d <= 0) { const double t = -d / 0.40; m.put(i, stone(x, y, 1.03), t > 0.72 ? 0.18 : t > 0.45 ? 0.06 : t > 0.22 ? 0.12 : 0.02, 1); return; }   // archivolte
+            if (d < 0.30) { const int s = int(d / 0.10); m.put(i, stone(x, y, 1.0 - 0.05 * s), -0.06 - 0.13 * s + 0.05 * qSin(d / 0.10 * 2 * kPi), 1); return; }   // colonnettes de l'ébrasement
+            const double sub = (half - 0.30) / 2, mid = qAbs(qAbs(x - c) - sub), low = spring - 0.55, inner = archway(mid, y - low, sub, sub * 2);
+            const double bar = qMin(d - 0.30, qAbs(x - c));   // cadre et meneau central
+            if (bar < 0.065 && (d < 0.365 || y < low + sub)) { m.put(i, stone(x, y, 1.0), stoneAt + 0.05, 1); return; }
+            if (inner > 0.075) { if (mid < 0.03 || std::fmod(y, 1.15) < 0.035) m.put(i, stone(x, y, 0.92), stoneAt - 0.07, 1); else stained(m, i, x, y, back); return; }
+            m.put(i, stone(x, y, 0.98), stoneAt, 1);
+        });
+        oculus(m, c, spring + half * 0.72, half * 0.42, 6, stoneAt + 0.04, back);
+    };
+    if (part == GroundDoor) {
+        const double spring = 4.3, half = 2.0;
+        arch(m, c, 0, spring, half, half * 1.75, 0.12, [&](double x, double y, qsizetype i, double d) {
+            if (d < 0) { m.put(i, stone(x, y, 1.04), 0.22, 1); return; }
+            if (d < 0.90) {   // cinq voussures peuplées de statuettes ; statues-colonnes dans les ébrasements
+                const int s = int(d / 0.18);
+                const double f = d / 0.18 - s, along = y <= spring ? y : spring + std::atan2(y - spring, qAbs(x - c) + 1e-6) * half, bead = std::fmod(along + s * 0.21, 0.46) / 0.46;
+                double k = 1.0 - 0.05 * s, z = 0.10 - 0.13 * s + 0.07 * qSin(f * kPi);
+                if (s & 1 && y > spring) { z += 0.07 * qSqrt(qMax(0.0, 1 - qPow((bead - 0.5) / 0.40, 2))); if (bead < 0.08) k *= 0.6; }
+                if (y > 1.3 && y < spring - 0.35 && !(s & 1)) { const double t = (y - 1.3) / (spring - 1.65), head = t > 0.86 ? 0.55 : 1; z += 0.09 * head * qSin(f * kPi); k *= 0.92 + 0.14 * noise(f * 5, y * 7, 64, 64, 77); }
+                m.put(i, stone(x, y, k), z, 1);
+                return;
+            }
+            const double z = -0.58;
+            if (y > 3.75) {   // tympan : registres de figures
+                const double row = std::fmod(y - 3.75, 0.62) / 0.62, cell = x / 0.24, f = cell - std::floor(cell), figure = qMax(0.0, 1 - qPow((f - 0.5) / 0.42, 2)) * (row > 0.12 && row < 0.90 ? 1 : 0);
+                m.put(i, stone(x, y, row < 0.10 ? 1.05 : 0.82 + 0.20 * figure), z + (row < 0.10 ? 0.12 : 0.11 * figure * (0.7 + 0.3 * hash(int(std::floor(cell)), int(y / 0.62), 78))), 1);
+                return;
+            }
+            if (qAbs(x - c) < 0.14) { m.put(i, stone(x, y, 1.0), z + 0.16, 1); return; }   // trumeau
+            const double p = x / 0.19, f = p - std::floor(p), scroll = qAbs(std::fmod(y, 1.2) - 0.6);
+            if (scroll < 0.05 + 0.03 * qSin(x * 22)) m.put(i, {0.035, 0.034, 0.036}, z + 0.04, 0); else m.put(i, Color{0.17, 0.055, 0.035} * (f < 0.07 ? 0.45 : 0.85 + 0.25 * hash(int(std::floor(p)), 3, 79)), z, 0);
+        });
+        for (double s : {-1.0, 1.0})   // gâble au-dessus du portail
+            m.each(0.2, 7.0, m.w - 0.2, m.h - 0.35, [&](double x, double y, qsizetype i) { const double line = (m.h - 0.5 - y) * 0.86, d = s * (x - c) - line; if (qAbs(d) < 0.10 || (d > 0 && d < 0.22 && std::fmod(y, 0.36) < 0.16)) m.put(i, stone(x, y, 1.04), 0.26, 1); });
+        buttress(8.2);
+        cornice(m, 0, 0.45, 0.20);
+        return;
+    }
+    if (part == CrownBay) {
+        // Galerie ajourée d'arcs trilobés, corniche feuillagée, balustrade.
+        cornice(m, 0, 0.35, 0.22);
+        constexpr int kBays = 4;
+        for (int k = 0; k < kBays; ++k) {
+            const double x = (k + 0.5) * m.w / kBays, half = 0.46;
+            arch(m, x, 0.75, 4.6, half, half * 2, 0.15, [&](double px, double py, qsizetype i, double d) {
+                if (d < 0) { m.put(i, stone(px, py, 1.03), 0.14, 1); return; }
+                const double lobe = qMin(qHypot(px - x, py - 4.95), qHypot(qAbs(px - x) - 0.20, py - 4.60));
+                if (py > 4.45 && lobe > 0.24) { m.put(i, stone(px, py, 0.96), -0.10, 1); return; }
+                const double slat = std::fmod(py, 0.42) / 0.42;   // abat-son
+                m.put(i, Color{0.075, 0.070, 0.065} * (0.5 + slat), -0.62 + 0.22 * (1 - slat), 0);
+            });
+        }
+        for (int k = 0; k <= kBays; ++k) column(m, k * m.w / kBays, 0.6, 4.5, 0.11, 0.0, 0.26, 0, 1.04);
+        m.each(0, 6.35, m.w, 6.80, [&](double x, double y, qsizetype i) { const double f = std::fmod(x, 0.52) / 0.52 - 0.5, leaf = qMax(0.0, 1 - 5 * f * f) * (0.6 + 0.4 * qSin(y * 14)); m.put(i, stone(x, y, 0.86 + 0.18 * leaf), 0.10 + 0.14 * leaf, 1); });
+        cornice(m, 6.80, 0.45, 0.42);
+        m.each(0, 7.25, m.w, 9.15, [&](double x, double y, qsizetype i) {
+            const double pitch = m.w / 6, dx = std::fmod(x, pitch) - pitch / 2, dy = y - 8.18, r = qHypot(dx, dy), four = qMin(qHypot(qAbs(dx) - 0.15, dy), qHypot(dx, qAbs(dy) - 0.15));
+            if (y < 7.45 || y > 8.88) { m.put(i, stone(x, y, 1.03), 0.36, 1); return; }
+            if (r < 0.40 ? four < 0.16 : qAbs(dx) < 0.30 && qAbs(dy) > 0.46) { m.put(i, {0.10, 0.105, 0.11}, -0.45, 0.15); return; }
+            m.put(i, stone(x, y, 1.0), 0.28, 1);
+        });
+        m.each(0, 9.15, m.w, m.h, [&](double x, double y, qsizetype i) { const double f = std::fmod(x, m.w / 6) / (m.w / 6) - 0.5; m.put(i, qAbs(f) < 0.5 * (m.h - y) / (m.h - 9.15) ? stone(x, y, 1.02) : Color{0.12, 0.125, 0.13}, qAbs(f) < 0.5 * (m.h - y) / (m.h - 9.15) ? 0.28 : -0.35, qAbs(f) < 0.5 * (m.h - y) / (m.h - 9.15) ? 1 : 0.15); });
+        for (double x : {0.0, m.w})   // gargouilles
+            m.each(x - 0.24, 6.55, x + 0.24, 7.15, [&](double px, double py, qsizetype i) { const double d = qHypot((px - x) / 0.22, (py - 6.85) / 0.28); if (d < 1) m.put(i, stone(px, py, 0.80), 0.47 * qSqrt(1 - d * d * 0.5), 1); });
+        return;
+    }
+    const bool ground = part == GroundBay;
+    stainedWindow(ground ? 3.1 : 1.5, ground ? 6.3 : 6.0, ground ? 1.35 : 1.45);
+    if (ground) {
+        for (int k = 0; k < 4; ++k) {   // arcature aveugle du soubassement
+            const double x = 0.62 + (k + 0.5) * (m.w - 1.24) / 4;
+            arch(m, x, 0.7, 1.75, 0.36, 0.60, 0.09, [&](double px, double py, qsizetype i, double d) { m.put(i, stone(px, py, d < 0 ? 1.04 : 0.90), d < 0 ? 0.10 : -0.16, 1); });
+        }
+        cornice(m, 2.55, 0.25, 0.16);
+    } else
+        for (double s : {-1.0, 1.0})   // gâble à crochets
+            m.each(0.5, 6.9, m.w - 0.5, m.h - 0.1, [&](double x, double y, qsizetype i) { const double line = (m.h - 0.25 - y) * 0.80, d = s * (x - c) - line; if (qAbs(d) < 0.08 || (d > 0 && d < 0.20 && std::fmod(y, 0.36) < 0.15)) m.put(i, stone(x, y, 1.04), 0.24, 1); });
+    buttress(7.6);
+    cornice(m, 0, ground ? 0.55 : 0.32, 0.24);
+}
+
+/** @brief Amphithéâtre romain : arcades entre demi-colonnes, entablement ; attique plein au dernier étage. */
+void arena(Wall& m, FacadePart part) {
+    const double c = m.w / 2;
+    // Travertin : grands blocs, veines couchées, piqûres et trous de scellement.
+    m.each(0, 0, m.w, m.h, [&](double x, double y, qsizetype i) {
+        const double high = m.h / 16, wide = m.w / 5;
+        const int row = int(y / high);
+        const double u = x / wide + (row & 1 ? 0.5 : 0), fx = (u - std::floor(u)) * wide, fy = y - row * high, joint = qMin(qMin(fx, wide - fx), qMin(fy, high - fy));
+        const int col = (int(std::floor(u)) % 5 + 5) % 5;
+        const double vein = noise(x / m.w * 12, y * 7, 12, 4096, 81), pit = noise(x / m.w * 90, y * 22, 90, 4096, 82), chip = 0.03 * noise(x / m.w * 30, y * 5, 30, 4096, 83);
+        const double hx = fx - wide * (0.25 + 0.5 * hash(col, row, 85)), hy = fy - high * 0.5, worn = hash(col, row, 86) < 0.30 && qHypot(hx, hy) < 0.075 ? 1 : 0;
+        const double k = (0.80 + 0.20 * hash(col, row, 84)) * (0.86 + 0.22 * vein) * (pit > 0.80 ? 0.72 : 1) * (joint < 0.012 + chip ? 0.62 : 1) * (worn > 0 ? 0.35 : 1);
+        m.put(i, {k, k * 0.985, k * 0.95}, 0.012 * vein - (pit > 0.80 ? 0.02 : 0) - (joint < 0.012 + chip ? 0.03 : 0) - 0.12 * worn, 1);
+    });
+    if (part == BlankWall) { cornice(m, 9.7, 0.75, 0.30, 0.95); return; }
+    if (part == CrownBay) {
+        for (double x : {0.0, m.w}) { m.rect(x - 0.42, 0.9, x + 0.42, 8.6, {0.98, 0.96, 0.92}, 0.14, 1); m.rect(x - 0.54, 8.2, x + 0.54, 8.75, {1.02, 1.0, 0.96}, 0.24, 1); m.rect(x - 0.52, 0.55, x + 0.52, 0.95, {1.0, 0.98, 0.94}, 0.22, 1); }
+        m.rect(c - 0.75, 3.1, c + 0.75, 5.0, {0.99, 0.97, 0.93}, 0.05, 1);
+        m.each(c - 0.55, 3.3, c + 0.55, 4.8, [&](double, double y, qsizetype i) { const double k = 0.10 + 0.10 * (y - 3.3); m.put(i, {k, k * 0.94, k * 0.85}, -0.70, 0.5); });
+        for (int k = 0; k < 3; ++k) { const double x = c + (k - 1) * 1.75; m.each(x - 0.24, 6.6, x + 0.24, 7.3, [&](double px, double py, qsizetype i) { m.put(i, stone(px, py, 0.97), 0.16 + 0.26 * (py - 6.6) / 0.7, 1); }); }   // consoles du vélum
+        cornice(m, 0, 0.5, 0.30, 0.96);
+        cornice(m, 9.1, 1.25, 0.47, 0.97);
+        m.each(0, 10.35, m.w, m.h, [&](double x, double y, qsizetype i) { m.put(i, stone(x, y, 0.90), 0.02 + 0.05 * noise(x / m.w * 7, y * 4, 7, 4096, 87), 1); });
+        return;
+    }
+    const bool ground = part != UpperBay;
+    const double y0 = ground ? 0 : 1.25, spring = ground ? 4.55 : 4.75, half = 2.08;
+    arch(m, c, y0, spring, half, half, 0.50, [&](double x, double y, qsizetype i, double d) {
+        if (d < 0) {   // archivolte à deux fasces ; piédroit nu sous l'imposte
+            if (y > spring) { const double t = -d / 0.5, a = std::atan2(y - spring, x - c) / kPi * 15; m.put(i, stone(x, y, (a - std::floor(a) < 0.03 ? 0.72 : 0.97)), t > 0.82 ? 0.15 : t > 0.42 ? 0.09 : 0.05, 1); }
+            return;
+        }
+        // Galerie voûtée : la lumière baisse vers le fond, une seconde arcade s'y devine.
+        const double deep = qBound(0.0, d / 0.62, 1.0), back = archway(x - c, y - spring + 0.35, half * 0.52, half * 0.52);
+        const double k = d < 0.62 ? 0.62 - 0.30 * deep : back > 0 ? (y > spring - 0.8 ? 0.10 : 0.035) : 0.17 * (0.8 + 0.4 * noise(x * 3, y * 3, 4096, 4096, 88));
+        m.put(i, {k, k * 0.93, k * 0.82}, d < 0.62 ? -0.12 - 0.58 * deep : -0.71, 0.75);
+    });
+    for (double s : {-1.0, 1.0}) { const double x = c + s * (half + 0.22); m.rect(x - 0.36, spring - 0.32, x + 0.36, spring + 0.04, {1.02, 1.0, 0.95}, 0.17, 1); }   // impostes
+    m.each(c - 0.26, spring + half - 0.12, c + 0.26, spring + half + 0.72, [&](double x, double y, qsizetype i) { if (qAbs(x - c) < 0.17 + 0.09 * (y - spring - half + 0.12) / 0.84) m.put(i, stone(x, y, 1.0), 0.20, 1); });   // clef
+    if (!ground) { m.rect(c - half, 0.55, c + half, y0, {0.93, 0.91, 0.87}, 0.02, 1); m.rect(c - half, y0 - 0.16, c + half, y0, {1.02, 1.0, 0.96}, 0.10, 1); }   // parapet
+    for (double x : {0.0, m.w}) {
+        m.rect(x - 0.66, 0, x + 0.66, 0.95, {0.96, 0.94, 0.90}, 0.30, 1);   // dé
+        m.rect(x - 0.58, 0.95, x + 0.58, 1.22, {1.0, 0.98, 0.94}, 0.40, 1);
+        column(m, x, 1.22, 7.75, 0.47, 0.04, 0.45, 0, 0.99);
+        m.rect(x - 0.52, 7.62, x + 0.52, 7.78, {1.0, 0.98, 0.94}, 0.42, 1);
+        m.each(x - 0.62, 7.78, x + 0.62, 8.30, [&](double px, double py, qsizetype i) {   // chapiteau : volutes à l'étage, tore au sol
+            const double v = qHypot(qAbs(px - x) - 0.44, py - 8.0);
+            m.put(i, stone(px, py, !ground && v < 0.17 && std::fmod(v, 0.08) < 0.03 ? 0.7 : 1.02), py > 8.18 ? 0.47 : !ground && v < 0.17 ? 0.46 : 0.36, 1);
+        });
+    }
+    cornice(m, 8.30, 0.80, 0.24, 0.98);
+    m.each(0, 9.10, m.w, 9.85, [&](double x, double y, qsizetype i) { m.put(i, stone(x, y, 0.93 - 0.10 * noise(x / m.w * 9, y, 9, 4096, 89)), 0.12, 1); });
+    m.each(0, 9.85, m.w, 10.10, [&](double x, double y, qsizetype i) { const bool tooth = std::fmod(x, 0.30) < 0.18; m.put(i, stone(x, y, tooth ? 1 : 0.6), tooth ? 0.30 : 0.14, 1); });   // denticules
+    cornice(m, 10.10, 0.80, 0.48, 1.0);
+    if (ground) m.rect(0, 0, c - half, 0.45, {0.86, 0.84, 0.80}, 0.33, 1), m.rect(c + half, 0, m.w, 0.45, {0.86, 0.84, 0.80}, 0.33, 1);
+}
+
+/** @brief Pagode ou temple d'Extrême-Orient : poteaux laqués, claustras, consoles emboîtées, auvent de tuiles à chaque étage. */
+void pagoda(Wall& m, FacadePart part) {
+    const double c = m.w / 2;
+    const bool ground = part == GroundBay || part == GroundDoor, crown = part == CrownBay, blank = part == BlankWall;
+    constexpr Color kPlaster{0.66, 0.62, 0.52}, kDark{0.045, 0.028, 0.02}, kGilt{0.62, 0.40, 0.09}, kTile{0.115, 0.125, 0.125}, kPaint{0.04, 0.20, 0.17};
+    const auto lacquer = [](double x, double y, double k) { k *= 0.90 + 0.16 * noise(x * 26, y * 3, 4096, 4096, 91); return Color{k, k, k}; };
+    m.each(0, 0, m.w, m.h, [&](double x, double y, qsizetype i) { m.put(i, kPlaster * (0.92 + 0.12 * noise(x / m.w * 6, y * 2, 6, 4096, 92)), 0, 0.12); });
+    const double floor = ground ? 0.55 : 0.80, head = 2.62, eave = 3.50, ridge = crown ? 4.72 : 4.90;
+    const auto beam = [&](double x0, double y0, double x1, double y1, double z) { m.each(x0, y0, x1, y1, [&](double x, double y, qsizetype i) { m.put(i, lacquer(y, x, 1.0), z, 1); }); };
+    if (!blank) {
+        if (part == GroundDoor) {
+            m.each(c - 1.15, floor, c + 1.15, head - 0.1, [&](double x, double y, qsizetype i) {
+                const double f = std::fmod(x - c + 4.6, 1.15), gx = std::fmod(x, 0.23) - 0.115, gy = std::fmod(y, 0.29) - 0.145;
+                if (f < 0.035 || f > 1.115) m.put(i, kDark, -0.26, 0);
+                else if (qHypot(gx, gy) < 0.045) m.put(i, kGilt, -0.12, 0);   // clous dorés
+                else m.put(i, lacquer(x, y, 0.80), -0.20, 1);
+            });
+        } else
+            m.each(0.30, floor + (ground ? 0.65 : 0.05), m.w - 0.30, head - 0.12, [&](double x, double y, qsizetype i) {   // claustras devant le papier
+                const double pane = (m.w - 0.60) / 3, u = std::fmod(x - 0.30, pane), side = qMin(u, pane - u), gx = std::fmod(x - 0.30, pane / 6), gy = std::fmod(y, 0.155);
+                if (side < 0.055) m.put(i, lacquer(x, y, 0.95), -0.10, 1);
+                else if (gx < 0.024 || gy < 0.024) m.put(i, lacquer(x, y, 0.55), -0.17, 0.8);
+                else m.put(i, {0.30, 0.25, 0.16}, -0.24, 0, 0.35);
+            });
+        if (ground && part != GroundDoor) beam(0.2, floor, m.w - 0.2, floor + 0.62, -0.04);
+    }
+    beam(0, head - 0.14, m.w, head + 0.10, 0.10);
+    beam(0, floor - 0.06, m.w, floor + 0.12, 0.08);
+    for (double x : {0.0, m.w})
+        m.each(x - 0.21, 0, x + 0.21, head + 0.28, [&](double px, double py, qsizetype i) { const double u = (px - x) / 0.21; m.put(i, lacquer(px, py, 1.0), 0.02 + 0.22 * qSqrt(qMax(0.0, 1 - u * u)), 1); });
+    // Frise peinte, puis consoles emboîtées, de plus en plus saillantes.
+    m.each(0, head + 0.10, m.w, head + 0.28, [&](double x, double y, qsizetype i) { const double f = std::fmod(x, m.w / 4) / (m.w / 4) - 0.5, v = (y - head - 0.19) / 0.09, d = qAbs(f) * 2.2 + qAbs(v) * 0.5; m.put(i, d < 0.35 ? kGilt : d < 0.72 ? kPaint : Color{0.05, 0.09, 0.25}, 0.06, 0); });
+    for (int k = 0; k < 2; ++k)
+        for (double x : {k * m.w / 2, k ? -m.w : m.w})
+            for (int s = 0; s < 3; ++s) {
+                const double y = head + 0.30 + s * 0.19, reach = 0.16 + 0.17 * s, z = 0.12 + 0.10 * s;
+                beam(x - reach - 0.08, y, x + reach + 0.08, y + 0.10, z);
+                for (double p : {-reach, 0.0, reach}) m.rect(x + p - 0.075, y + 0.10, x + p + 0.075, y + 0.19, kPaint, z + 0.05);
+            }
+    // Chevrons aux abouts dorés, dans l'ombre de l'auvent.
+    m.each(0, eave - 0.20, m.w, eave, [&](double x, double y, qsizetype i) { const double f = std::fmod(x, m.w / 14) / (m.w / 14); if (f < 0.52) m.put(i, y < eave - 0.05 && f > 0.07 && f < 0.45 ? kGilt * 0.8 : lacquer(x, y, 0.8), 0.40, y < eave - 0.05 && f > 0.07 && f < 0.45 ? 0 : 1); else m.put(i, kDark, 0.14, 0); });
+    // Tuiles : canaux et couvre-joints ronds, bord orné de disques, pente ramenée en relief.
+    m.each(0, eave, m.w, ridge, [&](double x, double y, qsizetype i) {
+        const double pitch = m.w / 14, f = std::fmod(x, pitch) / pitch - 0.5, t = (y - eave) / (ridge - eave), bow = t * (1.35 - 0.35 * t), roll = qSqrt(qMax(0.0, 1 - qPow(f / 0.27, 2))), lap = std::fmod(y - eave, 0.155) / 0.155;
+        const double z = 0.46 - 0.44 * bow;
+        if (y < eave + 0.16) {   // disques du bord
+            const double r = qHypot(f * pitch, y - eave - 0.085);
+            if (r < 0.078) { m.put(i, r > 0.055 || r < 0.022 ? kTile * 1.7 : kTile * 1.1, 0.475, 0.1); return; }
+        }
+        const double k = (0.78 + 0.34 * hash(int(x / pitch), int((y - eave) / 0.155), 93)) * (lap < 0.10 ? 0.55 : 1) * (0.62 + 0.55 * roll);
+        m.put(i, kTile * (k * 1.25), z + 0.055 * roll - 0.05 + (1 - lap) * 0.018, 0.12);
+    });
+    m.each(0, ridge, m.w, m.h, [&](double x, double y, qsizetype i) {   // faîtage
+        const double f = std::fmod(x, 0.34) / 0.34 - 0.5, r = qHypot(f * 0.34, y - (ridge + m.h) / 2);
+        if (crown) m.put(i, r < 0.085 ? kGilt : kTile * 1.35, r < 0.085 ? 0.14 : 0.10, 0); else m.put(i, kTile * 1.2, 0.07, 0.1);
+    });
+    if (ground) {   // soubassement de pierre
+        cover(m, Ground::Ashlar, 0, floor - 0.12);
+        m.each(0, 0, m.w, floor - 0.06, [&](double x, double y, qsizetype i) { const double k = 0.40 * (0.9 + 0.2 * noise(x * 5, y * 5, 4096, 4096, 94)) * (std::fmod(x, m.w / 4) < 0.015 ? 0.6 : 1); m.put(i, {k, k, k * 0.96}, y > floor - 0.17 ? 0.34 : 0.28, 0); });
+    } else if (!blank) {   // balustrade
+        for (double y : {0.10, 0.40, 0.70}) beam(0, y, m.w, y + 0.075, 0.38);
+        for (int k = 0; k <= 4; ++k) beam(k * m.w / 4 - 0.045, 0.02, k * m.w / 4 + 0.045, 0.86, 0.42);
+    }
+}
+
+/** @brief Temple antique : colonnade cannelée devant la cella, architrave, triglyphes et métopes, corniche. */
+void temple(Wall& m, FacadePart part) {
+    const double c = m.w / 2;
+    cover(m, Ground::Ashlar);
+    if (part == CrownBay) {   // attique au-dessus d'un ordre
+        cornice(m, 0, 0.6, 0.20);
+        m.rect(0.7, 2.0, m.w - 0.7, 8.2, {0.90, 0.89, 0.86}, -0.07, 1);
+        m.rect(0.95, 2.25, m.w - 0.95, 7.95, {0.97, 0.96, 0.93}, -0.02, 1);
+        cornice(m, 9.6, 1.4, 0.46);
+        m.each(0, 11.0, m.w, m.h, [&](double x, double y, qsizetype i) { const double f = std::fmod(x, m.w / 3) / (m.w / 3) - 0.5, r = qHypot(f * m.w / 3, (y - 11.0) * 0.75); m.put(i, stone(x, y, r < 0.5 ? 1.0 - 0.15 * (0.5 + 0.5 * qCos(std::atan2(y - 11.0, f) * 9)) : 0.85), r < 0.5 ? 0.40 : 0.05, 1); });   // antéfixes
+        return;
+    }
+    const bool ground = part != UpperBay;
+    const double foot = ground ? 0.95 : 0.25, neck = 8.55;
+    if (part != BlankWall) {
+        m.each(0, foot, m.w, 9.2, [&](double x, double y, qsizetype i) {   // mur de la cella, dans l'ombre du portique
+            const double row = std::fmod(y, 0.62), p = x / 1.05 + (int(y / 0.62) & 1) * 0.5, k = 0.44 * (row < 0.025 || (p - std::floor(p)) < 0.02 ? 0.65 : 0.92 + 0.12 * hash(int(p), int(y / 0.62), 95)) * (1.05 - 0.45 * (y - foot) / 8);
+            m.put(i, {k, k * 0.96, k * 0.90}, -0.70, 0.95);
+        });
+        if (part == GroundDoor) {
+            m.rect(c - 1.25, foot, c + 1.25, 6.4, {0.60, 0.58, 0.54}, -0.60, 1);
+            m.each(c - 0.98, foot, c + 0.98, 6.1, [&](double x, double y, qsizetype i) {   // vantaux de bronze
+                const double u = qAbs(x - c), pu = std::fmod(u, 0.98) / 0.98, pv = std::fmod(y - foot, 1.03) / 1.03, edge = qMin(qMin(pu, 1 - pu), qMin(pv, 1 - pv)), boss = qHypot(pu - 0.5, pv - 0.5);
+                m.put(i, u < 0.02 ? Color{0.01, 0.01, 0.01} : boss < 0.13 ? Color{0.22, 0.17, 0.08} : Color{0.085, 0.105, 0.075} * (edge > 0.13 ? 0.8 : 1.1), edge > 0.13 && edge < 0.17 ? -0.66 : -0.69, 0);
+            });
+        }
+        for (double x : {0.0, m.w}) {
+            column(m, x, foot, neck, 0.92, -0.45, 0.36, 10, 1.03);
+            m.each(x - 1.02, neck - 0.28, x + 1.02, neck + 0.65, [&](double px, double py, qsizetype i) {   // chapiteau dorique
+                const double t = (py - neck) / 0.32, d = qAbs(px - x);
+                if (py > neck + 0.32) { m.put(i, stone(px, py, 1.05), 0.42, 1); return; }
+                const double r = t < 0 ? 0.80 : 0.80 + 0.20 * qSqrt(qMin(1.0, t));
+                if (d < r) m.put(i, stone(px, py, t < 0 && std::fmod(-t, 0.3) < 0.09 ? 0.7 : 1.03), -0.40 + 0.80 * qSqrt(1 - d * d / (r * r)), 1);
+            });
+        }
+    }
+    m.each(0, 9.2, m.w, 10.05, [&](double x, double y, qsizetype i) { m.put(i, stone(x, y, qAbs(x - c) < 0.012 ? 0.7 : 1.0), y > 9.93 ? 0.38 : 0.28, 1); });   // architrave
+    m.each(0, 10.05, m.w, 10.95, [&](double x, double y, qsizetype i) {   // un triglyphe par colonne, un entre deux
+        const double unit = m.w / 2, u = std::fmod(x + unit / 2, unit) - unit / 2, half = 0.40;
+        if (qAbs(u) < half) { const double g = std::fmod(u + half, half * 2 / 3) / (half * 2 / 3), cut = qMin(g, 1 - g); m.put(i, stone(x, y, cut < 0.16 && y < 10.82 ? 0.72 : 1.02), cut < 0.16 && y < 10.82 ? 0.20 : 0.32, 1); return; }
+        const double px = (x - unit / 2 - unit * std::floor(x / unit)) / 0.62, py = (y - 10.48) / 0.42, body = noise(x / m.w * 14, y * 4.5, 14, 4096, 96) * qMax(0.0, 1 - px * px * 0.9) * qMax(0.0, 1 - py * py * 0.8);   // métope sculptée
+        m.put(i, stone(x, y, 0.80 + 0.28 * body), 0.05 + 0.24 * qBound(0.0, (body - 0.22) * 2.5, 1.0), 1);
+    });
+    cornice(m, 10.95, 0.62, 0.48, 1.03);
+    m.each(0, 11.57, m.w, m.h, [&](double x, double y, qsizetype i) { const double f = std::fmod(x, m.w / 6) / (m.w / 6) - 0.5; m.put(i, stone(x, y, 0.98 - 0.12 * qMax(0.0, 1 - 12 * f * f)), 0.40 + 0.05 * qMax(0.0, 1 - 12 * f * f), 1); });
+    if (ground) for (int s = 0; s < 3; ++s) m.each(0, s * 0.32, m.w, foot - (2 - s) * 0.32 + 0.0, [&](double x, double y, qsizetype i) { if (y >= s * 0.32) m.put(i, stone(x, y, std::fmod(y, 0.32) > 0.29 ? 1.08 : 0.94), 0.47 - 0.10 * s, 1); });   // degrés
+}
+
+/** @brief Art islamique : arc persan dans un cadre de faïence, moucharabieh étoilé, stalactites et merlons. */
+void islamic(Wall& m, FacadePart part) {
+    const double c = m.w / 2;
+    cover(m, Ground::Ashlar);
+    constexpr Color kBlue{0.025, 0.09, 0.30}, kTurquoise{0.05, 0.34, 0.36}, kWhite{0.72, 0.71, 0.66}, kGilt{0.55, 0.38, 0.10};
+    // Étoiles à huit branches : deux carrés superposés, sur une trame régulière.
+    const auto star = [](double x, double y, double pitch) {
+        const double u = (x / pitch - std::floor(x / pitch) - 0.5), v = (y / pitch - std::floor(y / pitch) - 0.5);
+        return qMin(qMax(qAbs(u), qAbs(v)), (qAbs(u) + qAbs(v)) * 0.7071);   // 0 au centre ; environ 0,35 à la pointe
+    };
+    const auto mosaic = [&](double x, double y, qsizetype i, double z, double pitch) {
+        const double s = star(x, y, pitch);
+        const Color t = s < 0.09 ? kGilt : s < 0.20 ? kTurquoise : s < 0.235 ? kWhite : s < 0.33 ? kBlue : s < 0.365 ? kWhite : kTurquoise * 0.8;
+        m.put(i, t * (0.90 + 0.18 * noise(x * 30, y * 30, 4096, 4096, 101)), z, 0.25);
+    };
+    if (part == BlankWall) { cornice(m, 0, 0.4, 0.10); m.each(0, 7.6, m.w, 8.2, [&](double x, double y, qsizetype i) { mosaic(x, y, i, 0.02, m.w / 8); }); return; }
+    if (part == CrownBay) {
+        cornice(m, 0, 0.3, 0.12);
+        m.each(0, 0.9, m.w, 3.6, [&](double x, double y, qsizetype i) { if (y < 1.05 || y > 3.45) m.put(i, stone(x, y, 1.03), 0.08, 1); else mosaic(x, y - 1.05, i, 0.0, m.w / 4); });
+        for (int row = 0; row < 3; ++row) {   // stalactites : niches en encorbellement
+            const int count = 8;
+            const double y0 = 4.1 + row * 0.72, pitch = m.w / count, out = 0.12 + 0.13 * row;
+            m.each(0, y0, m.w, y0 + 0.72, [&](double x, double y, qsizetype i) {
+                const double p = x / pitch + (row & 1 ? 0.5 : 0), u = (p - std::floor(p) - 0.5) * pitch, d = archway(u, y - y0 - 0.25, pitch * 0.42, pitch * 0.62);
+                m.put(i, stone(x, y, d > 0 ? 0.86 + 0.14 * qAbs(u) / pitch : 1.04), d > 0 ? out - 0.32 * qSqrt(qMin(1.0, d / (pitch * 0.42))) : out, 1);
+            });
+        }
+        cornice(m, 6.26, 0.6, 0.48, 1.03);
+        m.each(0, 6.86, m.w, m.h, [&](double x, double y, qsizetype i) {   // merlons à redents
+            const double pitch = m.w / 5, u = qAbs(std::fmod(x, pitch) - pitch / 2), step = std::floor((y - 6.86) / 0.43) * 0.10;
+            if (y < 7.05 || u < pitch * 0.46 - step) m.put(i, stone(x, y, 1.02), 0.30, 1); else m.put(i, {0.17, 0.19, 0.22}, -0.40, 0.1);
+        });
+        return;
+    }
+    const bool ground = part != UpperBay, entry = part == GroundDoor;
+    const double half = 1.62, r = half * 1.45, spring = 4.7, y0 = ground ? 0.0 : 0.7;
+    // Cadre : filet, bande d'inscription, filet.
+    m.each(0.20, y0, m.w - 0.20, 8.35, [&](double x, double y, qsizetype i) {
+        const double d = qMin(qMin(x - 0.20, m.w - 0.20 - x), 8.35 - y);
+        if (d < 0.07 || (d > 0.44 && d < 0.52)) { m.put(i, stone(x, y, 1.05), 0.12, 1); return; }
+        if (d < 0.44) {   // écriture évoquée par des hampes et des boucles, sans texte réel
+            const bool top = 8.35 - y < qMin(x - 0.20, m.w - 0.20 - x);
+            const double s = top ? x : y, w = (d - 0.07) / 0.37, stem = qAbs(std::fmod(s, 0.21) - 0.105), wave = qAbs(w - 0.35 - 0.16 * qSin(s * 17) - 0.08 * qSin(s * 41));
+            m.put(i, (stem < 0.017 && w > 0.3 && w < 0.88) || wave < 0.07 ? kWhite : kBlue, (stem < 0.017 && w > 0.3 && w < 0.88) || wave < 0.07 ? 0.05 : 0.035, 0.2);
+            return;
+        }
+        mosaic(x - c + m.w, y - spring, i, 0.03, 0.62);   // écoinçons
+    });
+    arch(m, c, y0, spring, half, r, 0.15, [&](double x, double y, qsizetype i, double d) {
+        if (d < 0) { const double rope = std::fmod((y > spring ? std::atan2(y - spring, qAbs(x - c)) * half : y) + d * 1.2 + 9, 0.16) / 0.16; m.put(i, stone(x, y, rope < 0.25 ? 0.78 : 1.06), 0.13, 1); return; }   // torsade
+        if (d < 0.32) { const double t = d / 0.32; m.put(i, stone(x, y, 0.98 - 0.22 * t), -0.05 - 0.60 * t, 1); return; }
+        if (y > spring + 0.1) {   // demi-coupole à alvéoles
+            const double row = (y - spring) / 0.36, u = x / 0.40 + (int(row) & 1) * 0.5, fu = u - std::floor(u) - 0.5, fv = row - std::floor(row), dent = qSqrt(qMax(0.0, 1 - 4 * fu * fu)) * (0.35 + 0.65 * fv);
+            m.put(i, stone(x, y, 0.62 + 0.34 * dent), -0.70 + 0.22 * dent, 1);
+            return;
+        }
+        if (y > spring - 0.12) { m.put(i, stone(x, y, 1.0), -0.50, 1); return; }
+        if (entry && qAbs(x - c) < 0.95 && y < 3.5) { const double s = star(x - c + 5, y, 0.475); m.put(i, qAbs(x - c) < 0.02 ? Color{0.01, 0.01, 0.01} : s > 0.31 && s < 0.36 ? kGilt * 0.7 : Color{0.13, 0.065, 0.03}, s > 0.31 && s < 0.36 ? -0.62 : -0.66, 0); return; }
+        const double s = star(x - c + 5, y, 0.40);   // moucharabieh
+        if (y < y0 + 0.9) { m.put(i, stone(x, y, 0.90), -0.56, 1); return; }
+        if (s < 0.045 || (s > 0.18 && s < 0.245) || s > 0.40) m.put(i, stone(x, y, 0.86), -0.58, 1); else m.put(i, {0.035, 0.040, 0.045}, -0.71, 0, 0.5);
+    });
+    for (double x : {0.0, m.w}) column(m, x, 0.3, 8.35, 0.15, 0.0, 0.26, 0, 1.03);
+    cornice(m, 8.35, 0.65, 0.26, 1.02);
+    if (ground) for (double x : {0.0, m.w}) m.rect(x - 0.62, 0, x + 0.62, 0.55, {0.86, 0.85, 0.82}, 0.20, 1);
+}
+
+/** @brief Forteresse : moellons, base en talus, archères, mâchicoulis et créneaux. */
+void fortress(Wall& m, FacadePart part) {
+    const double c = m.w / 2;
+    cover(m, Ground::Rubble);
+    m.each(0, 0, m.w, m.h, [&](double x, double y, qsizetype i) {   // assises réglées et trous de boulin
+        const double k = 0.86 + 0.20 * noise(x / m.w * 4, y * 0.9, 4, 4096, 111);
+        for (int q = 0; q < 3; ++q) m.rgb[i * 3 + q] *= float(k);
+        const double hx = std::fmod(x, m.w / 2) - m.w / 4, hy = y - 5.2;
+        if (part != CrownBay && qMax(qAbs(hx), qAbs(hy)) < 0.09) m.put(i, {0.05, 0.045, 0.04}, -0.30, 0.3);
+    });
+    if (part == BlankWall) return;
+    if (part == CrownBay) {
+        constexpr int kCorbels = 6;
+        const double pitch = m.w / kCorbels;
+        m.each(0, 1.5, m.w, 3.0, [&](double x, double y, qsizetype i) {   // consoles à ressauts, arceaux entre elles
+            const double u = std::fmod(x + pitch / 2, pitch) - pitch / 2, step = std::floor((y - 1.5) / 0.32) * 0.115;
+            if (qAbs(u) < 0.17 && y < 2.75) { m.put(i, stone(x, y, std::fmod(y - 1.5, 0.32) < 0.03 ? 0.7 : 1.02), 0.08 + step, 1); return; }
+            const double gap = std::fmod(x, pitch) - pitch / 2;
+            if (y > 2.35) { const double d = archway(gap, y - 2.45, pitch / 2 - 0.17, pitch / 2 - 0.17); if (d < 0) m.put(i, stone(x, y, 1.0), 0.42, 1); else m.put(i, {0.06, 0.055, 0.05}, 0.02, 0.5); }
+        });
+        m.each(0, 3.0, m.w, m.h, [&](double x, double y, qsizetype i) {
+            const double unit = m.w / 2, u = qAbs(std::fmod(x, unit) - unit / 2), row = std::fmod(y - 3.0, 0.36), joint = std::fmod(x + (int((y - 3.0) / 0.36) & 1) * 0.31, 0.625);
+            if (y > 4.25 && u > 0.78) { m.put(i, {0.16, 0.18, 0.21}, -0.55, 0.1); return; }   // créneau : le jour derrière
+            if (u < 0.045 && y > 4.4 && y < 5.4) { m.put(i, {0.03, 0.03, 0.03}, -0.20, 0.2); return; }
+            const bool cap = y > m.h - 0.22 || (y > 4.03 && y < 4.25 && u > 0.78) || y < 3.16;
+            m.put(i, stone(x, y, (row < 0.02 || joint < 0.02) && !cap ? 0.72 : 0.99), cap ? 0.47 : 0.40, 1);
+        });
+        return;
+    }
+    if (part == GroundDoor) {
+        arch(m, c, 0, 2.6, 1.45, 1.75, 0.50, [&](double x, double y, qsizetype i, double d) {
+            if (d < 0) { const double a = y > 2.6 ? std::atan2(y - 2.6, x - c) / kPi * 13 : y / 0.45, f = a - std::floor(a); m.put(i, stone(x, y, f < 0.05 ? 0.65 : 1.03), 0.12, 1); return; }
+            if (d < 0.25) { m.put(i, stone(x, y, 0.85), -0.10 - 1.4 * d, 1); return; }
+            const double gx = std::fmod(x - c + 5, 0.32), gy = std::fmod(y, 0.36);   // herse
+            if (gx < 0.075 || gy < 0.065) m.put(i, Color{0.055, 0.042, 0.032} * (gx < 0.075 && gy < 0.065 ? 1.8 : 1), -0.48, 0); else m.put(i, {0.02, 0.018, 0.016}, -0.71, 0);
+        });
+    } else {
+        const double y0 = part == GroundBay ? 2.4 : 1.7;
+        m.each(c - 0.46, y0 - 0.2, c + 0.46, y0 + 2.5, [&](double x, double y, qsizetype i) { const double row = y / 0.38, f = row - std::floor(row); if (qAbs(x - c) < (int(row) & 1 ? 0.46 : 0.32)) m.put(i, stone(x, y, f < 0.05 ? 0.72 : 1.04), 0.03, 1); });
+        m.each(c - 0.36, y0, c + 0.36, y0 + 2.2, [&](double x, double y, qsizetype i) {   // archère en croix
+            const double d = qMin(qAbs(x - c), qMax(qAbs(y - y0 - 1.35) - 0.01, qAbs(x - c) - 0.30));
+            if (d < 0.055 || qHypot(x - c, y - y0 - 0.14) < 0.12) m.put(i, {0.02, 0.018, 0.016}, -0.70, 0); else if (d < 0.11) m.put(i, stone(x, y, 0.85), -0.06, 1);
+        });
+    }
+    if (part == GroundBay) m.each(0, 0, m.w, 1.7, [&](double, double y, qsizetype i) { m.z[i] += float(0.40 * (1.7 - y) / 1.7); });
+}
+
+/** @brief Tour de fer : membrures, croisillons en treillis, rivets ; un second plan plus sombre se devine derrière. */
+void iron(Wall& m, FacadePart part) {
+    const bool blank = part == BlankWall;
+    m.each(0, 0, m.w, m.h, [&](double, double y, qsizetype i) { const double k = 0.9 + 0.2 * y / m.h; m.put(i, {0.16 * k, 0.19 * k, 0.23 * k}, -0.72, 0); });   // le jour à travers le treillis
+    const auto lattice = [&](double x0, double y0, double x1, double y1, double wide, double z, double light) {
+        const double dx = x1 - x0, dy = y1 - y0, l = qHypot(dx, dy);
+        m.each(0, 0, m.w, m.h, [&](double x, double y, qsizetype i) {
+            const double along = ((x - x0) * dx + (y - y0) * dy) / l, across = ((y - y0) * dx - (x - x0) * dy) / l, a = qAbs(across);
+            if (a > wide / 2 || along < -0.1 || along > l + 0.1) return;
+            const double rim = wide / 2 - a, zig = std::fmod(along + 60, wide) / wide, lace = qAbs(across / wide - (zig < 0.5 ? 2 * zig - 0.5 : 1.5 - 2 * zig)) * wide;
+            if (rim < wide * 0.18) { const double rivet = qHypot(std::fmod(along + 60, 0.16) - 0.08, rim - wide * 0.09); const double k = light * (rivet < 0.022 ? 1.25 : 1.0); m.put(i, {k, k, k}, z + (rivet < 0.022 ? 0.02 : 0), 1); }
+            else if (lace < wide * 0.09) { const double k = light * 0.88; m.put(i, {k, k, k}, z - 0.05, 1); }
+        });
+    };
+    const double w = m.w, h = m.h;
+    lattice(0, h / 2, w / 2, h, 0.24, -0.62, 0.42); lattice(w, h / 2, w / 2, h, 0.24, -0.62, 0.42); lattice(0, h / 2, w / 2, 0, 0.24, -0.62, 0.42); lattice(w, h / 2, w / 2, 0, 0.24, -0.62, 0.42);
+    if (!blank) { lattice(0, 0, w, h, 0.46, -0.05, 0.95); lattice(w, 0, 0, h, 0.46, 0.0, 1.0); }
+    else for (int k = 0; k < 2; ++k) { lattice(k * w / 2, 0, (k + 1) * w / 2, h, 0.34, -0.05, 0.95); lattice((k + 1) * w / 2, 0, k * w / 2, h, 0.34, 0.0, 1.0); }
+    if (part == GroundBay || part == GroundDoor) m.each(0, 0, w, 1.2, [&](double x, double y, qsizetype i) { const double k = 0.42 * (0.9 + 0.2 * noise(x * 4, y * 4, 4096, 4096, 122)) * (std::fmod(y, 0.4) < 0.02 ? 0.65 : 1); m.put(i, {k, k * 0.96, k * 0.88}, 0.30, 0); });   // massif de maçonnerie
+    const auto girder = [&](double y, double tall) {
+        m.each(0, y, w, y + tall, [&](double x, double py, qsizetype i) {
+            const double rim = qMin(py - y, y + tall - py), rivet = qHypot(std::fmod(x, 0.20) - 0.10, rim - 0.06), f = std::fmod(x, tall) / tall, v = (py - y) / tall, d = qMin(qAbs(f - v), qAbs(1 - f - v)) * tall * 0.7;
+            if (rim < 0.12) { const double k = rivet < 0.026 ? 1.25 : 1.02; m.put(i, {k, k, k}, 0.18 + (rivet < 0.026 ? 0.02 : 0), 1); } else if (d < 0.05) m.put(i, {0.9, 0.9, 0.9}, 0.12, 1);
+        });
+    };
+    if (part == CrownBay) {   // galerie : arceaux et garde-corps
+        girder(1.2, 1.0);
+        m.each(0, 2.2, w, h, [&](double x, double y, qsizetype i) {
+            const double pitch = w / 4, u = std::fmod(x, pitch) - pitch / 2, d = archway(u, y - 3.6, pitch / 2 - 0.09, pitch / 2 - 0.09);
+            if (y < 4.5) { if (d < 0) m.put(i, {1, 1, 1}, 0.32, 1); else m.put(i, {0.07, 0.075, 0.085}, -0.60, 0); return; }
+            const bool bar = y < 4.72 || y > h - 0.12 || std::fmod(x, 0.19) < 0.045 || qAbs(y - 5.4) < 0.03;
+            if (bar) m.put(i, {1.02, 1.02, 1.02}, 0.45, 1); else m.put(i, {0.19, 0.22, 0.26}, -0.40, 0);
+        });
+    } else girder(h - 0.62, 0.62);
+    for (double x : {0.0, w}) {   // montants
+        m.each(x - 0.36, part == GroundBay || part == GroundDoor ? 1.2 : 0, x + 0.36, h, [&](double px, double y, qsizetype i) {
+            const double d = 0.36 - qAbs(px - x), rivet = qHypot(std::fmod(y, 0.17) - 0.085, d - 0.06);
+            const double k = (d < 0.12 ? 1.03 : 0.88) * (rivet < 0.026 ? 1.2 : 1) * (0.94 + 0.10 * noise(px * 3 + 9, y * 1.5, 4096, 4096, 121));
+            m.put(i, {k, k, k}, d < 0.12 ? 0.34 : 0.26, 1);
+        });
+    }
+}
+
+/** @brief Compose une travée de monument. */
+void composeLandmark(Wall& m, FacadeStyle style, FacadePart part) {
+    switch (style) {
+        case FacadeStyle::Gothic: gothic(m, part); break;
+        case FacadeStyle::Arena: arena(m, part); break;
+        case FacadeStyle::Pagoda: pagoda(m, part); break;
+        case FacadeStyle::Temple: temple(m, part); break;
+        case FacadeStyle::Islamic: islamic(m, part); break;
+        case FacadeStyle::Fortress: fortress(m, part); break;
+        default: iron(m, part); break;
+    }
+}
 /** @brief Lissage d'une grille : moyenne glissante, trois passes, proche d'une courbe en cloche. Horizontalement, la travée boucle sur elle-même. */
 void soften(QList<float>& v, int n, int radius) {
     QList<float> t(v.size());
@@ -410,7 +908,7 @@ void soften(QList<float>& v, int n, int radius) {
 FacadeCell paintFacade(FacadeStyle style, FacadePart part) {
     const FacadeModel& model = facadeModel(style);
     Wall m{double(model.bay), double(model.storey)};
-    compose(m, style, part);
+    if (isLandmark(style)) composeLandmark(m, style, part); else compose(m, style, part);
     constexpr int n = Wall::n, out = kFacadeCell, over = kFacadeOver;
     QList<float> round = m.z, wide = m.z;
     soften(round, n, 1);
@@ -441,7 +939,7 @@ FacadeCell paintFacade(FacadeStyle style, FacadePart part) {
                 const double v = qBound(0.0, c[k] * each / 1.2, 1.0);   // marge : une teinte peut dépasser 1
                 p[k] = byte(v <= 0.0031308 ? v * 12.92 : 1.055 * qPow(v, 1 / 2.4) - 0.055);
             }
-            p[3] = byte(kFacadeFront + high * each / kFacadeDepth);
+            p[3] = byte(kFacadeFront + high * each / double(model.depth));
             char* q = cell.shape.data() + (qsizetype(y) * out + x) * 4;
             const auto slope = [](double s) { return s / qSqrt(1 + s * s); };
             q[0] = byte(0.5 - 0.5 * slope(sx * each));

@@ -168,9 +168,20 @@ Chaque mur prend la meilleure source disponible :
 
 1. **Vraie photo**, à moins de 900 m, si le mur a été bien vu. Les rues viennent de Panoramax. Pour les lieux connus, Wikimedia Commons cherche plus largement et utilise, quand elles existent, les données structurées du point de vue et de son orientation ; le contour des toits est quand même recalé sur la carte avant de redresser la façade. Les photos trop incertaines sont écartées. La couleur d'un bâtiment
    photographié est étendue à ses autres murs.
-2. **Texture en relief**, partout ailleurs : 18 familles (pierre de taille à balcons, brique, colombages, enduit à volets, béton, verre, bardage, édifice religieux, bardeaux de bois,
+2. **Texture en relief**, partout ailleurs : 25 familles, dont 7 pour les monuments, voir plus bas (pierre de taille à balcons, brique, colombages, enduit à volets, béton, verre, bardage, édifice religieux, bardeaux de bois,
    maison japonaise...). Le choix suit l'usage, les matériaux et la date de la BD TOPO en France, la couleur relevée dans OpenStreetMap, puis la région, l'emprise et la hauteur
    (`src/core/Facades.cpp`). Travées et étages s'ajustent à chaque mur ; un mur mitoyen reste sans fenêtre.
+
+**Monuments.** Sept familles ont leur relief propre, profond de 1,2 m au lieu de 0,45, et un couronnement au dernier étage : gothique, arcades romaines, pagode, colonnade antique, arcs persans et
+ottomans, forteresse, treillis de fer. L'architecture vient, dans l'ordre, des attributs OSM (`building:architecture`, `religion`, `historic:civilization`, `castle_type`, `start_date`...), puis d'une liste
+d'une soixantaine de lieux célèbres reconnus à leur position (`knownLandmark` dans `src/core/Facades.cpp`), qui marche avec toutes les sources et hors ligne. Les parties OSM d'un monument, qui ne portent
+souvent qu'une hauteur, héritent de son aspect. Sur un mur courbe, les travées se suivent sans coupure d'un point du contour à l'autre.
+
+![Monuments, avant et après](docs/monuments-avant-apres.jpg)
+
+*Volumes inventés ; textures, travées et shader du moteur, affichés dans un navigateur avec un éclairage simplifié. Autres familles : `docs/monuments.jpg`.*
+
+- Les positions de la liste ont été écrites de mémoire : à vérifier. Les vrais détails d'un monument (rosace, statues, toits retroussés, dômes) ne sont pas modélisés.
 
 **Suréchantillonnage et lissage.** Les textures sont peintes à 768 points de côté, leur relief est lissé, puis elles sont réduites à 256. Les photos sont redressées avec 4 à 16 points par
 pixel, puis débruitées sans toucher aux arêtes. À l'écran, chaque pixel de façade est la moyenne de quatre points, où le regard et l'ombre traversent le relief : fenêtres en retrait,

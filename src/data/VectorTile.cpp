@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <initializer_list>
 #include <utility>
 
 namespace gf {
@@ -133,13 +134,71 @@ struct Builder {
     struct Skin {
         quint8 look[4], tint[4];
         double bays, storey;   ///< Travées sur la longueur ; hauteur d'un étage (m)
+        double from = 0;   ///< Travée au début du mur
         void dress(BuildingVertex& v, double t) const {
-            v.cell[0] = float(t * bays);
+            v.cell[0] = float(from + t * bays);
             v.cell[1] = float(double(v.height) / storey);
             std::copy(look, look + 4, v.look);
             std::copy(tint, tint + 4, v.tint);
         }
     };
+    /** @brief Place d'un mur dans son pan : une suite de murs presque alignés, comme une abside, une tour ronde ou un amphithéâtre. */
+    struct Run { double start, length; double before[2], after[2]; int id; };   ///< Début et longueur totale, en unités ; orientation est et nord à chaque bout ; numéro du pan
+    /** @brief Pans de tous les contours, un élément par mur, dans l'ordre des murs. */
+    static QList<Run> runsOf(const QList<QList<RingPoint>>& rings) {
+        QList<Run> out;
+        const double limit = qCos(28 * kDeg);
+        int id = 0;
+        for (const QList<RingPoint>& r : rings) {
+            const int n = int(r.size()), first = int(out.size());
+            QList<double> nx(n), ny(n), l(n);
+            for (int i = 0; i < n; ++i) {
+                const RingPoint &a = r[(i + n - 1) % n], &b = r[i];
+                l[i] = qHypot(b.x - a.x, b.y - a.y);
+                nx[i] = l[i] > 0 ? (b.y - a.y) / l[i] : 0;
+                ny[i] = l[i] > 0 ? (b.x - a.x) / l[i] : 0;
+            }
+            const auto joined = [&](int i) { const int j = (i + 1) % n; return l[i] > 0 && l[j] > 0 && nx[i] * nx[j] + ny[i] * ny[j] > limit; };   // le mur i se poursuit dans le suivant
+            int from = 0;   // premier mur après un angle ; 0 sur un contour entièrement courbe
+            for (int i = 0; i < n; ++i) if (!joined(i)) { from = (i + 1) % n; break; }
+            for (int i = 0; i < n; ++i) out.append(Run{0, l[i], {nx[i], ny[i]}, {nx[i], ny[i]}, 0});
+            for (int k = 0; k < n;) {
+                int count = 1;
+                while (k + count < n && joined((from + k + count - 1) % n)) ++count;
+                double total = 0;
+                for (int q = 0; q < count; ++q) { Run& w = out[first + (from + k + q) % n]; w.start = total; w.id = id; total += w.length; }
+                for (int q = 0; q < count; ++q) out[first + (from + k + q) % n].length = total;
+                ++id;
+                k += count;
+            }
+            for (int i = 0; i < n; ++i) {   // orientation commune au joint : la lumière tourne sans facette
+                if (!joined(i)) continue;
+                const int j = (i + 1) % n;
+                const double x = nx[i] + nx[j], y = ny[i] + ny[j], q = qHypot(x, y);
+                Run &a = out[first + i], &b = out[first + j];
+                a.after[0] = b.before[0] = x / q;
+                a.after[1] = b.before[1] = y / q;
+            }
+        }
+        return out;
+    }
+    /**
+     * @brief Travées et options d'un mur de monument.
+     *
+     * @details Les travées se comptent sur le pan entier : les arcades d'un amphithéâtre ne sont pas coupées à chaque point du contour. Un mur commun à deux
+     * parties garde ses ouvertures, car seule la part qui dépasse se voit : les fenêtres hautes d'une nef, au-dessus du bas-côté.
+     */
+    static Skin monumentSkin(const FacadeLook& f, const Run& run, double own, double unit, double top, bool main, quint8 seed) {
+        const double length = run.length * unit, bay = double(facadeModel(f.style).bay);
+        const int bays = qBound(1, qRound(length / bay), 250);
+        const bool blank = length < 0.55 * bay;
+        const double count = blank ? length / bay : double(bays);
+        Skin s{{quint8(int(f.style) + 1), quint8(f.storeys), quint8(bays), quint8((blank ? BlankFacade : 0) | (main ? DoorFacade : 0))}, {f.wall[0], f.wall[1], f.wall[2], seed}, count, top / f.storeys};
+        s.bays *= own / run.length;   // part du pan que ce mur occupe
+        s.from = run.start / run.length * count;
+        return s;
+    }
+
     /** @brief Travées et options d'un mur. */
     Skin skinOf(const FacadeLook& f, const RingPoint& a, const RingPoint& b, double unit, double top, bool main, quint8 seed) const {
         const double length = qHypot(b.x - a.x, b.y - a.y) * unit, bay = double(facadeModel(f.style).bay);
@@ -205,7 +264,7 @@ struct Builder {
      * du sol à la hauteur estimée avec elle.
      */
     template <class Make>
-    void measured(Cell& cell, const BuildingOutline& shape, const BuildingFix* fix, double base, const FacadeLook& look, quint8 seed, int main, const Make& vertex) const {
+    void measured(Cell& cell, const BuildingOutline& shape, const BuildingFix* fix, double base, const FacadeLook& look, quint8 seed, int main, const QList<Run>& runs, const Make& vertex) const {
         const double unit = metersPerPixel(id.z, tileLat(id.y + 0.5, id.z), 1) / extent;
         for (const RoofFace& f : shape.roof->faces) {
             const auto point = [&](qsizetype k) {
@@ -226,10 +285,12 @@ struct Builder {
                 const BuildingFix::Photo* photo = nullptr;
                 if (fix) for (const BuildingFix::Photo& p : fix->photos) if (p.wall == wall) photo = &p;
                 const double full = fix ? qMax(1.0, fix->top + (wall == fix->gable ? fix->ridge : 0.0)) : 1;
-                const Skin skin = skinOf(look, r[j], r[i], unit, fix ? fix->top : shape.top, wall == main, seed);
+                const double high = fix ? fix->top : shape.top;
+                const Run* const run = runs.isEmpty() ? nullptr : &runs[wall];
+                const Skin skin = run ? monumentSkin(look, *run, l, unit, high, run->id == main, seed) : skinOf(look, r[j], r[i], unit, high, wall == main, seed);
                 for (const RoofShape::Span& s : shape.roof->walls[wall]) {
                     const auto point = [&](double t, double h) {
-                        BuildingVertex v = vertex({r[j].x + dx * t, r[j].y + dy * t}, dy / l, dx / l, 0, h);
+                        BuildingVertex v = vertex({r[j].x + dx * t, r[j].y + dy * t}, run ? run->before[0] * (1 - t) + run->after[0] * t : dy / l, run ? run->before[1] * (1 - t) + run->after[1] * t : dx / l, 0, h);
                         skin.dress(v, t);
                         if (photo) { v.wall[0] = float(t); v.wall[1] = float(h / full); v.wall[2] = float(photo->image + 1); }
                         return v;
@@ -277,7 +338,10 @@ struct Builder {
         const double unit = metersPerPixel(id.z, tileLat(id.y + 0.5, id.z), 1) / extent;
         const quint32 draw = quint32(qRound(outer[0].x)) * 73856093u ^ quint32(qRound(outer[0].y)) * 19349663u ^ (quint32(id.x) * 83492791u + quint32(id.y));
         const quint8 seed = quint8((draw * 2654435761u) >> 24);
-        FacadeLook look = chooseFacade(shape.traits, foot.lat[0], foot.lon[0], qAbs(area2(outer)) / 2 * unit * unit, top - (bottom > 0 ? bottom : 0), draw);
+        BuildingTraits traits = shape.traits;
+        const bool everyday = traits.use == BuildingUse::Home || traits.use == BuildingUse::Office || traits.use == BuildingUse::Industry || traits.use == BuildingUse::Farm || traits.use == BuildingUse::Annex;
+        if (traits.landmark == Landmark::None && !everyday) traits.landmark = knownLandmark(tileLat(id.y + cy, id.z), tileLon(id.x + cx, id.z), top);
+        FacadeLook look = chooseFacade(traits, foot.lat[0], foot.lon[0], qAbs(area2(outer)) / 2 * unit * unit, top - (bottom > 0 ? bottom : 0), draw);
         if (bottom > 0) look.storeys = qBound(1, qRound(top / double(facadeModel(look.style).storey)), 250);   // les étages se comptent depuis le sol
         if (fix && !fix->photos.isEmpty()) averageColor(fix->photos, look.wall);
         int main = -1;   // porte d'entrée : sur le plus long mur libre
@@ -285,6 +349,11 @@ struct Builder {
         for (qsizetype i = 0, j = outer.size() - 1; i < outer.size(); j = i++) {
             const double l = qHypot(outer[i].x - outer[j].x, outer[i].y - outer[j].y);
             if (l > longest && !shared.contains(sideKey(outer[j], outer[i]))) { longest = l; main = int(i); }
+        }
+        const QList<Run> runs = isLandmark(look.style) ? runsOf(rings) : QList<Run>();
+        if (!runs.isEmpty()) {   // portail d'un monument : sur le plus long pan du contour extérieur
+            longest = 0;
+            for (qsizetype i = 0; i < outer.size(); ++i) if (runs[i].length > longest) { longest = runs[i].length; main = runs[i].id; }
         }
         if (bottom > 0) main = -1;
 
@@ -297,7 +366,7 @@ struct Builder {
                                   {qint8(qRound(east * 127)), qint8(qRound(north * 127)), qint8(qRound(up * 127)), 0}, float(height), index, {place(p.x), place(p.y)}, {0, 0, 0}, {0, 0}, {0, 0, 0, 0}, {look.roof[0], look.roof[1], look.roof[2], seed}};
         };
         const double base = bottom > 0 ? bottom : -kFoundation;
-        if (shape.roof) { measured(cell, shape, fix, base, look, seed, main, vertex); return; }
+        if (shape.roof) { measured(cell, shape, fix, base, look, seed, main, runs, vertex); return; }
         const QList<int> corners = fix && fix->gable >= 0 && rings.size() == 1 ? ringCorners(outer) : QList<int>();
         const bool pitched = corners.size() == 4 && gabled(cell, outer, corners, *fix, look, seed, vertex);
         if (!pitched)
@@ -308,10 +377,11 @@ struct Builder {
                 ++wall;
                 const double dx = r[i].x - r[j].x, dy = r[i].y - r[j].y, l = qHypot(dx, dy);
                 if (!(l > 0)) continue;
-                BuildingVertex a = vertex(r[j], dy / l, dx / l, 0, base), b = vertex(r[i], dy / l, dx / l, 0, base);
+                const Run* const run = runs.isEmpty() ? nullptr : &runs[wall];
+                BuildingVertex a = vertex(r[j], run ? run->before[0] : dy / l, run ? run->before[1] : dx / l, 0, base), b = vertex(r[i], run ? run->after[0] : dy / l, run ? run->after[1] : dx / l, 0, base);
                 BuildingVertex c = a, d = b;
                 c.height = d.height = float(top);
-                const Skin skin = skinOf(look, r[j], r[i], unit, top, wall == main, seed);
+                const Skin skin = run ? monumentSkin(look, *run, l, unit, top, run->id == main, seed) : skinOf(look, r[j], r[i], unit, top, wall == main, seed);
                 skin.dress(a, 0); skin.dress(b, 1); skin.dress(c, 0); skin.dress(d, 1);
                 if (fix)
                     for (const BuildingFix::Photo& p : fix->photos) {
@@ -433,6 +503,127 @@ bool readLayer(const Pbf& layer, const TileId& id, const BuildingSchema& schema,
     for (const BuildingOutline& o : std::as_const(list)) builder.noteSides(o);
     for (const BuildingOutline& o : std::as_const(list)) builder.add(o, nullptr);
     return true;
+}
+
+
+/** @brief Vrai si un point est dans un contour, par le nombre de côtés croisés. */
+bool contains(const QList<RingPoint>& ring, const RingPoint& point) {
+    bool inside = false;
+    for (qsizetype i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+        const RingPoint& a = ring[i];
+        const RingPoint& b = ring[j];
+        if (((a.y > point.y) != (b.y > point.y)) &&
+            point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    return inside;
+}
+
+/** @brief Valeur d'un attribut OSM, en minuscules. */
+QString tag(const QJsonObject& tags, const char* key) { return tags.value(QLatin1String(key)).toString().trimmed().toLower(); }
+/** @brief Vrai si un texte contient l'un des mots. */
+bool anyOf(const QString& text, std::initializer_list<const char*> words) {
+    for (const char* w : words) if (text.contains(QString::fromUtf8(w))) return true;
+    return false;
+}
+/**
+ * @brief Architecture d'un monument d'après ses attributs OSM.
+ *
+ * @details Dans l'ordre : l'architecture écrite, la religion, l'usage du bâtiment, puis des noms sans équivoque. Un doute rend None : l'édifice garde sa famille générale.
+ */
+Landmark landmarkOf(const QJsonObject& tags) {
+    const QString architecture = tag(tags, "building:architecture"), building = tag(tags, "building"), historic = tag(tags, "historic"), religion = tag(tags, "religion"), civilization = tag(tags, "historic:civilization"),
+                  castle = tag(tags, "castle_type"), start = tag(tags, "start_date");
+    const QString names = tag(tags, "name") + QLatin1Char('|') + tag(tags, "name:en") + QLatin1Char('|') + tag(tags, "name:fr");
+    int year = 0;   // « 1163 », « 1163-03 », « C12 » : seule une année écrite en tête compte
+    if (start.size() >= 4) { bool ok = false; const int y = start.left(4).toInt(&ok); if (ok) year = y; }
+    const bool ancient = anyOf(civilization, {"roman", "greek"});
+    if (anyOf(architecture, {"gothic"})) return Landmark::Gothic;
+    if (anyOf(architecture, {"islamic", "mughal", "ottoman", "moorish", "mudejar", "persian", "timurid"})) return Landmark::Islamic;
+    if (anyOf(names, {"amphitheatr", "amphithéâtre", "anfiteatro", "colosseum", "colosseo", "colisée"}) && (ancient || !historic.isEmpty())) return Landmark::Arena;
+    if (building == QLatin1String("amphitheatre") && !historic.isEmpty()) return Landmark::Arena;
+    if (anyOf(names, {"arènes de", "arena di"}) && !historic.isEmpty()) return Landmark::Arena;
+    if (building == QLatin1String("pagoda") || building == QLatin1String("shrine") || religion == QLatin1String("buddhist") || religion == QLatin1String("shinto") || religion == QLatin1String("taoist") || anyOf(names, {"pagoda", "pagode"})) return Landmark::Pagoda;
+    if (building == QLatin1String("mosque") || religion == QLatin1String("muslim")) return Landmark::Islamic;
+    if (anyOf(architecture, {"ancient_greek", "ancient_roman", "greek_revival"}) || ((building == QLatin1String("temple") || anyOf(names, {"temple"})) && ancient)) return Landmark::Temple;
+    if (building == QLatin1String("cathedral") && architecture.isEmpty() && ((year >= 1140 && year < 1560) || anyOf(names, {"notre-dame"}))) return Landmark::Gothic;
+    if ((building == QLatin1String("church") || religion == QLatin1String("christian")) && architecture.isEmpty() && year >= 1160 && year < 1540) return Landmark::Gothic;
+    if (anyOf(castle, {"defensive", "fortress", "burg"}) || historic == QLatin1String("fort") || historic == QLatin1String("city_gate") || historic == QLatin1String("citywalls") || building == QLatin1String("fort")) return Landmark::Fortress;
+    if (tag(tags, "man_made") == QLatin1String("tower") && (tag(tags, "tower:construction") == QLatin1String("lattice") || anyOf(tag(tags, "building:material"), {"steel", "iron"}))) return Landmark::Iron;
+    if (anyOf(names, {"tour eiffel", "eiffel tower"})) return Landmark::Iron;
+    return Landmark::None;
+}
+/** @brief Vrai pour un repère nommé. */
+bool namedLandmark(const QJsonObject& tags) {
+    if (tag(tags, "name").isEmpty()) return false;
+    const QString building = tag(tags, "building"), historic = tag(tags, "historic"), tourism = tag(tags, "tourism");
+    for (const char* v : {"cathedral", "church", "temple", "mosque", "synagogue", "castle", "palace", "pagoda", "shrine", "amphitheatre"}) if (building == QLatin1String(v)) return true;
+    for (const char* v : {"monument", "castle", "cathedral", "fort", "city_gate"}) if (historic == QLatin1String(v)) return true;
+    return tourism == QLatin1String("museum") || tourism == QLatin1String("attraction") || tag(tags, "amenity") == QLatin1String("place_of_worship");
+}
+/** @brief Ce qu'un monument transmet à ses parties. Un musée ou une attraction sans autre précision ne transmet rien : son bâtiment peut être moderne. */
+BuildingTraits landmarkTraits(const QJsonObject& tags) {
+    BuildingTraits t;
+    t.landmark = landmarkOf(tags);
+    const QString building = tag(tags, "building"), historic = tag(tags, "historic"), material = tag(tags, "building:material");
+    for (const char* v : {"cathedral", "church", "temple", "mosque", "synagogue", "pagoda", "shrine"}) if (building == QLatin1String(v)) t.use = BuildingUse::Religious;
+    if (t.use == BuildingUse::Unknown && !building.isEmpty() && tag(tags, "amenity") == QLatin1String("place_of_worship")) t.use = BuildingUse::Religious;
+    if (t.use == BuildingUse::Unknown && (building == QLatin1String("castle") || building == QLatin1String("palace") || (!building.isEmpty() && (historic == QLatin1String("monument") || historic == QLatin1String("castle"))))) t.use = BuildingUse::Monument;
+    if (material == QLatin1String("stone") || material == QLatin1String("limestone")) t.wall = WallMaterial::Stone;
+    readColor(tag(tags, "building:colour").toLatin1(), t.color);
+    return t;
+}
+/** @brief Assemble des lignes bout à bout en contours fermés ; un contour resté ouvert est abandonné. */
+QList<QList<RingPoint>> joinRings(QList<QList<RingPoint>> lines) {
+    const auto same = [](const RingPoint& a, const RingPoint& b) { return qAbs(a.x - b.x) < 1e-3 && qAbs(a.y - b.y) < 1e-3; };
+    QList<QList<RingPoint>> out;
+    while (!lines.isEmpty()) {
+        QList<RingPoint> ring = lines.takeAt(0);
+        if (ring.size() < 2) continue;
+        for (bool grown = true; grown && !same(ring.first(), ring.last());) {
+            grown = false;
+            for (qsizetype i = 0; i < lines.size() && !grown; ++i) {
+                QList<RingPoint> next = lines[i];
+                if (next.size() < 2) continue;
+                if (same(next.last(), ring.last())) std::reverse(next.begin(), next.end());
+                if (!same(next.first(), ring.last())) continue;
+                for (qsizetype k = 1; k < next.size(); ++k) ring.append(next[k]);
+                lines.removeAt(i);
+                grown = true;
+            }
+        }
+        if (ring.size() < 4 || !same(ring.first(), ring.last())) continue;
+        ring.removeLast();
+        out.append(ring);
+    }
+    return out;
+}
+/**
+ * @brief Complète l'aspect d'un volume avec le plus petit monument qui le contient ; ce que le volume dit déjà de lui-même est gardé.
+ *
+ * @details Un monument nettement plus petit que le volume, comme une chapelle dans un hôpital, ne compte pas. Un simple point doit tomber dans le volume.
+ */
+void dressFromZones(const QList<LandmarkZone>& zones, BuildingOutline& shape) {
+    if (shape.rings.isEmpty() || shape.rings.first().isEmpty()) return;
+    const QList<RingPoint>& ring = shape.rings.first();
+    const double size = qAbs(area2(ring)) / 2;
+    RingPoint middle;
+    for (const RingPoint& p : ring) { middle.x += p.x / double(ring.size()); middle.y += p.y / double(ring.size()); }
+    const LandmarkZone* best = nullptr;
+    double least = 0;
+    for (const LandmarkZone& z : zones) {
+        if (z.ring.isEmpty()) continue;
+        const bool point = z.ring.size() < 3;
+        const double area = point ? size : qAbs(area2(z.ring)) / 2;
+        if (point ? !contains(ring, z.ring.first()) : area < 0.3 * size || !contains(z.ring, middle)) continue;
+        if (!best || area < least) { best = &z; least = area; }
+    }
+    if (!best) return;
+    BuildingTraits& t = shape.traits;
+    const BuildingTraits& from = best->traits;
+    if (t.use == BuildingUse::Unknown) t.use = from.use;
+    if (t.landmark == Landmark::None) t.landmark = from.landmark;
+    if (t.wall == WallMaterial::Unknown) t.wall = from.wall;
+    if (t.color[0] + t.color[1] + t.color[2] == 0) std::copy(from.color, from.color + 3, t.color);
 }
 
 } // namespace
@@ -573,23 +764,11 @@ bool decodeOsmLandmarkParts(const QByteArray& bytes, const TileId& id, BuildingM
     if (error.error != QJsonParseError::NoError || !document.isObject()) return false;
     const QJsonArray elements = document.object().value(QStringLiteral("elements")).toArray();
     const auto tagsOf = [](const QJsonObject& element) { return element.value(QStringLiteral("tags")).toObject(); };
-    const auto isLandmark = [](const QJsonObject& tags) {
-        if (tags.value(QStringLiteral("name")).toString().trimmed().isEmpty()) return false;
-        const QString building = tags.value(QStringLiteral("building")).toString().toLower();
-        const QString historic = tags.value(QStringLiteral("historic")).toString().toLower();
-        const QString tourism = tags.value(QStringLiteral("tourism")).toString().toLower();
-        const QString amenity = tags.value(QStringLiteral("amenity")).toString().toLower();
-        return building == QLatin1String("cathedral") || building == QLatin1String("church") || building == QLatin1String("temple") ||
-               building == QLatin1String("mosque") || building == QLatin1String("synagogue") || building == QLatin1String("castle") ||
-               building == QLatin1String("palace") || historic == QLatin1String("monument") || historic == QLatin1String("castle") ||
-               historic == QLatin1String("cathedral") || tourism == QLatin1String("museum") || tourism == QLatin1String("attraction") ||
-               amenity == QLatin1String("place_of_worship");
-    };
     bool landmark = false, hasParts = false;
     for (const QJsonValue& value : elements) {
         const QJsonObject element = value.toObject();
         const QJsonObject tags = tagsOf(element);
-        landmark = landmark || isLandmark(tags);
+        landmark = landmark || namedLandmark(tags);
         hasParts = hasParts || !tags.value(QStringLiteral("building:part")).toString().isEmpty();
     }
     const double lat = tileLat(id.y + 0.5, id.z), lon = tileLon(id.x + 0.5, id.z);
@@ -598,6 +777,32 @@ bool decodeOsmLandmarkParts(const QByteArray& bytes, const TileId& id, BuildingM
     out.id = id;
     out.extent = 4096;
     if (!landmark) return true;
+
+    const auto local = [&](const QJsonObject& point) {
+        return RingPoint{(lonToTile(point.value(QStringLiteral("lon")).toDouble() * kDeg, id.z) - id.x) * out.extent, (latToTile(point.value(QStringLiteral("lat")).toDouble() * kDeg, id.z) - id.y) * out.extent};
+    };
+    const auto lineOf = [&](const QJsonArray& geometry) {
+        QList<RingPoint> line;
+        for (const QJsonValue& p : geometry) if (p.isObject()) line.append(local(p.toObject()));
+        return line;
+    };
+    for (const QJsonValue& value : elements) {   // emprises : point, chemin fermé, ou relation dont les bords sont en morceaux
+        const QJsonObject element = value.toObject();
+        const QJsonObject tags = tagsOf(element);
+        if (!namedLandmark(tags)) continue;
+        const BuildingTraits traits = landmarkTraits(tags);
+        if (traits.use == BuildingUse::Unknown && traits.landmark == Landmark::None) continue;
+        const QString type = element.value(QStringLiteral("type")).toString();
+        if (type == QLatin1String("node")) { if (element.contains(QStringLiteral("lat"))) out.zones.append(LandmarkZone{{local(element)}, traits}); continue; }
+        QList<QList<RingPoint>> lines;
+        if (type == QLatin1String("way")) lines.append(lineOf(element.value(QStringLiteral("geometry")).toArray()));
+        else for (const QJsonValue& m : element.value(QStringLiteral("members")).toArray()) {
+            const QJsonObject member = m.toObject();
+            const QString role = member.value(QStringLiteral("role")).toString();
+            if (role == QLatin1String("outer") || role == QLatin1String("outline")) lines.append(lineOf(member.value(QStringLiteral("geometry")).toArray()));
+        }
+        for (const QList<RingPoint>& ring : joinRings(lines)) out.zones.append(LandmarkZone{ring, traits});
+    }
 
     QList<BuildingOutline> shapes;
     const auto numeric = [](const QJsonValue& value) {
@@ -640,6 +845,7 @@ bool decodeOsmLandmarkParts(const QByteArray& bytes, const TileId& id, BuildingM
         if (building == QLatin1String("cathedral") || building == QLatin1String("church") || building == QLatin1String("temple") ||
             building == QLatin1String("mosque") || building == QLatin1String("synagogue")) shape.traits.use = BuildingUse::Religious;
         else if (building == QLatin1String("castle") || building == QLatin1String("palace") || tags.value(QStringLiteral("historic")).toString().size()) shape.traits.use = BuildingUse::Monument;
+        shape.traits.landmark = landmarkOf(tags);
         if (material == QLatin1String("stone") || material == QLatin1String("limestone")) shape.traits.wall = WallMaterial::Stone;
         else if (material == QLatin1String("brick")) shape.traits.wall = WallMaterial::Brick;
         else if (material == QLatin1String("wood") || material == QLatin1String("timber")) shape.traits.wall = WallMaterial::Wood;
@@ -648,6 +854,8 @@ bool decodeOsmLandmarkParts(const QByteArray& bytes, const TileId& id, BuildingM
         else if (roof == QLatin1String("tile") || roof == QLatin1String("tiles")) shape.traits.roof = RoofMaterial::Tile;
         else if (roof == QLatin1String("metal") || roof == QLatin1String("copper") || roof == QLatin1String("zinc")) shape.traits.roof = RoofMaterial::Zinc;
         else if (roof == QLatin1String("concrete")) shape.traits.roof = RoofMaterial::Concrete;
+        readColor(tags.value(QStringLiteral("building:colour")).toString().toLatin1(), shape.traits.color);
+        dressFromZones(out.zones, shape);   // une partie n'a souvent que sa hauteur : le reste vient du monument
         shapes.append(shape);
     }
     const int side = 1 << (kBuildingCell - id.z);
@@ -670,16 +878,6 @@ void mergeLandmarkBuildings(const BuildingMesh& base, const BuildingMesh& detail
     combined.id = base.id;
     combined.extent = base.extent;
     combined.facades = base.facades;
-    const auto contains = [](const QList<RingPoint>& ring, const RingPoint& point) {
-        bool inside = false;
-        for (qsizetype i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
-            const RingPoint& a = ring[i];
-            const RingPoint& b = ring[j];
-            if (((a.y > point.y) != (b.y > point.y)) &&
-                point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
-        }
-        return inside;
-    };
     for (const BuildingOutline& shape : base.outlines) {
         bool replaced = false;
         if (!shape.rings.isEmpty() && !shape.rings.first().isEmpty()) {
@@ -697,7 +895,10 @@ void mergeLandmarkBuildings(const BuildingMesh& base, const BuildingMesh& detail
             }
             replaced = baseArea > 0 && groundPartsArea >= baseArea * 0.6;
         }
-        if (!replaced) combined.outlines.append(shape);
+        if (replaced) continue;
+        BuildingOutline kept = shape;
+        dressFromZones(detailed.zones, kept);
+        combined.outlines.append(kept);
     }
     combined.outlines.append(detailed.outlines);
     rebuildBuildings(combined, {}, base.facades, out);

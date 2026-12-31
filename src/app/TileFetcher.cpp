@@ -673,8 +673,8 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
         const QString bbox = QStringLiteral("(%1,%2,%3,%4)").arg(south, 0, 'f', 7).arg(west, 0, 'f', 7).arg(north, 0, 'f', 7).arg(east, 0, 'f', 7);
         const QString query = QStringLiteral("[out:json][timeout:12];("
             "way[\"building:part\"]%1;"
-            "nwr[\"name\"][\"building\"~\"^(cathedral|church|temple|mosque|synagogue|castle|palace)$\"]%1;"
-            "nwr[\"name\"][\"historic\"~\"^(monument|castle|cathedral)$\"]%1;"
+            "nwr[\"name\"][\"building\"~\"^(cathedral|church|temple|mosque|synagogue|castle|palace|pagoda|shrine|amphitheatre)$\"]%1;"
+            "nwr[\"name\"][\"historic\"~\"^(monument|castle|cathedral|fort|city_gate)$\"]%1;"
             "nwr[\"name\"][\"tourism\"~\"^(museum|attraction)$\"]%1;"
             "nwr[\"name\"][\"amenity\"=\"place_of_worship\"]%1;"
             ");out geom;").arg(bbox);
@@ -705,7 +705,7 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
             }
             if (p.ok && !a.parts.at(3).isEmpty()) {
                 gf::BuildingMesh detailed;
-                if (gf::decodeOsmLandmarkParts(a.parts.at(3), key.id, detailed) && !detailed.outlines.isEmpty()) {
+                if (gf::decodeOsmLandmarkParts(a.parts.at(3), key.id, detailed) && !(detailed.outlines.isEmpty() && detailed.zones.isEmpty())) {
                     gf::BuildingMesh merged;
                     gf::mergeLandmarkBuildings(*mesh, detailed, merged);
                     *mesh = std::move(merged);

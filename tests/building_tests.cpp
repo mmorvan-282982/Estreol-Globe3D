@@ -206,6 +206,76 @@ static void osmLandmarks() {
     CHECK(merged.outlines.size() == 1 && merged.outlines[0].bottom == 0);
 }
 
+/** @brief Monuments : reconnaissance, emprises OSM, travées continues sur une courbe, couronnement. */
+static void monuments() {
+    // Position : le monument, pas ses voisins ni une construction basse.
+    const auto known = [](double lat, double lon, double height) { return knownLandmark(lat * kDeg, lon * kDeg, height); };
+    CHECK(known(48.8530, 2.3499, 35) == Landmark::Gothic && known(41.8902, 12.4922, 48) == Landmark::Arena && known(48.8583, 2.2945, 300) == Landmark::Iron);
+    CHECK(known(48.8530, 2.3499, 4) == Landmark::None && known(48.8570, 2.3499, 35) == Landmark::None && known(0, 0, 50) == Landmark::None);
+
+    // Une tour de cathédrale haute de 69 m, sans autre attribut que sa hauteur, n'est pas un immeuble de verre.
+    const TileId id{15, 16598, 11300};   // loin des monuments connus
+    const auto corners = [&](const QList<RingPoint>& ring, int from, int to) {
+        QJsonArray g;
+        for (int k = from; k <= to; ++k) {
+            const RingPoint& p = ring[k % ring.size()];
+            g.append(QJsonObject{{QStringLiteral("lon"), tileLon(id.x + p.x / 4096.0, id.z) / kDeg}, {QStringLiteral("lat"), tileLat(id.y + p.y / 4096.0, id.z) / kDeg}});
+        }
+        return g;
+    };
+    const auto decode = [&](const QJsonObject& tags, bool split, bool part, BuildingMesh& out) {   // relation dont le bord est en deux morceaux
+        const QList<RingPoint> zone = square(700, 700, 1000), tower = square(1050, 1050, 80);
+        QJsonArray members{QJsonObject{{QStringLiteral("type"), QStringLiteral("way")}, {QStringLiteral("role"), QStringLiteral("outer")}, {QStringLiteral("geometry"), corners(zone, 0, split ? 2 : 4)}}};
+        if (split) members.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("way")}, {QStringLiteral("role"), QStringLiteral("outer")}, {QStringLiteral("geometry"), corners(zone, 2, 4)}});
+        QJsonArray elements{QJsonObject{{QStringLiteral("type"), QStringLiteral("relation")}, {QStringLiteral("tags"), tags}, {QStringLiteral("members"), members}}};
+        if (part) elements.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("way")}, {QStringLiteral("tags"), QJsonObject{{QStringLiteral("building:part"), QStringLiteral("yes")}, {QStringLiteral("height"), QStringLiteral("69")}}}, {QStringLiteral("geometry"), corners(tower, 0, 4)}});
+        return decodeOsmLandmarkParts(QJsonDocument(QJsonObject{{QStringLiteral("elements"), elements}}).toJson(), id, out);
+    };
+    const auto styleOf = [](const BuildingMesh& m) { for (const BuildingVertex& v : m.vertices) if (v.look[0]) return FacadeStyle(v.look[0] - 1); return FacadeStyle::Count; };
+    const auto named = [](const char* name, const char* key, const char* value, const char* key2 = "height", const char* value2 = "10") {
+        return QJsonObject{{QStringLiteral("name"), QString::fromUtf8(name)}, {QString::fromUtf8(key), QString::fromUtf8(value)}, {QString::fromUtf8(key2), QString::fromUtf8(value2)}};
+    };
+    BuildingMesh m;
+    CHECK(decode(named("Cathédrale Notre-Dame", "building", "cathedral"), true, true, m) && m.zones.size() == 1 && m.zones[0].ring.size() == 4 && m.outlines.size() == 1);
+    CHECK(m.outlines[0].traits.landmark == Landmark::Gothic && styleOf(m) == FacadeStyle::Gothic);
+    CHECK(decode(named("Église Saint-Paul", "building", "church"), false, true, m) && styleOf(m) == FacadeStyle::Church);   // sans date ni architecture : pas de gothique inventé
+    CHECK(decode(named("Musée d'art moderne", "tourism", "museum"), false, true, m) && m.zones.isEmpty());
+    CHECK(decode(named("Château fort", "historic", "castle", "castle_type", "defensive"), false, true, m) && styleOf(m) == FacadeStyle::Fortress);
+    CHECK(decode(named("Grande Mosquée", "building", "mosque"), false, true, m) && styleOf(m) == FacadeStyle::Islamic);
+    CHECK(decode(named("五重塔", "building", "pagoda"), false, true, m) && styleOf(m) == FacadeStyle::Pagoda);
+    CHECK(decode(named("Temple de Mars", "building", "temple", "historic:civilization", "ancient_roman"), false, true, m) && styleOf(m) == FacadeStyle::Temple);
+
+    // Sans partie détaillée, le monument donne son aspect au volume de base, et à lui seul. Contour : une ellipse de 188 m sur 156 m.
+    const double unit = metersPerPixel(15, tileLat(id.y + 0.5, 15), 1) / 4096;
+    QList<RingPoint> oval;
+    for (int k = 0; k < 90; ++k) oval.append({std::round(1200 + 94 / unit * qCos(k * kPi / 45)), std::round(1200 + 78 / unit * qSin(k * kPi / 45))});
+    VectorTileWriter w;
+    w.polygon({oval}, {{"hauteur", 48}});
+    w.polygon({square(2500, 2500, 100)}, {{"hauteur", 12}});
+    BuildingSchema schema;
+    schema.layer = "b"; schema.height = "hauteur";
+    BuildingMesh base, merged;
+    CHECK(decodeBuildings(w.tile("b"), id, schema, base) && base.outlines.size() == 2);
+    CHECK(decode(named("Colosseo", "historic", "monument", "name:en", "Colosseum"), true, false, m) && m.outlines.isEmpty() && m.zones.size() == 1);
+    mergeLandmarkBuildings(base, m, merged);
+    CHECK(merged.outlines.size() == 2 && merged.outlines[0].traits.landmark == Landmark::Arena && merged.outlines[1].traits.landmark == Landmark::None);
+    // Arcades continues : aucune travée coupée, aucun mur aveugle, quatre niveaux ; deux murs voisins ont la même orientation à leur joint.
+    float most = 0;
+    int walls = 0;
+    for (qsizetype i = 0; i + 5 < merged.vertices.size(); i += 6) {
+        const BuildingVertex* const v = &merged.vertices[i];
+        if (v->index != 0 || !v->look[0]) { if (!v->look[0]) i -= 3; continue; }
+        CHECK(v->look[1] == 4 && !(v->look[3] & BlankFacade) && v[1].cell[0] > v[0].cell[0]);
+        for (qsizetype j = 0; j + 5 < merged.vertices.size(); ++j) {
+            const BuildingVertex& o = merged.vertices[j];
+            if (o.index == 0 && o.look[0] && o.pos[0] == v[1].pos[0] && o.pos[1] == v[1].pos[1]) CHECK(qAbs(o.normal[0] - v[1].normal[0]) <= 1 && qAbs(o.normal[1] - v[1].normal[1]) <= 1);
+        }
+        most = qMax(most, v[1].cell[0]);
+        ++walls;
+    }
+    CHECK(walls == 90 && qFabs(most - std::round(most)) < 0.01f && most > 75 && most < 90);
+}
+
 /** @brief Teste la reconstruction des toits, sur des bâtiments dont la forme est connue. */
 static void roofs() {
     const TileId id{15, 17020, 11360};
@@ -361,6 +431,8 @@ static void facades() {
     }
     CHECK(walls >= 40 && blank == 12 && doors == 12);   // six sommets par mur : un mur mitoyen et une porte par bâtiment
 
+    const auto isMasonry = [](S s) { return s == S::Arena || s == S::Temple || s == S::Fortress || s == S::Iron; };   // monuments sans vitrage
+
     // Textures : raccord d'une travée à l'autre, relief dans ses bornes, vitres là où il en faut.
     for (int s = 0; s < int(S::Count); ++s) {
         const FacadeCell a = paintFacade(S(s), UpperBay), b = paintFacade(S(s), BlankWall);
@@ -373,8 +445,8 @@ static void facades() {
             for (int x = 0; x < kFacadeCell; ++x) { glass += uchar(a.shape.constData()[(y * kFacadeCell + x) * 4 + 2]) / 255.0; none += uchar(b.shape.constData()[(y * kFacadeCell + x) * 4 + 2]); }
         }
         glass /= kFacadeCell * kFacadeCell;
-        if (glass <= 0.02 || seam >= inside + 40.0 * kFacadeCell) say(QStringLiteral("%1 : vitres %2, raccord %3 contre %4").arg(QString::fromUtf8(facadeModel(S(s)).name)).arg(glass).arg(seam).arg(inside));
-        CHECK(none == 0 && (S(s) == S::Shop || glass > 0.02) && glass < 0.95 && seam < inside + 40.0 * kFacadeCell);
+        if ((glass <= 0.02 && !isMasonry(S(s))) || seam >= inside + 40.0 * kFacadeCell) say(QStringLiteral("%1 : vitres %2, raccord %3 contre %4").arg(QString::fromUtf8(facadeModel(S(s)).name)).arg(glass).arg(seam).arg(inside));
+        CHECK(none == 0 && (S(s) == S::Shop || isMasonry(S(s)) || glass > 0.02) && glass < 0.95 && seam < inside + 40.0 * kFacadeCell);
     }
 }
 
@@ -393,6 +465,7 @@ int main(int argc, char** argv) {
     const QStringList args = QCoreApplication::arguments();
     decoding();
     osmLandmarks();
+    monuments();
     roofs();
     facades();
     if (args.size() < 2) return 2;

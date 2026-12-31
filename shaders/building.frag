@@ -62,7 +62,9 @@ vec4 roofPhoto() {
 }
 
 // ---- Façades en relief ----
-const float DEPTH = 0.45, FRONT = 0.60;   // comme kFacadeDepth et kFacadeFront
+const float FRONT = 0.60;   // comme kFacadeFront
+const int FIRST_LANDMARK = 18, STYLES = 25;   // comme kFirstLandmark et FacadeStyle::Count
+float DEPTH = 0.45;   // comme FacadeModel::depth ; les monuments ont un relief plus profond, réglé au début de main()
 
 float pick(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
 
@@ -73,6 +75,8 @@ float layerAt(vec2 cell) {
     else if (storey <= 0) part = (flags & 2) != 0 || ((flags & 4) != 0 && bay == int(vTint.a * 255.0 + 0.5) % bays) ? 1 : 0;
     // Une maison n'a pas une fenêtre à chaque travée.
     int style = int(vLook.x) - 1;
+    // Le dernier étage d'un monument est son couronnement : galerie, attique, mâchicoulis. Ces couches suivent toutes les autres.
+    if (style >= FIRST_LANDMARK && part == 2 && storey == storeys - 1) return float(STYLES * 4 + style - FIRST_LANDMARK);
     if (part != 1 && storeys <= 3 && bays > 1 && (style < 5 || style == 13 || style == 15) && pick(vec3(bay, vIndex, vTint.a * 91.0)) < 0.18) part = 3;
     return float(style * 4 + part);
 }
@@ -84,6 +88,12 @@ float railing(vec2 cell, float pixel) {
     float iron = min(min(bar + step(abs(y - 0.45), 0.05), ring), min(abs(y - 0.88), min(abs(y - 0.03), abs(y - 0.72))) - 0.006);
     return (1.0 - smoothstep(0.009 - soft, 0.009 + soft, iron)) * mix(1.0, 0.45, smoothstep(0.03, 0.10, pixel));
 }
+// Bruit doux en deux dimensions, pour la patine.
+float smudge(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(pick(vec3(i, 7.0)), pick(vec3(i + vec2(1.0, 0.0), 7.0)), f.x), mix(pick(vec3(i + vec2(0.0, 1.0), 7.0)), pick(vec3(i + vec2(1.0, 1.0), 7.0)), f.x), f.y);
+}
 struct Skin { vec3 color; vec2 slope; float glass, lit; };
 
 // Un échantillon de façade. Le regard traverse le relief jusqu'à la surface, puis un second trajet, vers le Soleil, cherche ce qui lui fait de l'ombre.
@@ -92,7 +102,7 @@ Skin readWall(vec2 cell, vec3 eye, vec3 light, vec2 perMeter, vec2 gx, vec2 gy, 
     float level = FRONT;
     if (near > 0.0) {
         vec2 run = -eye.xy / max(eye.z, 0.22) * DEPTH * perMeter * near;   // déplacement pour toute l'épaisseur
-        const int STEPS = 18;
+        int STEPS = vLook.x > uint(FIRST_LANDMARK) ? 30 : 18;
         // Les quatre échantillons d'un pixel partent décalés d'un quart de pas : leur moyenne lisse les marches du trajet.
         float ray = 1.0 - shift / float(STEPS), before = 1.0, last = 1.0;
         vec2 p = cell - run * (ray - FRONT);
@@ -155,12 +165,14 @@ void main() {
     vec3 ray = normalize(vRel), side = normalize(cross(uUp, n));
     vec2 gx = dFdx(vCell), gy = dFdy(vCell);
     vec3 mx = dFdx(vRel), my = dFdy(vRel);
+    bool monument = vLook.x > uint(FIRST_LANDMARK);
+    if (monument) DEPTH = 1.2;
     if (vLook.x > 0u && roof < 0.5 && uWallTextures == 1) {
         // Travées et étages par mètre, tirés des variations d'un pixel à l'autre.
         vec2 perMeter = vec2(length(vec2(gx.x, gy.x)) / max(length(vec2(dot(mx, side), dot(my, side))), 1e-5), length(vec2(gx.y, gy.y)) / max(length(vec2(dot(mx, uUp), dot(my, uUp))), 1e-5));
         perMeter = clamp(perMeter, vec2(0.02), vec2(1.0));
         float width = max(length(gx / perMeter), length(gy / perMeter));   // taille du pixel sur le mur (m)
-        float near = 1.0 - smoothstep(0.06, 0.16, width);
+        float near = 1.0 - smoothstep(0.06, 0.16, monument ? width * 0.4 : width);   // un relief profond se voit de plus loin
         vec3 eye = vec3(dot(-ray, side), dot(-ray, uUp), dot(-ray, n)), light = vec3(dot(uSunDir, side), dot(uSunDir, uUp), dot(uSunDir, n));
         const vec2 GRID[4] = vec2[](vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(0.125, 0.375), vec2(-0.375, 0.125));
         int count = width < 0.5 ? 4 : 1;
@@ -175,6 +187,12 @@ void main() {
         }
         float part = 1.0 / float(count);
         albedo = color * part * 0.72 * (0.94 + 0.12 * fract(tint * 7.31));
+        if (monument) {
+            // Patine : grandes nuances, coulures de pluie et pied plus sombre. Elle suit le mur en mètres, sans se répéter d'une travée à l'autre.
+            vec2 at = vCell * vec2(5.0, 8.0);   // environ des mètres
+            float age = 0.55 * smudge(at * vec2(0.11, 0.07)) + 0.30 * smudge(at * vec2(0.9, 0.10)) + 0.15 * smudge(at * 0.7);
+            albedo *= mix(1.0, 0.72 + 0.50 * age, vLook.x == 21u ? 0.35 : 1.0) * mix(0.84, 1.0, smoothstep(0.0, 3.0, vHeight));
+        }
         glass *= part;
         lit *= part;
         n = normalize(n + (side * slope.x + uUp * slope.y) * part * 1.1);

@@ -17,6 +17,8 @@ enum class BuildingUse : quint8 { Unknown, Home, Office, Industry, Farm, Religio
 enum class WallMaterial : quint8 { Unknown, Stone, Concrete, Brick, Block, Wood, Other };
 /** @brief Matériau de la toiture. */
 enum class RoofMaterial : quint8 { Unknown, Tile, Slate, Zinc, Concrete, Other };
+/** @brief Architecture d'un monument ; elle l'emporte sur l'usage et la région. Même ordre que les dernières familles de FacadeStyle. */
+enum class Landmark : quint8 { None, Gothic, Arena, Pagoda, Temple, Islamic, Fortress, Iron };
 /** @brief Ce que la carte dit d'un bâtiment, en plus de sa forme. */
 struct BuildingTraits {
     BuildingUse use = BuildingUse::Unknown;
@@ -25,16 +27,23 @@ struct BuildingTraits {
     qint16 year = 0;   ///< Année de construction, 0 si elle est inconnue
     qint16 floors = 0;   ///< Étages, rez-de-chaussée compris, 0 si leur nombre est inconnu
     quint8 color[3] = {0, 0, 0};   ///< Couleur relevée des murs, noire si elle est inconnue
+    Landmark landmark = Landmark::None;   ///< Architecture reconnue d'un monument
 };
 
 /** @brief Familles de façades ; chacune a ses propres textures. */
 enum class FacadeStyle : quint8 {
-    Render, Shutters, Stone, Brick, HalfTimber, Haussmann, Concrete, Modern, Glass, Metal, Barn, Church, Classical, Clapboard, Brownstone, JapanHouse, JapanFlats, Shop, Count
+    Render, Shutters, Stone, Brick, HalfTimber, Haussmann, Concrete, Modern, Glass, Metal, Barn, Church, Classical, Clapboard, Brownstone, JapanHouse, JapanFlats, Shop,
+    Gothic, Arena, Pagoda, Temple, Islamic, Fortress, Iron,   // monuments, à garder en dernier : building.frag les reconnaît à leur rang
+    Count
 };
+constexpr int kFirstLandmark = int(FacadeStyle::Gothic);   ///< Première famille de monument ; comme FIRST_LANDMARK dans building.frag
+/** @brief Vrai pour une famille de monument : travées réparties sur tout un pan courbe, couronnement au dernier étage. */
+constexpr bool isLandmark(FacadeStyle style) { return int(style) >= kFirstLandmark && style != FacadeStyle::Count; }
 /** @brief Dimensions courantes d'une famille. */
 struct FacadeModel {
     const char* name;
     float bay, storey;   ///< Largeur d'une travée et hauteur d'un étage (m)
+    float depth = 0.45f;   ///< Écart entre le point le plus en retrait et le plus saillant du relief (m) ; comme dans building.frag
 };
 /** @brief Dimensions d'une famille de façades. */
 const FacadeModel& facadeModel(FacadeStyle style);
@@ -58,6 +67,15 @@ struct FacadeLook {
  * @param seed graine propre au bâtiment ; la même graine donne toujours le même aspect
  */
 FacadeLook chooseFacade(const BuildingTraits& traits, double lat, double lon, double area, double height, quint32 seed);
+
+/**
+ * @brief Reconnaît un monument célèbre à sa position, sans réseau ni attribut.
+ *
+ * @param lat latitude du centre du bâtiment (rad)
+ * @param lon longitude du centre du bâtiment (rad)
+ * @param height hauteur du bâtiment (m) ; les constructions basses alentour sont ignorées
+ */
+Landmark knownLandmark(double lat, double lon, double height);
 
 /** @brief Usage d'après les attributs « usage » et « nature » de la BD TOPO. */
 BuildingUse buildingUse(const QByteArray& usage, const QByteArray& nature);
