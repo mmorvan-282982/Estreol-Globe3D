@@ -4,6 +4,8 @@
 
 Globe terrestre 3D en C++17, Qt 6 et Vulkan 1.3, qui recombine relief et imagerie en temps réel.
 
+[Télécharger la dernière version Windows 64 bits](https://github.com/mmorvan-282982/Estreol-Globe3D/releases/latest/download/EstreolGlobe3D-Windows-x64.zip). L’archive inclut Qt et ses mentions de licence. Nécessite un pilote graphique Vulkan 1.3 et le [Microsoft Visual C++ 2015–2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+
 ![Vue actuelle de Paris rendue par Estreol Globe 3D](docs/estreol-globe3d-current.png)
 
 *Capture de la vue actuelle de l’application : Paris, bâtiments 3D, végétation et couches cartographiques.*

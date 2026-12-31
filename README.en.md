@@ -4,6 +4,8 @@
 
 A 3D globe built with C++17, Qt 6 and Vulkan 1.3, combining terrain and imagery in real time.
 
+[Download the latest Windows x64 release](https://github.com/mmorvan-282982/Estreol-Globe3D/releases/latest/download/EstreolGlobe3D-Windows-x64.zip). The archive includes the Qt runtime and license texts. Requires a Vulkan 1.3-capable graphics driver and the [Microsoft Visual C++ 2015–2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+
 ![Current Estreol Globe 3D view of Paris](docs/estreol-globe3d-current.png)
 
 *Screenshot of the application's current rendered view over Paris, with 3D buildings, vegetation and map layers.*

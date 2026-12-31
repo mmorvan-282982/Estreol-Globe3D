@@ -1,0 +1,72 @@
+name: Windows release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.8.3
+          arch: win64_msvc2022_64
+
+      - name: Install Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.309.0
+
+      - name: Configure release build
+        shell: pwsh
+        run: >-
+          cmake -S . -B build-release -G Ninja
+          "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+          -DCMAKE_BUILD_TYPE=Release
+          -DGF_ENABLE_CUDA=OFF
+          -DGF_ENABLE_GDAL=OFF
+          -DGF_BUILD_TESTS=OFF
+          -DGF_BUILD_APP=ON
+
+      - name: Build
+        run: cmake --build build-release --config Release --target EstreolGlobe3D --parallel
+
+      - name: Package application
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'EstreolGlobe3D'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item 'build-release\EstreolGlobe3D.exe' $stage
+          windeployqt --no-translations --no-compiler-runtime --dir $stage (Join-Path $stage 'EstreolGlobe3D.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed' }
+          Copy-Item 'build-release\data' $stage -Recurse
+          Copy-Item 'build-release\shaders' $stage -Recurse
+          Copy-Item 'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'packaging\README.txt' $stage
+
+          $qtBase = Split-Path (Split-Path $env:QT_ROOT_DIR -Parent) -Parent
+          $qtLicenses = Join-Path $qtBase 'Licenses'
+          if (-not (Test-Path $qtLicenses)) { throw "Qt license texts not found: $qtLicenses" }
+          $licenseDestination = Join-Path $stage 'licenses\Qt'
+          New-Item -ItemType Directory -Force $licenseDestination | Out-Null
+          Copy-Item (Join-Path $qtLicenses '*') $licenseDestination -Recurse
+
+          $archive = Join-Path $env:RUNNER_TEMP 'EstreolGlobe3D-Windows-x64.zip'
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME "$env:RUNNER_TEMP\EstreolGlobe3D-Windows-x64.zip" --title "Estreol Globe 3D $env:GITHUB_REF_NAME" --generate-notes

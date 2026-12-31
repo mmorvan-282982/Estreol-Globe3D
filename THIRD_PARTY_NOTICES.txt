@@ -1,0 +1,21 @@
+Estreol Globe 3D Windows release notices
+
+Estreol Globe 3D is distributed under the MIT License; see LICENSE.
+
+This release dynamically links Qt 6.8.3 and includes Qt shared libraries and
+plugins. Qt is distributed under the GNU LGPL version 3. The accompanying
+licenses\Qt directory contains the license texts supplied with the Qt
+distribution. Qt libraries are unmodified and can be replaced independently
+of the application.
+
+The corresponding Qt source release is available at:
+https://download.qt.io/archive/qt/6.8/6.8.3/single/qt-everywhere-src-6.8.3.tar.xz
+
+Qt licensing and third-party component notices:
+https://www.qt.io/licensing/
+https://doc.qt.io/qt-6/licenses-used-in-qt.html
+LGPL version 3:
+https://www.gnu.org/licenses/lgpl-3.0.html
+
+The Vulkan SDK, CUDA, GDAL, NVIDIA Streamline, and DLSS are not included in
+this release.
