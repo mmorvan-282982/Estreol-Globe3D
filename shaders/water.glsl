@@ -53,6 +53,10 @@ vec3 skyRadiance(vec3 d, vec3 up, float mu) {
 }
 
 // Luminance de l'eau. bed : albédo du fond ; depth : profondeur (m) ; direct : lumière du Soleil reçue.
+// Laissés pour reflect.frag par la dernière eau calculée : orientation moyenne de la surface et part réfléchie.
+vec3 gFace;
+float gMirror;
+
 vec3 shadeWater(vec3 bed, float depth, vec3 up, vec3 east, vec3 north, vec3 view, float dist, vec3 direct, vec3 sky, float mu) {
     // Réglages : angle de vue, taille des motifs, poids des deux tailles de houle.
     float nv = max(dot(up, view), 0.0);
@@ -172,5 +176,7 @@ vec3 shadeWater(vec3 bed, float depth, vec3 up, vec3 east, vec3 north, vec3 view
     }
     foam = clamp(foam * uFoam, 0.0, 0.9);
     vec3 white = vec3(0.70) * (direct * max(dot(n, uSunDir), 0.0) + sky) / PI;
+    gFace = normalize(mix(n, up, 0.6));
+    gMirror = fresnel * (1.0 - foam) * (1.0 - smoothstep(0.02, 0.12, sigma));
     return mix(colour, white, foam);
 }

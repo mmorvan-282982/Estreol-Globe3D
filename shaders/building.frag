@@ -22,6 +22,8 @@ layout(location = 8) in vec2 vCell;
 layout(location = 9) flat in uvec4 vLook;
 layout(location = 10) flat in vec4 vTint;
 layout(location = 0) out vec4 oColor;
+layout(location = 1) out vec4 oMatter;                       // couleur propre (racine carrée) et part réfléchie
+layout(location = 2) out vec2 oNormal;
 
 #include "building_draw.glsl"
 BIND(0, 1) uniform sampler2D uTransmittance;       // lumière du Soleil restante après l'atmosphère, précalculée
@@ -37,6 +39,7 @@ BLOCK(0, 6, std430) readonly buffer Photos { Photo photos[]; };
 
 #include "atmosphere.glsl"
 #include "shadow.glsl"
+#include "screen.glsl"
 
 // Couleur de la photo aérienne à l'aplomb du pixel ; alpha vaut 0 s'il n'y en a pas.
 vec4 roofPhoto() {
@@ -195,28 +198,43 @@ void main() {
         n = normalize(mix(n, normalize(vNormal), real));
     }
 
+    albedo *= 1.0 - 0.25 * uWetness;   // murs et toits foncent sous la pluie
+
     // 4. Lumière directe du Soleil, filtrée par l'atmosphère et coupée par les ombres portées.
     float mu = dot(uUp, uSunDir);       // sinus de la hauteur du Soleil
     vec3 sun = sunTransmittance(uTransmittance, R_GROUND + max(vAltitude, 0.0) * 0.001, mu) * sunVisibility(normalize(vNormal)) * lit;
 
     // 5. Lumière bleue du ciel. Un mur en voit la moitié, et moins encore près du sol.
     float skyLevel = smoothstep(-0.12, 0.35, mu);
-    vec3 sky = mix(vec3(0.05, 0.07, 0.14), vec3(0.16, 0.26, 0.45), skyLevel) * skyLevel * 0.55;
+    vec3 sky = mix(vec3(0.05, 0.07, 0.14), vec3(0.16, 0.26, 0.45), skyLevel) * skyLevel * 0.55 + vec3(0.0010, 0.0014, 0.0024) * (1.0 - skyLevel);
     float skyView = mix(1.0, mix(0.5 * mix(0.55, 1.0, smoothstep(0.0, 9.0, vHeight)), 1.0, roof), uSkyOcclusion);
+
+    vec3 air = mix(sky, vec3(dot(sky, vec3(0.30, 0.55, 0.15))) * vec3(1.28, 1.25, 1.33), 0.55 * uIndirect);   // après un ou deux rebonds, elle est moins bleue
 
     // 6. Un peu de lumière renvoyée par le sol vers les murs, puis somme des trois.
     vec3 bounce = sun * max(mu, 0.0) * 0.10 * (1.0 - roof);
-    vec3 irradiance = sun * max(dot(n, uSunDir), 0.0) + sky * skyView + bounce;
+    vec3 irradiance = sun * max(dot(n, uSunDir), 0.0) + air * skyView + bounce;
+    // Éclairage public supposé : chaud, au pied des murs. Sa place réelle est inconnue ; light.frag le renvoie ensuite vers la rue.
+    float dark = 1.0 - smoothstep(-0.12, 0.02, mu);
+    if (dark > 0.0) irradiance += vec3(1.0, 0.60, 0.28) * dark * uNightLights * (1.0 - roof) * 0.34 * exp(-abs(vHeight - 3.5) / 3.2) * (0.35 + 0.65 * pow(0.5 + 0.5 * cos(vCell.x * 1.57), 2.0));
     vec3 result = albedo * irradiance / PI;
 
     // 7. Vitres : elles reflètent le ciel, surtout en vue rasante, et le Soleil. Chacune est posée un peu de travers. La nuit, une partie est éclairée.
+    float mirror = 0.0;
+    vec3 turned = n;
     if (glass > 0.01) {
         vec3 face = normalize(n + 0.02 * (side * (window - 0.5) + uUp * (fract(window * 7.0) - 0.5))), r = reflect(ray, face);
         float fresnel = 0.05 + 0.95 * pow(1.0 - clamp(dot(-ray, face), 0.0, 1.0), 5.0), up = dot(r, uUp);
         vec3 seen = mix(vec3(0.10, 0.10, 0.09) * (sun * max(mu, 0.0) + sky), sky * mix(vec3(2.6, 2.3, 1.9), vec3(1.3), smoothstep(0.0, 0.7, up)), smoothstep(-0.02, 0.40, up)) / PI;   // près de l'horizon, une vitre montre surtout la rue
         result += glass * (seen * min(fresnel * 2.2, 1.0) + sun * pow(max(dot(r, uSunDir), 0.0), 900.0) * 6.0 * fresnel);
         float night = 1.0 - smoothstep(-0.12, 0.02, mu);
-        result += glass * night * step(window, 0.32) * vec3(1.0, 0.72, 0.42) * 0.010;
+        // Une pièce éclairée : plus claire vers le plafond, chaude ou froide selon la lampe.
+        float room = fract(window * 13.0), high = fract(vCell.y);
+        result += glass * night * step(window, 0.36) * mix(vec3(1.0, 0.62, 0.30), vec3(0.95, 0.88, 0.72), step(0.7, room)) * (0.35 + 0.65 * room) * (0.6 + 0.6 * high) * mix(0.010, 0.085, uNightLights);
+        mirror = glass * min(fresnel * 2.2, 1.0) * 0.8;
+        turned = face;
     }
+    oMatter = vec4(sqrt(clamp(albedo * (1.0 - glass * 0.8), 0.0, 1.0)), mirror);
+    oNormal = packNormal(turned);
     oColor = vec4(result, 1.0);
 }

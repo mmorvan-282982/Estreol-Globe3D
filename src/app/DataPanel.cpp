@@ -222,7 +222,7 @@ void DataPanel::rebuildStructures() {
     for (int i = 0; i < int(sources.size()); ++i) {
         const LayerSource& s = sources.at(i);
         const bool buildings = s.desc.type == gf::LayerType::Buildings;
-        const bool plants = s.desc.type == gf::LayerType::Vegetation, rivers = s.desc.type == gf::LayerType::Rivers;
+        const bool plants = s.desc.type == gf::LayerType::Vegetation, rivers = s.desc.type == gf::LayerType::Rivers || s.desc.type == gf::LayerType::Roads;
         if (!buildings && !plants && !rivers && s.desc.type != gf::LayerType::Detail) continue;
         QString text = s.desc.name + QStringLiteral("\n") + activationText(buildings || plants ? qMax(s.desc.minLevel, gf::kBuildingCell) : s.desc.minLevel);
         if (m_down.contains(i)) text += tr("\n⚠ %1").arg(m_globe->lastError(i));

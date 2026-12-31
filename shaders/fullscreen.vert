@@ -4,7 +4,7 @@
 // PLEIN ÉCRAN, position des sommets
 //
 // Rôle    : couvre l'écran d'un seul grand triangle, pour les shaders qui traitent l'image entière : composite.frag,
-//           contact.frag, smooth.frag et sharpen.frag.
+//           contact.frag, light.frag, haze.frag, reflect.frag, glow.frag, smooth.frag et sharpen.frag.
 // Un triangle plutôt que deux évite une diagonale où des pixels seraient calculés deux fois.
 layout(location = 0) out vec2 vNdc;                          // position à l'écran, de -1 à 1
 void main() {

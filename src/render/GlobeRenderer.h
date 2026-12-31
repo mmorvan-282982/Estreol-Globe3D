@@ -29,7 +29,8 @@ enum class LayerType {
     Detail,      ///< Relief fin et régional, fondu dans le relief mondial par le chargeur
     Buildings,   ///< Bâtiments en volume
     Vegetation,  ///< Arbres et arbustes en volume
-    Rivers       ///< Fleuves, rivières et lacs, drapés à l'altitude du sol
+    Rivers,      ///< Fleuves, rivières et lacs, drapés à l'altitude du sol
+    Roads        ///< Routes et chemins, drapés de même
 };
 /**
  * @brief Indique une couche drapée sur le terrain, donc rangée dans l'ordre de dessin.
@@ -129,6 +130,13 @@ struct RenderSettings {
     bool wireframe = false;
     bool smoothEdges = true;     ///< Lissage des contours
     bool contactShadows = true;  ///< Ombres de contact, au pied des murs et dans les creux
+    float indirectLight = 1.f;   ///< Lumière renvoyée par les surfaces voisines, de 0 à 1
+    float haze = 0.35f;          ///< Air trouble près du sol, avec les rayons du Soleil, de 0 à 1
+    float reflections = 1.f;     ///< Reflets de la scène dans l'eau, les vitres et les flaques, de 0 à 1
+    float glow = 0.6f;           ///< Éclat autour des points très clairs, de 0 à 1
+    float wetness = 0.f;         ///< Sol mouillé et flaques, de 0 (sec) à 1
+    float groundDetail = 1.f;    ///< Grain du sol ajouté à la photo en vue proche, de 0 à 1
+    float nightLights = 1.f;     ///< Fenêtres éclairées la nuit, de 0 à 1
     bool roofPhotos = true;      ///< Photo aérienne sur les toits
     bool bestLayer = true;       ///< À chaque endroit, la photo du sol la plus fine passe devant les autres
     bool facadePhotos = true;    ///< Photos de rue sur les murs
@@ -150,6 +158,7 @@ struct RenderStats {
     int facades = 0;   ///< Photos de façades en mémoire
     int trees = 0;   ///< Arbres dessinés
     int nearestSpecies = -1;   ///< Essence de l'arbre le plus proche du point visé, -1 si aucun
+    bool roads = false;   ///< Vrai si une route est affichée
     bool rivers = false;   ///< Vrai si un fleuve ou un lac est affiché
     int tufts = 0;   ///< Carrés d'herbe et de culture dessinés
     Crop crop = Crop::None;   ///< Culture du point visé
@@ -341,7 +350,7 @@ private:
     struct Mesh { vk::Buffer vbo; Vec3d center; quint64 lastUse = 0; };
     /** @brief Chaînes de traitement, dans l'ordre de buildPipelines(). */
     enum Pipeline {
-        Terrain, TerrainWire, TerrainShadow, Building, BuildingWire, BuildingShadow, Tree, TreeWire, TreeShadow, Contact, Composite, Smooth, Sharpen, Temporal,
+        Terrain, TerrainWire, TerrainShadow, Building, BuildingWire, BuildingShadow, Tree, TreeWire, TreeShadow, Contact, Indirect, Haze, Mirror, Glow, Composite, Smooth, Sharpen, Temporal,
         Transmittance, OceanSpectrum, OceanFft, OceanMaps, kPipelines
     };
     /**
@@ -476,6 +485,7 @@ private:
         float reliefShading, skyOcclusion, hypsometry, slopeOverlay, contours, contourInterval, waterOpacity, waveHeight;
         float foam, clarity, waveBlend, shadowSoftness, waveScale[2], time, windAngle, foamThreshold, foamKeep;
         qint32 columns, shadowCount, atmosphere, stars, contactShadows, roofPhoto, facades, temporal, history, wallTextures;
+        float indirect, haze, mirror, glow, wetness, ground, nightLights, spare;
     };
     /** @brief Données d'une tuile de terrain, celles de terrain_draw.glsl ; les images suivent. */
     struct TerrainDraw {
@@ -675,6 +685,9 @@ private:
     int m_copyHead = 0, m_copyCount = 0;   ///< File circulaire
     vk::Buffer m_indices;   ///< Topologie commune à toutes les tuiles
     vk::Image m_color, m_depth, m_motion, m_contact, m_screen;   ///< À la taille de rendu : luminance, profondeur, trajets, ombres de contact, image finie
+    vk::Image m_matter, m_normal, m_mirror;   ///< À la même taille : couleur propre des surfaces, orientation, reflets
+    vk::Image m_light, m_haze, m_glow[3];   ///< Rebond et brume à demi-taille ; éclat, quatre fois plus petit à chaque étage
+    bool m_crowded = false;   ///< Vrai si une image n'a pas trouvé de place
     vk::Image m_history[2], m_final[2];   ///< À la taille de la fenêtre : cumul temporel, étape intermédiaire et résultat
     int m_historyIndex = 0;   ///< Cumul le plus récent
     bool m_temporal = false;   ///< Cumul temporel actif

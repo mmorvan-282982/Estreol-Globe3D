@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
     // Ces noms servent à trouver la configuration, lue dès maintenant.
     QCoreApplication::setOrganizationName(QStringLiteral("GlobeFusion"));
     QCoreApplication::setApplicationName(QStringLiteral("GlobeFusion"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.16.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(GF_VERSION));
     QApplication::setStyle(QStringLiteral("Fusion"));   // même apparence partout, lisible sur les panneaux sombres
     QApplication app(argc, argv);
 

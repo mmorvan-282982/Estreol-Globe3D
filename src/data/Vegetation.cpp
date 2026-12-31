@@ -351,7 +351,7 @@ bool plantTile(const QByteArray& bytes, const TileId& id, const VegetationSchema
         paintCover(greenery, woods, built, view, out);
     }
 
-    const QByteArray wet = waterMask(tile, schema.water, plain);
+    const QByteArray wet = waterMask(tile, schema.water, plain), paved = roadMask(tile, schema.roads, plain, metersPerPixel(id.z, tileLat(id.y + 0.5, id.z), 1) / plain);
     const auto drowned = [&](double x, double y) { return !wet.isEmpty() && wet.at(qsizetype(qBound(0, int(y * plain), plain - 1)) * plain + qBound(0, int(x * plain), plain - 1)); };
 
     struct Ranked { quint32 rank; TreeSpot spot; };
@@ -434,7 +434,7 @@ bool plantTile(const QByteArray& bytes, const TileId& id, const VegetationSchema
                     const qsizetype at = qsizetype(qint64(y) * g / plain) * g + qsizetype(qint64(x) * g / plain);
                     blocked = greenery.verdicts[at] == Greenery::Yes && greenery.owner[at] > 0;
                 }
-                blocked |= !wet.isEmpty() && wet.at(i);
+                blocked |= (!wet.isEmpty() && wet.at(i)) || (!paved.isEmpty() && paved.at(i));
                 if (v == kBuilt) town.data()[i] = char(255);
                 if (blocked) use[i] = quint8(GroundUse::Blocked);
             }

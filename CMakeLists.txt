@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(GlobeFusion VERSION 0.15.0 LANGUAGES C CXX)
+project(GlobeFusion VERSION 0.16.0 LANGUAGES C CXX)
 
 option(GF_ENABLE_CUDA "Calcul du relief sur GPU NVIDIA si CUDA est installé" ON)
 option(GF_ENABLE_GDAL "Lire d'autres formats et projections si GDAL est installé" ON)
@@ -34,7 +34,7 @@ add_library(gf_engine STATIC
   src/render/Vk.cpp src/render/Upscaler.cpp src/render/TreeModels.cpp src/render/FacadeModels.cpp src/render/GlobeRenderer.cpp)
 target_include_directories(gf_engine PUBLIC src)
 target_link_libraries(gf_engine PUBLIC Qt6::Core Vulkan::Headers)
-target_compile_definitions(gf_engine PUBLIC VK_NO_PROTOTYPES)
+target_compile_definitions(gf_engine PUBLIC VK_NO_PROTOTYPES GF_VERSION=\"${PROJECT_VERSION}\")
 if(UNIX)
   target_link_libraries(gf_engine PUBLIC m)
 endif()
@@ -115,6 +115,8 @@ if(GF_BUILD_APP)
     src/app/ColumnLayout.h src/app/OverlayPanel.h src/app/OverlayPanel.cpp src/app/DataPanel.h src/app/DataPanel.cpp
     src/app/ToolPanel.h src/app/ToolPanel.cpp
     src/app/MainWindow.h src/app/MainWindow.cpp)
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/shaders")
+  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/shaders/version.txt" CONTENT "${PROJECT_VERSION}\n")
   # Copie intégrée du catalogue, utilisée si le dossier data manque ou est illisible.
   qt_add_resources(GlobeFusion defaults PREFIX "/" FILES data/worldwind.json)
   target_link_libraries(GlobeFusion PRIVATE gf_engine Qt6::Gui Qt6::Widgets Qt6::Network)

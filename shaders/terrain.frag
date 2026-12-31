@@ -12,6 +12,8 @@ layout(location = 0) in vec3 vRel;                           // position relativ
 layout(location = 1) in vec3 vUp;                            // verticale du lieu
 layout(location = 2) in vec2 vUv;                            // place dans la tuile, de 0 à 1
 layout(location = 0) out vec4 oColor;
+layout(location = 1) out vec4 oMatter;                       // couleur propre (racine carrée) et part réfléchie
+layout(location = 2) out vec2 oNormal;                       // orientation, voir screen.glsl
 
 #include "terrain_draw.glsl"
 BIND(0, 3) uniform sampler2DArray uPool[24];        // tuiles d'images, rangées par taille
@@ -22,6 +24,9 @@ BIND(0, 1) uniform sampler2D uTransmittance;       // lumière du Soleil restant
 #include "shadow.glsl"
 #include "water.glsl"
 #include "river.glsl"
+#include "road.glsl"
+#include "ground.glsl"
+#include "screen.glsl"
 
 // Teinte selon l'altitude : bleus sous la mer, puis vert, jaune, brun, gris et blanc.
 vec3 hypsometric(float h) {
@@ -61,13 +66,18 @@ void main() {
     vec4 fresh = vec4(0.0);             // courant, pont, distance à la rive
     float freshRange = 0.0, freshShare = 0.0;
     vec3 bare = albedo;                 // sol sous les eaux intérieures
+    vec2 roadPlace = uWaveOrigin[7].xy + vUv * uWaveOrigin[7].z;
+    float roadPixel = max(length(dFdx(roadPlace)), length(dFdy(roadPlace))) * RIPPLE_PATCH * max(length(up.xy), 0.05);
     for (int i = 0; i < uLayerCount; ++i) {
         vec4 c = texture(uPool[int(uLayers[i].tile.x)], vec3(vUv * uLayers[i].uv.xy + uLayers[i].uv.zw, uLayers[i].tile.y), uMipBias);
         vec4 info = uLayers[i].info;
         float w = info.x * c.a;
         int mode = int(info.y + 0.5);
         if (mode == 5) { fresh = c; freshRange = info.z; freshShare = info.x; continue; }   // fleuves et lacs : une carte, pas une image
-        if (mode == 4) w *= 1.0 - smoothstep(info.z, info.w, dist);   // sous-bois, tant que les arbres sont dessinés
+        if (mode == 6) {                                              // routes et chemins
+            c = roadSurface(int(uLayers[i].tile.x), vec3(vUv * uLayers[i].uv.xy + uLayers[i].uv.zw, uLayers[i].tile.y), i < uWaterSlot ? albedo : overB, info.z, roadPlace, roadPixel);
+            w = info.x * c.a;
+        } else if (mode == 4) w *= 1.0 - smoothstep(info.z, info.w, dist);   // sous-bois, tant que les arbres sont dessinés
         else if (uHasElevation == 1) w *= step(info.z, h) * step(h, info.w);
         if (mode == 3) { night += c.rgb * w; continue; }
         vec3 m = mode == 1 ? 1.0 - w + w * c.rgb : mode == 2 ? 1.0 - w * c.rgb : vec3(1.0 - w);
@@ -118,7 +128,8 @@ void main() {
     }
 
     // 4. Éclairage. La normale vient des pentes calculées par pixel, plus fines que les triangles.
-    vec2 grad = derived.xy * uExaggeration * uReliefShading;
+    Ground matter = refineGround(albedo * overM + overB, length(derived.xy));
+    vec2 grad = derived.xy * uExaggeration * uReliefShading - matter.slope;
     vec3 n = normalize(up - east * grad.x - north * grad.y);
     float r = R_GROUND + max(h, 0.0) * 0.001;
     float mu = dot(up, uSunDir);
@@ -126,21 +137,37 @@ void main() {
     float skyView = mix(1.0, derived.z, uSkyOcclusion);
     // Le ciel éclaire moins les creux, et presque plus après le coucher du Soleil.
     float skyLevel = smoothstep(-0.12, 0.35, mu);
-    vec3 sky = mix(vec3(0.05, 0.07, 0.14), vec3(0.16, 0.26, 0.45), skyLevel) * skyLevel * 0.55;
-    vec3 irradiance = sun * max(dot(n, uSunDir), 0.0) + sky * skyView;
-    vec3 color = (albedo * overM + overB) * irradiance / PI;
+    vec3 sky = mix(vec3(0.05, 0.07, 0.14), vec3(0.16, 0.26, 0.45), skyLevel) * skyLevel * 0.55 + vec3(0.0010, 0.0014, 0.0024) * (1.0 - skyLevel);
+    vec3 air = mix(sky, vec3(dot(sky, vec3(0.30, 0.55, 0.15))) * vec3(1.28, 1.25, 1.33), 0.55 * uIndirect);   // après un ou deux rebonds, la lumière du ciel est moins bleue
+    vec3 irradiance = sun * max(dot(n, uSunDir), 0.0) + air * skyView;
+    vec3 own = matter.albedo, face = n, color = own * irradiance / PI;
+    float mirror = 0.0;
+    if (matter.puddle > 0.0) {          // flaque : un film d'eau lisse, qui montre le ciel ; reflect.frag y ajoute la scène
+        face = normalize(mix(n, up, matter.puddle));
+        mirror = (0.02 + 0.98 * pow(1.0 - max(dot(up, view), 0.0), 5.0)) * matter.puddle;
+        color = mix(color, skyRadiance(reflect(-view, up), up, mu), mirror);
+    }
 
     if (water > 0.0) {
         vec3 sea = shadeWater(albedo, -h, up, east, north, view, dist, sun, sky, mu);
         vec3 above = overB * (sun * max(mu, 0.0) + sky) / PI;
         color = mix(color, sea * overM + above, water);
+        own *= 1.0 - water;
+        mirror = mix(mirror, gMirror, water);
+        face = normalize(mix(face, gFace, water));
     }
 
     if (inland > 0.0) {
         float fall = max(0.0, -dot(derived.xy, flow) / max(length(flow), 0.05));   // pente du lit dans le sens du courant
         vec3 lake = shadeInland(bare, max(shore, 0.0), flow, fall, up, east, north, view, sun, sky, mu);
         color = mix(color, lake * topM + topB * (sun * max(mu, 0.0) + sky) / PI, inland);
+        own *= 1.0 - inland;
+        mirror = mix(mirror, gMirror, inland);
+        face = normalize(mix(face, gFace, inland));
     }
+
+    oMatter = vec4(sqrt(clamp(own, 0.0, 1.0)), dist < 20000.0 ? mirror : 0.0);
+    oNormal = packNormal(face);
 
     // 5. Lumières nocturnes, seulement du côté sombre.
     float dark = 1.0 - smoothstep(-0.16, 0.02, mu);

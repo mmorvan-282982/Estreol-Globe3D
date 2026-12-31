@@ -185,6 +185,14 @@ void TileFetcher::start(const gf::TileKey& key) {
                 deliver(std::move(p), generation);
                 return;
             }
+            if (source.desc.type == gf::LayerType::Roads) {
+                gf::RoadImage roads;
+                p.ok = gf::paintRoads(bytes, key.id, "transportation", roads);
+                p.width = p.height = roads.side;
+                p.rgba = std::move(roads.rgba);
+                deliver(std::move(p), generation);
+                return;
+            }
             const QImage image = QImage::fromData(bytes).convertToFormat(QImage::Format_RGBA8888);
             QByteArray rgba;
             if (!image.isNull()) rgba = QByteArray(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes());
@@ -233,7 +241,7 @@ QString TileFetcher::tileUrl(const QString& pattern, const gf::TileId& id) {
  */
 QNetworkReply* TileFetcher::get(const QString& url, bool fresh) {
     QNetworkRequest request{QUrl(url)};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.16 (open source, Qt)"));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.17 (open source, Qt)"));
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
                          m_offline ? QNetworkRequest::AlwaysCache : fresh ? QNetworkRequest::PreferNetwork : QNetworkRequest::PreferCache);
     request.setTransferTimeout(m_timeout);

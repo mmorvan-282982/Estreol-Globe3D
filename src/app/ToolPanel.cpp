@@ -258,6 +258,19 @@ QWidget* ToolPanel::buildShading() {
     f->addRow(tr("Pentes"), realSlider(0, 4, double(s.reliefShading), bind(s.reliefShading)));
     f->addRow(tr("Creux"), realSlider(0, 1, double(s.skyOcclusion), bind(s.skyOcclusion)));
     f->addRow(tr("Exposition"), realSlider(1, 12, double(s.exposure), bind(s.exposure)));
+    f->addRow(title(tr("Lumière avancée")));
+    const auto effect = [&](const QString& name, const QString& tip, float& target) {
+        auto* slider = realSlider(0, 1, double(target), bind(target));
+        slider->setToolTip(tip);
+        f->addRow(name, slider);
+    };
+    effect(tr("Rebonds"), tr("Lumière renvoyée par les façades, les rues et les pelouses voisines"), s.indirectLight);
+    effect(tr("Brume et rayons"), tr("Air trouble près du sol, où l'ombre des arbres et des immeubles découpe des rayons"), s.haze);
+    effect(tr("Reflets"), tr("Reflet des arbres et des bâtiments dans l'eau, les vitres et les flaques"), s.reflections);
+    effect(tr("Éclat"), tr("Halo autour des points très clairs : Soleil sur l'eau, fenêtres la nuit"), s.glow);
+    effect(tr("Sol mouillé"), tr("Rues sombres et flaques, comme après la pluie. Ne suit pas la météo réelle."), s.wetness);
+    effect(tr("Grain du sol"), tr("De près, ajoute à la photo un grain d'herbe, de terre ou de bitume, déduit de sa couleur"), s.groundDetail);
+    effect(tr("Fenêtres la nuit"), tr("Une partie des fenêtres s'éclaire après le coucher du Soleil"), s.nightLights);
     return box;
 }
 

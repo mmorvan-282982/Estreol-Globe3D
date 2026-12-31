@@ -47,4 +47,7 @@ BLOCK(0, 0, std140) uniform Frame {
     int uShadowCount;                   // nombre de cartes d'ombre valides, 0 sans ombres
     int uAtmosphere, uStars, uContactShadows, uRoofPhoto;   // cases à cocher, 0 ou 1
     int uFacades, uTemporal, uHistory, uWallTextures;                // photos sur les murs ; image cumulée ; image précédente valable
+    // Lumière avancée, de 0 (sans) à 1 : rebond, brume, reflets, éclat, sol mouillé, grain du sol, fenêtres la nuit.
+    float uIndirect, uHaze, uMirror, uGlow;
+    float uWetness, uGround, uNightLights, uSpare;
 };

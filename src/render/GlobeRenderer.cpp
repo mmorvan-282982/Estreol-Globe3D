@@ -155,6 +155,7 @@ bool GlobeRenderer::buildPipelines(VkPipeline* out, QString& error) {
         {6, 1, VK_FORMAT_R8G8B8A8_UNORM, quint32(offsetof(TreeInstance, tint))}, {7, 1, VK_FORMAT_R32G32_SFLOAT, quint32(offsetof(TreeInstance, slope))}};
     static_assert(offsetof(TreeInstance, turn) == offsetof(TreeInstance, height) + 8 && sizeof(TreeInstance) == 36 && sizeof(TreeVertex) == 24);
     constexpr VkFormat kColor = VK_FORMAT_R16G16B16A16_SFLOAT, kScreen = VK_FORMAT_R8G8B8A8_UNORM;
+    const QList<VkFormat> kScene = {kColor, kScreen, VK_FORMAT_R16G16_SFLOAT};   // luminance, matière, orientation
     struct Recipe {
         const char *vertex, *fragment;
         Kind kind;
@@ -164,16 +165,20 @@ bool GlobeRenderer::buildPipelines(VkPipeline* out, QString& error) {
         bool wire;
     };
     const Recipe recipes[] = {
-        {"terrain.vert", "terrain.frag", TileKind, 1, {kColor}, VK_COMPARE_OP_GREATER, false},
-        {"terrain.vert", "terrain.frag", TileKind, 1, {kColor}, VK_COMPARE_OP_GREATER, true},
+        {"terrain.vert", "terrain.frag", TileKind, 1, kScene, VK_COMPARE_OP_GREATER, false},
+        {"terrain.vert", "terrain.frag", TileKind, 1, kScene, VK_COMPARE_OP_GREATER, true},
         {"terrain.vert", "shadow.frag", TileKind, 1, {}, VK_COMPARE_OP_LESS, false},
-        {"building.vert", "building.frag", BaseKind, 2, {kColor}, VK_COMPARE_OP_GREATER, false},
-        {"building.vert", "building.frag", BaseKind, 2, {kColor}, VK_COMPARE_OP_GREATER, true},
+        {"building.vert", "building.frag", BaseKind, 2, kScene, VK_COMPARE_OP_GREATER, false},
+        {"building.vert", "building.frag", BaseKind, 2, kScene, VK_COMPARE_OP_GREATER, true},
         {"building.vert", "shadow.frag", BaseKind, 2, {}, VK_COMPARE_OP_LESS, false},
-        {"tree.vert", "tree.frag", PostKind, 3, {kColor}, VK_COMPARE_OP_GREATER, false},
-        {"tree.vert", "tree.frag", PostKind, 3, {kColor}, VK_COMPARE_OP_GREATER, true},
+        {"tree.vert", "tree.frag", PostKind, 3, kScene, VK_COMPARE_OP_GREATER, false},
+        {"tree.vert", "tree.frag", PostKind, 3, kScene, VK_COMPARE_OP_GREATER, true},
         {"tree.vert", "tree_shadow.frag", PostKind, 3, {}, VK_COMPARE_OP_LESS, false},
         {"fullscreen.vert", "contact.frag", PostKind, 0, {VK_FORMAT_R8_UNORM}, VK_COMPARE_OP_NEVER, false},
+        {"fullscreen.vert", "light.frag", PostKind, 0, {kColor}, VK_COMPARE_OP_NEVER, false},
+        {"fullscreen.vert", "haze.frag", PostKind, 0, {kColor}, VK_COMPARE_OP_NEVER, false},
+        {"fullscreen.vert", "reflect.frag", PostKind, 0, {kColor}, VK_COMPARE_OP_NEVER, false},
+        {"fullscreen.vert", "glow.frag", PostKind, 0, {kColor}, VK_COMPARE_OP_NEVER, false},
         {"fullscreen.vert", "composite.frag", PostKind, 0, {kScreen, VK_FORMAT_R16G16_SFLOAT}, VK_COMPARE_OP_NEVER, false},
         {"fullscreen.vert", "smooth.frag", PostKind, 0, {kScreen}, VK_COMPARE_OP_NEVER, false},
         {"fullscreen.vert", "sharpen.frag", PostKind, 0, {kScreen}, VK_COMPARE_OP_NEVER, false},
@@ -279,7 +284,7 @@ bool GlobeRenderer::reloadShaders(QString& error) {
     if (!m_vk) return false;
     const QString glslc = QStandardPaths::findExecutable(QStringLiteral("glslc"));
     if (!glslc.isEmpty() && m_pipelines[0])
-        for (const char* name : {"terrain.vert", "terrain.frag", "building.vert", "building.frag", "shadow.frag", "tree.vert", "tree.frag", "tree_shadow.frag", "fullscreen.vert", "contact.frag", "composite.frag",
+        for (const char* name : {"terrain.vert", "terrain.frag", "building.vert", "building.frag", "shadow.frag", "tree.vert", "tree.frag", "tree_shadow.frag", "fullscreen.vert", "contact.frag", "light.frag", "haze.frag", "reflect.frag", "glow.frag", "composite.frag",
                                  "smooth.frag", "sharpen.frag", "temporal.frag", "transmittance.comp", "ocean_spectrum.comp", "ocean_fft.comp", "ocean_maps.comp"}) {
             const QString source = m_shaderDir + QStringLiteral("/") + QString::fromLatin1(name);
             if (!QFile::exists(source)) continue;
@@ -328,6 +333,15 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
     m_vk = &context;
     m_upscaler = upscaler;
     m_shaderDir = shaderDir;
+#ifdef GF_VERSION
+    // Programme et shaders partagent des structures : dépareillés, ils donneraient une Terre toute bleue ou toute blanche, sans aucun message.
+    QFile stamp(shaderDir + QStringLiteral("/version.txt"));
+    const QString made = stamp.open(QIODevice::ReadOnly) ? QString::fromUtf8(stamp.readAll()).trimmed() : QStringLiteral("inconnue");
+    if (made != QLatin1String(GF_VERSION)) {
+        error = QStringLiteral("Les shaders (version %1) ne vont pas avec le programme (version %2). Supprimez le dossier de compilation, puis recompilez tout.").arg(made, QLatin1String(GF_VERSION));
+        return false;
+    }
+#endif
     vk::Context& vk = context;
     if (!vk.supports(VK_FORMAT_R32_SFLOAT, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ||
         !vk.supports(VK_FORMAT_D32_SFLOAT, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) ||
@@ -375,7 +389,9 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
     m_drawLayout = layout({{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, kDraw, nullptr}});
     m_setLayouts[TileKind] = layout({{0, kImage, 1, kDraw, nullptr}, {1, kImage, 1, kPixel, nullptr}});
     m_setLayouts[BaseKind] = layout({{0, kBuffer, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}});
-    m_setLayouts[PostKind] = layout({{0, kImage, 1, kPixel, nullptr}, {1, kImage, 1, kPixel, nullptr}, {2, kImage, 1, kPixel, nullptr}});
+    QList<VkDescriptorSetLayoutBinding> post;
+    for (quint32 i = 0; i < 11; ++i) post.append(VkDescriptorSetLayoutBinding{i, kImage, 1, kPixel, nullptr});
+    m_setLayouts[PostKind] = layout(post);
     constexpr VkDescriptorType kStore = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     m_setLayouts[ComputeKind] = layout({{0, kStore, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}, {1, kStore, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}, {2, kStore, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}});
     for (int k = 0; k < kKinds; ++k) {
@@ -409,7 +425,7 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
         f.draw = pair[1];
         vk.CreateFence(vk.device, &fence, nullptr, &f.done);
         vk.CreateSemaphore(vk.device, &semaphore, nullptr, &f.acquired);
-        const VkDescriptorPoolSize sizes[] = {{kImage, 256}, {kBuffer, 8}, {kStore, 32}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 4}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 64}};
+        const VkDescriptorPoolSize sizes[] = {{kImage, 640}, {kBuffer, 8}, {kStore, 32}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 4}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 64}};
         VkDescriptorPoolCreateInfo p = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         p.maxSets = 128;
         p.poolSizeCount = 5;
@@ -553,7 +569,7 @@ void GlobeRenderer::shutdown() {
     m_meshes.clear();
     for (Pool& p : m_pools) { vk.release(p.tex); p = {}; }
     for (vk::Image* i : {&m_lut, &m_flatHeight, &m_flatDerived, &m_blank, &m_shadow, &m_oceanField, &m_oceanWaves, &m_oceanMoments, &m_facades, &m_wallColor, &m_wallShape, &m_leaves, &m_color, &m_depth,
-                         &m_motion, &m_contact, &m_screen, &m_history[0], &m_history[1], &m_final[0], &m_final[1]}) vk.release(*i);
+                         &m_motion, &m_contact, &m_screen, &m_matter, &m_normal, &m_mirror, &m_light, &m_haze, &m_glow[0], &m_glow[1], &m_glow[2], &m_history[0], &m_history[1], &m_final[0], &m_final[1]}) vk.release(*i);
     vk.release(m_indices);
     vk.release(m_photoBuffer);
     vk.release(m_treeVertices);
@@ -872,7 +888,7 @@ void GlobeRenderer::upload(TilePayload& p) {
         ++m_reliefEpoch;
     } else {
         t.pool = takeSlice(p.width, p.height, t.slice);
-        if (t.pool < 0) { retry(); return; }   // tout est occupé par les images affichées
+        if (t.pool < 0) { m_crowded = true; retry(); return; }   // plus de place : evict() en fera
         fillImage(m_pools[t.pool].tex, t.slice, p.rgba.constData(), VkDeviceSize(p.width) * VkDeviceSize(p.height) * 4);
         t.opaque = true;
         for (qsizetype i = 3; i < p.rgba.size() && t.opaque; i += 4) t.opaque = uchar(p.rgba.constData()[i]) == 255;
@@ -1010,6 +1026,12 @@ void GlobeRenderer::evict() {
         for (auto it = map.begin(); it != map.end();)
             if (it->lastUse < limit) { freeFn(it.value()); it = map.erase(it); } else ++it;
     };
+    // Toutes les réserves sont prises, par exemple par de grandes cartes d'eau : on rend ce qui n'est plus affiché, sans attendre que le cache soit plein.
+    if (m_crowded) {
+        m_crowded = false;
+        for (auto it = m_textures.begin(); it != m_textures.end();)
+            if (it->pool >= 0 && it->lastUse + 2 < m_frame) { freeTexture(it.value()); it = m_textures.erase(it); } else ++it;
+    }
     purge(m_textures, kMaxTextures, [this](Texture& t) { freeTexture(t); });
     purge(m_meshes, kMaxMeshes, [this](Mesh& m) { m_vk->release(m.vbo); });
     // Les bâtiments d'une ville dense pèsent bien plus qu'une image : ils ont leur propre limite.
@@ -1434,6 +1456,7 @@ void GlobeRenderer::fullscreen(Pipeline pipeline, const QList<vk::Image*>& targe
     VkDescriptorSet set = VK_NULL_HANDLE;
     m_vk->AllocateDescriptorSets(m_vk->device, &a, &set);
     for (qsizetype i = 0; i < inputs.size(); ++i) {
+        if (!inputs.at(i)) continue;   // place inutilisée par ce shader
         if (inputs.at(i)->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) turn(cmd, *inputs.at(i), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         const VkDescriptorImageInfo image = {inputs.at(i)->format == VK_FORMAT_D32_SFLOAT || inputs.at(i) == &m_color ? m_nearest : m_linear, inputs.at(i)->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -1510,13 +1533,20 @@ const GlobeRenderer::Mesh& GlobeRenderer::meshFor(const TileId& id) {
  */
 void GlobeRenderer::resizeTargets(int w, int h) {
     if (w == m_w && h == m_h) return;
-    for (vk::Image* i : {&m_color, &m_depth, &m_motion, &m_contact, &m_screen}) m_vk->release(*i);
+    for (vk::Image* i : {&m_color, &m_matter, &m_normal, &m_depth, &m_motion, &m_contact, &m_screen, &m_light, &m_haze, &m_mirror, &m_glow[0], &m_glow[1], &m_glow[2]}) m_vk->release(*i);
     constexpr VkImageUsageFlags kUse = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     m_color = m_vk->createImage({VK_FORMAT_R16G16B16A16_SFLOAT, w, h, 1, 1, kUse});
     m_depth = m_vk->createImage({VK_FORMAT_D32_SFLOAT, w, h, 1, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT});
     m_motion = m_vk->createImage({VK_FORMAT_R16G16_SFLOAT, w, h, 1, 1, kUse});
     m_contact = m_vk->createImage({VK_FORMAT_R8_UNORM, w, h, 1, 1, kUse});
     m_screen = m_vk->createImage({VK_FORMAT_R8G8B8A8_UNORM, w, h, 1, 1, kUse});
+    constexpr VkFormat kLight = VK_FORMAT_R16G16B16A16_SFLOAT;
+    m_matter = m_vk->createImage({VK_FORMAT_R8G8B8A8_UNORM, w, h, 1, 1, kUse});
+    m_normal = m_vk->createImage({VK_FORMAT_R16G16_SFLOAT, w, h, 1, 1, kUse});
+    m_mirror = m_vk->createImage({kLight, w, h, 1, 1, kUse});
+    m_light = m_vk->createImage({kLight, (w + 1) / 2, (h + 1) / 2, 1, 1, kUse});
+    m_haze = m_vk->createImage({kLight, (w + 1) / 2, (h + 1) / 2, 1, 1, kUse});
+    for (int i = 0, k = 4; i < 3; ++i, k *= 4) m_glow[i] = m_vk->createImage({kLight, (w + k - 1) / k, (h + k - 1) / k, 1, 1, kUse});
     m_w = w;
     m_h = h;
     m_historyValid = false;
@@ -2418,17 +2448,39 @@ void GlobeRenderer::drawTile(const TileId& id, const Vec3d& origin, int water, d
         // Là où des arbres sont dessinés, le sous-bois remplace leur image à plat, juste au-dessus de la dernière photo du sol.
         const TileKey under = id.z >= kBuildingCell && m_shownTrees > 0 ? m_covers.value(id.ancestor(kBuildingCell), TileKey{-1, {}}) : TileKey{-1, {}};
         const auto cover = under.source >= 0 ? m_textures.constFind(under) : m_textures.constEnd();
+        const Texture* road = nullptr;   // routes et chemins, posés sur la photo eux aussi
+        TileId roadTile;
+        float roadShare = 0, roadTexel = 0;
+        for (int s = 0; s < int(m_layers.size()) && !road; ++s) {
+            const LayerDesc& l = m_layers[s];
+            if (l.type != LayerType::Roads || !l.active() || l.servedLevel(id) < 0) continue;
+            const Texture* t = best(s, id, l.servedLevel(id), roadTile);
+            if (!t || t->pool < 0 || t->width <= 4) continue;
+            road = t;
+            roadShare = l.opacity;
+            roadTexel = float(metersPerPixel(roadTile.z, tileLat(roadTile.y + 0.5, roadTile.z), t->width));
+        }
+        const bool shaded = cover != m_textures.constEnd() && cover->pool >= 0;
+        const int extra = int(shaded) + int(road != nullptr);
         int above = -1;
-        for (int i = 0; i < int(images.size()) && cover != m_textures.constEnd() && cover->pool >= 0 && images.size() < kMaxImagery; ++i)
+        for (int i = 0; i < int(images.size()) && extra > 0 && images.size() + extra <= kMaxImagery; ++i)
             if (m_layers[images[i].layer].photo && m_layers[images[i].layer].blend == BlendMode::Normal) above = i;
-        if (above >= 0 && above < slot) ++slot;
+        if (above >= 0 && above < slot) slot += extra;
         for (const Drape& i : images) {
             const LayerDesc& l = m_layers[i.layer];
             LayerDraw& out = d.layers[d.head.layerCount++];
             out = {{float(i.texture->pool), float(i.texture->slice), 0.f, 0.f}, {}, {l.opacity, float(int(l.blend)), l.heightMin, l.heightMax}};
             uvTransform(id, i.source, out.uv);
             if (&i - images.constData() != above) continue;
-            LayerDraw& ground = d.layers[d.head.layerCount++];
+            if (road) {   // Mode 6. Les arbres passent ensuite : leur sous-bois ne doit pas recouvrir la chaussée, donc la route vient après lui.
+                LayerDraw& way = d.layers[d.head.layerCount + int(shaded)];
+                way = {{float(road->pool), float(road->slice), 0.f, 0.f}, {}, {roadShare, 6.f, roadTexel, 0.f}};
+                uvTransform(id, roadTile, way.uv);
+                stats.roads = true;
+            }
+            if (!shaded) { ++d.head.layerCount; continue; }
+            LayerDraw& ground = d.layers[d.head.layerCount];
+            d.head.layerCount += extra;
             // Mode 4 : s'efface avec la distance, quand les arbres dessinés se font plus rares et que la photo suffit.
             ground = {{float(cover->pool), float(cover->slice), 0.f, 0.f}, {}, {qBound(0.f, settings.treeDensity, 1.f), 4.f, float(m_treeFull), float(m_treeFull * 2.5)}};
             uvTransform(id, under.id, ground.uv);
@@ -2448,7 +2500,7 @@ void GlobeRenderer::drawTile(const TileId& id, const Vec3d& origin, int water, d
         for (int i = 0, at = 0; i < int(images.size()); ++i) {
             const LayerDesc& l = m_layers[images[i].layer];
             ++at;
-            if (i == above) ++at;   // le sous-bois est compté avec sa photo
+            if (i == above) at += extra;   // le sous-bois et les routes sont comptés avec leur photo
             if (l.photo && l.blend == BlendMode::Normal) photo = qMax(photo, at);
         }
         if (fresh && photo >= 0 && d.head.layerCount < kMaxImagery) {
@@ -2459,7 +2511,7 @@ void GlobeRenderer::drawTile(const TileId& id, const Vec3d& origin, int water, d
             uvTransform(id, source, out.uv);
             stats.rivers = true;
         }
-        if (slot >= 0 || d.head.inlandSlot >= 0) {
+        if (slot >= 0 || d.head.inlandSlot >= 0 || id.z >= 14) {   // le grain du sol se place comme les vagues
             // Position de la tuile dans chaque motif, calculée en double : les vagues restent fixées au globe. Le nombre
             // de motifs autour de la Terre est entier, donc sans raccord au 180e méridien.
             const double span = qPow(2.0, -id.z);
@@ -2569,7 +2621,8 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
     if (m_temporal) { if (m_upscaler) m_upscaler->renderSize(mode, rw, rh); else Upscaler().renderSize(mode, rw, rh); }
     resizeOutput(width, height);
     resizeTargets(rw, rh);
-    if (!m_final[0].handle || !m_history[1].handle || !m_color.handle || !m_depth.handle || !m_motion.handle || !m_contact.handle || !m_screen.handle) {
+    if (!m_final[0].handle || !m_history[1].handle || !m_color.handle || !m_depth.handle || !m_motion.handle || !m_contact.handle || !m_screen.handle ||
+        !m_matter.handle || !m_normal.handle || !m_mirror.handle || !m_light.handle || !m_haze.handle || !m_glow[0].handle || !m_glow[1].handle || !m_glow[2].handle) {
         m_w = 0;   // mémoire graphique insuffisante : nouvel essai à l'image suivante
         m_vk->release(m_final[0]);
         endFlight(nullptr);
@@ -2652,9 +2705,9 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
         while ((needed.size() >> (2 * coarser)) > kBudget && coarser < 4) ++coarser;
         for (const auto& n : std::as_const(needed)) ask(n.source, n.id, coarser);
     }
-    // Eaux intérieures : au niveau de la tuile, sans dépasser celui de la source.
+    // Eaux intérieures et routes : au niveau de la tuile, sans dépasser celui de la source.
     for (int s = 0; s < int(m_layers.size()); ++s)
-        if (m_layers[s].type == LayerType::Rivers && m_layers[s].active())
+        if ((m_layers[s].type == LayerType::Rivers || m_layers[s].type == LayerType::Roads) && m_layers[s].active())
             for (const auto& t : tiles) ask(s, t.id, 0);
     if (relief != m_lastRelief) { m_lastRelief = relief; ++m_reliefEpoch; }
     collectBlocks(tiles);
@@ -2748,6 +2801,15 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
     F.atmosphere = settings.atmosphere;
     F.stars = settings.stars;
     F.contactShadows = settings.contactShadows;
+    // De près seulement : au-delà, ces effets passent sous le pixel et leur coût serait perdu.
+    const float close = float(qBound(0.0, (20000.0 - cam.range) / 8000.0, 1.0));
+    F.indirect = settings.indirectLight * close;
+    F.haze = settings.atmosphere ? settings.haze * close : 0.f;
+    F.mirror = settings.reflections * close;
+    F.glow = settings.glow;
+    F.wetness = settings.wetness * close;
+    F.ground = settings.groundDetail;
+    F.nightLights = settings.nightLights;
     const bool photos = settings.roofPhotos && !m_blocks.isEmpty();
     if (photos) updatePhotos(tiles);
     F.roofPhoto = photos;
@@ -2770,9 +2832,8 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
     renderShadows(sp);
 
     // Scène.
-    turn(cmd, m_color, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, true);
-    turn(cmd, m_depth, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, true);
-    beginPass(cmd, {m_color.view}, m_depth.view, rw, rh, true, 0.f, true);
+    for (vk::Image* i : {&m_color, &m_matter, &m_normal, &m_depth}) turn(cmd, *i, VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL, true);
+    beginPass(cmd, {m_color.view, m_matter.view, m_normal.view}, m_depth.view, rw, rh, true, 0.f, true);
     m_vk->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelines[settings.wireframe ? TerrainWire : Terrain]);
     bindFrame(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layouts[TileKind], 0);
     m_vk->CmdBindIndexBuffer(cmd, m_indices.handle, 0, VK_INDEX_TYPE_UINT16);
@@ -2803,7 +2864,16 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
     // Ombres de contact, puis atmosphère, étoiles et conversion pour l'écran.
     if (settings.contactShadows) fullscreen(Contact, {&m_contact}, {&m_depth});
     else if (m_contact.layout == VK_IMAGE_LAYOUT_UNDEFINED) turn(cmd, m_contact, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
-    fullscreen(Composite, {&m_screen, &m_motion}, {&m_color, &m_depth, &m_contact});
+    // Lumière avancée. Une passe éteinte laisse une image dont composite.frag ne se sert pas, mais qui doit rester lisible.
+    const auto pass = [&](bool on, Pipeline pipeline, vk::Image& target, const QList<vk::Image*>& inputs) {
+        if (on) fullscreen(pipeline, {&target}, inputs);
+        else if (target.layout == VK_IMAGE_LAYOUT_UNDEFINED) turn(cmd, target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    };
+    pass(F.indirect > 0, Indirect, m_light, {&m_color, &m_depth, nullptr, nullptr, &m_normal});
+    pass(F.haze > 0, Haze, m_haze, {nullptr, &m_depth});
+    pass(F.mirror > 0, Mirror, m_mirror, {&m_color, &m_depth, nullptr, &m_matter, &m_normal});
+    for (int i = 0; i < 3; ++i) pass(F.glow > 0, Glow, m_glow[i], {i ? &m_glow[i - 1] : &m_color, nullptr, nullptr, nullptr, nullptr, &m_light});
+    fullscreen(Composite, {&m_screen, &m_motion}, {&m_color, &m_depth, &m_contact, &m_matter, &m_normal, &m_light, &m_haze, &m_mirror, &m_glow[0], &m_glow[1], &m_glow[2]});
 
     vk::Image* image = &m_screen;
     if (m_temporal) {

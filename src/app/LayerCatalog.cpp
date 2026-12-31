@@ -197,6 +197,12 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
     for (const QJsonValue& value : layers) {
         const QJsonObject o = value.toObject();
         LayerSource s;
+        // Un catalogue plus récent que le programme : le dire clairement, au lieu de prendre la couche pour une image sans adresse.
+        static const QStringList kTypes = {QString(), QStringLiteral("imagery"), QStringLiteral("elevation"), QStringLiteral("detail"), QStringLiteral("buildings"), QStringLiteral("vegetation"), QStringLiteral("rivers"), QStringLiteral("roads"), QStringLiteral("water")};
+        if (!kTypes.contains(o.value(QStringLiteral("type")).toString())) {
+            warnings << QStringLiteral("« %1 » : type « %2 » inconnu de cette version. Le programme est plus ancien que son catalogue : recompilez tout.").arg(o.value(QStringLiteral("name")).toString(), o.value(QStringLiteral("type")).toString());
+            continue;
+        }
         const bool water = o.value(QStringLiteral("type")).toString() == QLatin1String("water");
         s.url = o.value(QStringLiteral("url")).toString();
         s.attribution = o.value(QStringLiteral("attribution")).toString();
@@ -205,8 +211,9 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         const bool detail = o.value(QStringLiteral("type")).toString() == QLatin1String("detail");
         const bool buildings = o.value(QStringLiteral("type")).toString() == QLatin1String("buildings");
         const bool plants = o.value(QStringLiteral("type")).toString() == QLatin1String("vegetation");
-        const bool rivers = o.value(QStringLiteral("type")).toString() == QLatin1String("rivers");
-        s.desc.type = rivers ? gf::LayerType::Rivers : plants ? gf::LayerType::Vegetation : relief ? gf::LayerType::Elevation : detail ? gf::LayerType::Detail
+        const bool roads = o.value(QStringLiteral("type")).toString() == QLatin1String("roads");
+        const bool rivers = roads || o.value(QStringLiteral("type")).toString() == QLatin1String("rivers");   // même source, dessinée ici
+        s.desc.type = roads ? gf::LayerType::Roads : rivers ? gf::LayerType::Rivers : plants ? gf::LayerType::Vegetation : relief ? gf::LayerType::Elevation : detail ? gf::LayerType::Detail
                     : buildings ? gf::LayerType::Buildings : gf::LayerType::Imagery;
         s.surface = o.value(QStringLiteral("surface")).toBool(false);
         s.groundUrl = o.value(QStringLiteral("groundUrl")).toString();

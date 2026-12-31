@@ -210,6 +210,14 @@
       "attribution": "Végétation : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap"
     },
     {
+      "name": "Routes et chemins (monde)",
+      "type": "roads",
+      "tileJson": "https://tiles.openfreemap.org/planet",
+      "minLevel": 14,
+      "maxLevel": 14,
+      "attribution": "Voies : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap"
+    },
+    {
       "name": "Fleuves, rivières et lacs (monde)",
       "type": "rivers",
       "tileJson": "https://tiles.openfreemap.org/planet",

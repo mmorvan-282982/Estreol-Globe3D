@@ -70,6 +70,13 @@ void eachSetting(gf::RenderSettings& s, Number&& number, Flag&& flag) {
     number("vent_force", s.windStrength, 0.f, 1.f);
     number("arbres_densite", s.treeDensity, 0.f, 1.f);
     number("champs_distance", s.fieldRange, 0.f, 600.f);
+    number("lumiere_indirecte", s.indirectLight, 0.f, 1.f);
+    number("brume", s.haze, 0.f, 1.f);
+    number("reflets", s.reflections, 0.f, 1.f);
+    number("eclat", s.glow, 0.f, 1.f);
+    number("sol_mouille", s.wetness, 0.f, 1.f);
+    number("grain_sol", s.groundDetail, 0.f, 1.f);
+    number("fenetres_nuit", s.nightLights, 0.f, 1.f);
     flag("ombres", s.shadows);
     flag("etoiles", s.stars);
     flag("atmosphere", s.atmosphere);
