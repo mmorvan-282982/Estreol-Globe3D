@@ -1,6 +1,12 @@
 # GlobeFusion
 
+**Français** · [English](README.en.md)
+
 Globe terrestre 3D en C++17, Qt 6 et Vulkan 1.3, qui recombine relief et imagerie en temps réel.
+
+![Vue actuelle de Paris rendue par GlobeFusion](docs/globefusion-current.png)
+
+*Capture de la vue actuelle de l’application : Paris, bâtiments 3D, végétation et couches cartographiques.*
 
 ## Compiler sous Windows
 
