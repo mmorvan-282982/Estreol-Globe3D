@@ -221,15 +221,18 @@ QList<StreetPhotos::Found> StreetPhotos::parseCommons(const QByteArray& json, co
         double viewpointHeading = -1;
         for (const QJsonValue& value : statements.value(QStringLiteral("P1259")).toArray()) {
             const QJsonObject statement = value.toObject();
-            const QJsonObject point = valueOf(statement.value(QStringLiteral("mainsnak")));
+            const QJsonObject point = valueOf(statement.value(QStringLiteral("mainsnak")).toObject());
             if (!hasViewpoint && point.value(QStringLiteral("latitude")).isDouble() && point.value(QStringLiteral("longitude")).isDouble()) {
                 cameraLat = point.value(QStringLiteral("latitude")).toDouble();
                 cameraLon = point.value(QStringLiteral("longitude")).toDouble();
                 hasViewpoint = true;
             }
             const QJsonArray directions = statement.value(QStringLiteral("qualifiers")).toObject().value(QStringLiteral("P7787")).toArray();
-            if (viewpointHeading < 0 && !directions.isEmpty())
-                viewpointHeading = valueOf(directions.first().toObject()).value(QStringLiteral("amount")).toString().toDouble(-1);
+            if (viewpointHeading < 0 && !directions.isEmpty()) {
+                bool ok = false;
+                const double heading = valueOf(directions.first().toObject()).value(QStringLiteral("amount")).toString().toDouble(&ok);
+                if (ok) viewpointHeading = heading;
+            }
         }
         const bool hasViewpointHeading = viewpointHeading >= 0 && viewpointHeading <= 360;
         if (hasViewpointHeading) { heading = viewpointHeading; error = 12; }
