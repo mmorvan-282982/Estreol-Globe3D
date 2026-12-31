@@ -11,7 +11,7 @@
 /**
  * @brief Chemin du fichier de configuration.
  *
- * @return « GlobeFusion.ini » dans le dossier de l'application, ou dans celui de l'utilisateur si le premier est protégé
+ * @return EstreolGlobe3D.ini dans le dossier de l'application, ou dans celui de l'utilisateur si le premier est protégé
  */
 QString configPath();
 

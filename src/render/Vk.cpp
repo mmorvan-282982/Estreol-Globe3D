@@ -67,8 +67,8 @@ bool Context::createInstance(const QStringList& libraries, const QList<QByteArra
             if (std::strcmp(l.layerName, kValidation) == 0) { layers.append(kValidation); wanted.append(VK_EXT_DEBUG_UTILS_EXTENSION_NAME); }
     }
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "GlobeFusion";
-    app.pEngineName = "GlobeFusion";
+    app.pApplicationName = "Estreol Globe 3D";
+    app.pEngineName = "Estreol Globe 3D";
     app.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     info.pApplicationInfo = &app;

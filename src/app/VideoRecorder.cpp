@@ -270,7 +270,7 @@ bool VideoRecorder::start(const QString& directory, Format format, int fps, int 
     if (isBusy()) { error = QStringLiteral("L'enregistrement précédent se termine, réessaie dans un instant."); return false; }
     if (directory.isEmpty() || !QDir().mkpath(directory)) { error = QStringLiteral("Dossier inutilisable : %1").arg(directory); return false; }
     const QString base = QDir(directory).absoluteFilePath(
-        QStringLiteral("GlobeFusion_") + QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss")));
+        QStringLiteral("EstreolGlobe3D_") + QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss")));
     // Un essai d'écriture est le seul test fiable des droits sous Windows.
     QFile probe(base + QStringLiteral(".tmp"));
     if (!probe.open(QIODevice::WriteOnly)) { error = QStringLiteral("Écriture refusée dans %1").arg(directory); return false; }

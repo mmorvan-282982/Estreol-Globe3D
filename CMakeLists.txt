@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(GlobeFusion VERSION 0.16.0 LANGUAGES C CXX)
+project(EstreolGlobe3D VERSION 0.16.0 LANGUAGES C CXX)
 
 option(GF_ENABLE_CUDA "Calcul du relief sur GPU NVIDIA si CUDA est installé" ON)
 option(GF_ENABLE_GDAL "Lire d'autres formats et projections si GDAL est installé" ON)
@@ -46,6 +46,29 @@ if(GF_STREAMLINE_DIR)
   endif()
   target_compile_definitions(gf_engine PRIVATE GF_WITH_STREAMLINE)
   target_include_directories(gf_engine PRIVATE "${GF_STREAMLINE_DIR}/include")
+  include(CheckCXXSourceCompiles)
+  set(CMAKE_REQUIRED_INCLUDES "${GF_STREAMLINE_DIR}/include")
+  check_cxx_source_compiles("
+    #include <sl.h>
+    #include <sl_dlss_nr.h>
+    int main() {
+      sl::DLSSNRConstants options{};
+      options.mode = sl::DLSSNRMode::eOn;
+      options.intensity = 1.0f;
+      options.localToneStrength = 1.0f;
+      options.localStructureStrength = 1.0f;
+      options.globalToneStrength = 1.0f;
+      options.skinStructureStrength = 1.0f;
+      using OptionsFunction = decltype(&slDLSSNRSetOptions);
+      return int(sizeof(options) == 0 || sizeof(OptionsFunction) == 0);
+    }" GF_STREAMLINE_HAS_DLSS_NR)
+  unset(CMAKE_REQUIRED_INCLUDES)
+  if(GF_STREAMLINE_HAS_DLSS_NR)
+    target_compile_definitions(gf_engine PRIVATE GF_WITH_DLSS_NR)
+    message(STATUS "DLSS neural rendering enabled by sl_dlss_nr.h")
+  else()
+    message(STATUS "Streamline DLSS neural-rendering API unavailable: DLSS-NR disabled")
+  endif()
   message(STATUS "Streamline activé : ${GF_STREAMLINE_DIR}")
 else()
   message(STATUS "Streamline absent : pas de DLSS, le moteur utilise son propre cumul temporel")
@@ -104,7 +127,7 @@ endif()
 if(GF_BUILD_APP)
   find_package(Qt6 6.5 REQUIRED COMPONENTS Gui Widgets Network)
   qt_standard_project_setup()
-  qt_add_executable(GlobeFusion WIN32
+  qt_add_executable(EstreolGlobe3D WIN32
     src/app/main.cpp
     src/app/LayerCatalog.h src/app/LayerCatalog.cpp
     src/app/AppConfig.h src/app/AppConfig.cpp src/app/LayerState.cpp
@@ -118,14 +141,14 @@ if(GF_BUILD_APP)
   file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/shaders")
   file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/shaders/version.txt" CONTENT "${PROJECT_VERSION}\n")
   # Copie intégrée du catalogue, utilisée si le dossier data manque ou est illisible.
-  qt_add_resources(GlobeFusion defaults PREFIX "/" FILES data/worldwind.json)
-  target_link_libraries(GlobeFusion PRIVATE gf_engine Qt6::Gui Qt6::Widgets Qt6::Network)
-  add_dependencies(GlobeFusion gf_shaders)
+  qt_add_resources(EstreolGlobe3D defaults PREFIX "/" FILES data/worldwind.json)
+  target_link_libraries(EstreolGlobe3D PRIVATE gf_engine Qt6::Gui Qt6::Widgets Qt6::Network)
+  add_dependencies(EstreolGlobe3D gf_shaders)
   # Shaders et couches lus à côté de l'exécutable.
-  add_custom_command(TARGET GlobeFusion POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/shaders" "$<TARGET_FILE_DIR:GlobeFusion>/shaders"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${GF_SPIRV}" "$<TARGET_FILE_DIR:GlobeFusion>/shaders"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:GlobeFusion>/data")
+  add_custom_command(TARGET EstreolGlobe3D POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/shaders" "$<TARGET_FILE_DIR:EstreolGlobe3D>/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${GF_SPIRV}" "$<TARGET_FILE_DIR:EstreolGlobe3D>/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:EstreolGlobe3D>/data")
   # Bibliothèques signées de NVIDIA. sl.dlss_nr et son modèle ne sont copiés que s'ils sont dans le SDK : ils ne sont pas publics.
   if(GF_STREAMLINE_DIR)
     if(WIN32)
@@ -134,13 +157,13 @@ if(GF_BUILD_APP)
     else()
       file(GLOB streamline "${GF_STREAMLINE_DIR}/lib/*.so*")
     endif()
-    add_custom_command(TARGET GlobeFusion POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:GlobeFusion>/streamline"
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${streamline} "$<TARGET_FILE_DIR:GlobeFusion>/streamline")
+    add_custom_command(TARGET EstreolGlobe3D POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:EstreolGlobe3D>/streamline"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${streamline} "$<TARGET_FILE_DIR:EstreolGlobe3D>/streamline")
   endif()
   if(WIN32 AND TARGET Qt6::windeployqt)
-    add_custom_command(TARGET GlobeFusion POST_BUILD
-      COMMAND Qt6::windeployqt --no-translations "$<TARGET_FILE:GlobeFusion>")
+    add_custom_command(TARGET EstreolGlobe3D POST_BUILD
+      COMMAND Qt6::windeployqt --no-translations "$<TARGET_FILE:EstreolGlobe3D>")
   endif()
 endif()
 
@@ -159,6 +182,11 @@ if(GF_BUILD_TESTS)
   add_executable(street_tests tests/street_tests.cpp)
   target_link_libraries(street_tests PRIVATE gf_engine)
   add_test(NAME street COMMAND street_tests)
+  if(GF_BUILD_APP)
+    qt_add_executable(street_photo_tests tests/street_photo_tests.cpp src/app/StreetPhotos.cpp src/app/StreetPhotos.h)
+    target_link_libraries(street_photo_tests PRIVATE gf_engine Qt6::Gui Qt6::Network)
+    add_test(NAME street_photos COMMAND street_photo_tests)
+  endif()
   # Rendu sans fenêtre, sur toute carte ou pilote logiciel offrant Vulkan 1.3 ; ignoré sinon.
   foreach(name layer building vegetation vulkan)
     add_executable(${name}_tests tests/${name}_tests.cpp tests/Synthetic.cpp)

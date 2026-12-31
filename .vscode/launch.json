@@ -2,10 +2,10 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "GlobeFusion (CUDA, offline)",
+      "name": "Estreol Globe 3D (CUDA, offline)",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}\\out\\build\\debug\\GlobeFusion.exe",
+      "program": "${workspaceFolder}\\out\\build\\debug\\EstreolGlobe3D.exe",
       "args": ["--offline"],
       "stopAtEntry": false,
       "cwd": "${workspaceFolder}\\out\\build\\debug",

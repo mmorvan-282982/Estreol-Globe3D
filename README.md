@@ -1,10 +1,10 @@
-# GlobeFusion
+# Estreol Globe 3D
 
 **Français** · [English](README.en.md)
 
 Globe terrestre 3D en C++17, Qt 6 et Vulkan 1.3, qui recombine relief et imagerie en temps réel.
 
-![Vue actuelle de Paris rendue par GlobeFusion](docs/globefusion-current.png)
+![Vue actuelle de Paris rendue par Estreol Globe 3D](docs/estreol-globe3d-current.png)
 
 *Capture de la vue actuelle de l’application : Paris, bâtiments 3D, végétation et couches cartographiques.*
 
@@ -24,7 +24,7 @@ set CMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
 cmake --preset release
 cmake --build --preset release
 build\core_tests.exe
-build\GlobeFusion.exe
+build\EstreolGlobe3D.exe
 ```
 
 - GDAL 3 ou plus récent est facultatif : s'il est trouvé par CMake, il ajoute JPEG 2000, VRT, HGT et
@@ -93,12 +93,12 @@ L'agrandissement est fait par DLSS s'il est disponible, sinon par `temporal.frag
 2. Construire avec `-DGF_STREAMLINE_DIR=<dossier>`. Les bibliothèques sont copiées dans `streamline/`, à côté de l'exécutable.
 3. L'état réel s'affiche dans le panneau Outils, section « Moteur graphique ». Sans ce dossier, le programme marche sans DLSS.
 
-**DLSS 5, rendu neuronal.** Au 30 décembre 2026, NVIDIA ne publie ni le plugin `sl.dlss_nr`, ni son en-tête, ni sa documentation, et ne dit pas
-s'il accepte Vulkan. L'emplacement est prêt (`Upscaler::evaluateNeural`, `src/render/Upscaler.cpp`) et les données qu'on lui connaît, couleur,
-profondeur et trajets, sont déjà calculées. La case reste grisée tant que Streamline n'annonce pas la fonction. Quand l'en-tête sera disponible,
-il faudra y compléter les options et contrôler les images attendues. Accès : programme développeur NVIDIA.
+**DLSS 5 / DLSS-NR, rendu neuronal.** Le rendu neuronal Streamline est optionnel et nécessite un SDK qui fournit `sl_dlss_nr.h`, le plugin
+`sl.dlss_nr` et ses composants d'exécution. Construisez avec `-DGF_STREAMLINE_DIR=<dossier>` ; si cet en-tête ou le plugin manque, DLSS
+Super Resolution reste disponible et la case DLSS-NR est désactivée. Le moteur fournit l'image couleur, la profondeur et les vecteurs de
+mouvement, et applique le rendu neuronal après l'agrandissement à la résolution de la fenêtre.
 
-Le rendu neuronal invente de la lumière et de la matière. Il ne convient pas pour interpréter une image ou mesurer quoi que ce soit.
+Le rendu neuronal peut modifier ou inventer de la lumière et des détails. Il ne convient pas pour interpréter une image ou faire des mesures.
 
 ## Panneau des données
 
@@ -165,8 +165,7 @@ sous leur nom. Les distances sont des ordres de grandeur, pour une vue de 900 pi
 
 Chaque mur prend la meilleure source disponible :
 
-1. **Vraie photo**, à moins de 900 m, si le mur a été bien vu. Les rues viennent de Panoramax. Les lieux connus viennent aussi de **Wikimedia Commons** : l'orientation de
-   chaque photo est retrouvée en comparant la ligne des toits à la carte, puis la façade est redressée. Une photo au doute trop grand est écartée. La couleur d'un bâtiment
+1. **Vraie photo**, à moins de 900 m, si le mur a été bien vu. Les rues viennent de Panoramax. Pour les lieux connus, Wikimedia Commons cherche plus largement et utilise, quand elles existent, les données structurées du point de vue et de son orientation ; le contour des toits est quand même recalé sur la carte avant de redresser la façade. Les photos trop incertaines sont écartées. La couleur d'un bâtiment
    photographié est étendue à ses autres murs.
 2. **Texture en relief**, partout ailleurs : 18 familles (pierre de taille à balcons, brique, colombages, enduit à volets, béton, verre, bardage, édifice religieux, bardeaux de bois,
    maison japonaise...). Le choix suit l'usage, les matériaux et la date de la BD TOPO en France, la couleur relevée dans OpenStreetMap, puis la région, l'emprise et la hauteur
@@ -265,8 +264,7 @@ culture de la parcelle visée, avec « déclarée » ou « estimée ». La dista
 
 ### Photos de rue
 
-À moins de 900 m, GlobeFusion cherche des photos libres autour du point visé sur **Panoramax** (https://panoramax.fr) et **Wikimedia Commons** (façades seulement, voir « Façades »), sans clé, et s'en sert pour
-améliorer les bâtiments :
+À moins de 900 m, Estreol Globe 3D cherche des photos libres autour du point visé sur **Panoramax** (https://panoramax.fr) et **Wikimedia Commons** (façades seulement, voir « Façades »), sans clé, et s'en sert pour améliorer les bâtiments. Commons cherche jusqu'à 500 m autour du carré courant et privilégie les photos dont les données structurées indiquent le point de vue et sa direction :
 
 - **Taille** : le bord du toit se découpe sur le ciel. Son angle et la distance du mur donnent la hauteur.
 - **Forme** : un profil en triangle sur un mur étroit donne un toit à deux pans, avec la hauteur du faîte.
@@ -293,7 +291,7 @@ image dérivée doit être partagée sous la même licence. La recherche se coup
 Marble (NASA GIBS), Sentinel-2 et le relief Terrain Tiles. Les couches servies par les serveurs WorldWind de la NASA
 restent disponibles mais décochées : leur arrêt a été annoncé en 2019 et leur disponibilité n'est pas garantie.
 
-| WorldWind | GlobeFusion |
+| WorldWind | Estreol Globe 3D |
 |---|---|
 | Stars, SkyGradient | étoiles et atmosphère calculées par les shaders |
 | BMNGOneImage, BMNGWMSLayer2 | Blue Marble de NASA GIBS ; version d'origine sur le serveur WMS de WorldWind |
@@ -348,10 +346,11 @@ l'écume et la limpidité se règlent dans le panneau Outils, section Eau.
 
 ### Configuration enregistrée
 
-À la fermeture, `GlobeFusion.ini` est écrit à côté de l'exécutable : ordre, cases et transparence des couches, relief,
+À la fermeture, `EstreolGlobe3D.ini` est écrit à côté de l'exécutable : ordre, cases et transparence des couches, relief,
 réglages du rendu, de la lumière et de l'eau, vue, fichiers locaux ajoutés, catalogue, fenêtre et panneaux. Il est relu au
 démarrage et l'emporte sur `worldwind.xml`. Si ce dossier est protégé en écriture, le fichier va dans le dossier de
-configuration de l'utilisateur. `--reset` l'efface ; `--offline` et `--catalog` ignorent l'état enregistré des couches.
+configuration de l'utilisateur. Les anciennes configurations `GlobeFusion.ini` sont reprises automatiquement. `--reset` l'efface ;
+`--offline` et `--catalog` ignorent l'état enregistré des couches.
 Le fichier contient des chemins locaux : à vérifier avant de le partager.
 
 ### Réglages lus dans `worldwind.xml`
@@ -509,7 +508,7 @@ attributions affichées en bas de la fenêtre sont obligatoires :
 - Relief WorldWind (SRTM30, ASTER GDEM v2, USGS NED) : service WMS de la NASA, conditions à vérifier avant diffusion
 - Terrain Tiles : https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 - NASA GIBS : https://www.earthdata.nasa.gov/gibs
-- NVIDIA Streamline et DLSS, non fournis avec GlobeFusion : licences propres à NVIDIA, à lire avant toute diffusion
+- NVIDIA Streamline et DLSS, non fournis avec Estreol Globe 3D : licences propres à NVIDIA, à lire avant toute diffusion
 - Photos de rue : Panoramax, licence et auteur propres à chaque photo
 - Photos de lieux connus : Wikimedia Commons, licence et auteur propres à chaque photo, souvent CC BY-SA : à respecter pour toute image diffusée
 - IGN (BD ORTHO, BD TOPO, LiDAR HD) : Licence Ouverte Etalab 2.0

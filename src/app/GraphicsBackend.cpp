@@ -140,7 +140,7 @@ GraphicsStart prepareGraphics(const QStringList& arguments) {
             start.notice = QStringLiteral("Vulkan demande deux fichiers de Mesa, absents du dossier « vulkan ». Le panneau Outils permet de les installer. OpenGL est utilisé.");
             start.backend = GraphicsBackend::OpenGL;
         } else if (!forced && file.value(trialKey(), false).toBool()) {
-            start.notice = QStringLiteral("L'affichage n'a pas démarré avec Vulkan au lancement précédent. GlobeFusion est revenu à OpenGL.");
+            start.notice = QStringLiteral("L'affichage n'a pas démarré avec Vulkan au lancement précédent. Estreol Globe 3D est revenu à OpenGL.");
             start.backend = GraphicsBackend::OpenGL;
             file.setValue(choiceKey(), QStringLiteral("opengl"));
         }

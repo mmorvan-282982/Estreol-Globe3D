@@ -569,7 +569,7 @@ void GlobeRenderer::shutdown() {
     m_meshes.clear();
     for (Pool& p : m_pools) { vk.release(p.tex); p = {}; }
     for (vk::Image* i : {&m_lut, &m_flatHeight, &m_flatDerived, &m_blank, &m_shadow, &m_oceanField, &m_oceanWaves, &m_oceanMoments, &m_facades, &m_wallColor, &m_wallShape, &m_leaves, &m_color, &m_depth,
-                         &m_motion, &m_contact, &m_screen, &m_matter, &m_normal, &m_mirror, &m_light, &m_haze, &m_glow[0], &m_glow[1], &m_glow[2], &m_history[0], &m_history[1], &m_final[0], &m_final[1]}) vk.release(*i);
+                         &m_motion, &m_contact, &m_screen, &m_matter, &m_normal, &m_mirror, &m_light, &m_haze, &m_glow[0], &m_glow[1], &m_glow[2], &m_history[0], &m_history[1], &m_final[0], &m_final[1], &m_neuralOutput}) vk.release(*i);
     vk.release(m_indices);
     vk.release(m_photoBuffer);
     vk.release(m_treeVertices);
@@ -1550,15 +1550,17 @@ void GlobeRenderer::resizeTargets(int w, int h) {
     m_w = w;
     m_h = h;
     m_historyValid = false;
+    m_neuralHistoryValid = false;
 }
 
 void GlobeRenderer::resizeOutput(int w, int h) {
     if (m_final[0].width == w && m_final[0].height == h) return;
-    for (vk::Image* i : {&m_history[0], &m_history[1], &m_final[0], &m_final[1]}) m_vk->release(*i);
+    for (vk::Image* i : {&m_history[0], &m_history[1], &m_final[0], &m_final[1], &m_neuralOutput}) m_vk->release(*i);
     constexpr VkImageUsageFlags kUse = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     for (vk::Image& i : m_history) i = m_vk->createImage({VK_FORMAT_R16G16B16A16_SFLOAT, w, h, 1, 1, kUse | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT});
     for (vk::Image& i : m_final) i = m_vk->createImage({VK_FORMAT_R8G8B8A8_UNORM, w, h, 1, 1, kUse | VK_IMAGE_USAGE_TRANSFER_SRC_BIT});
     m_historyValid = false;
+    m_neuralHistoryValid = false;
 }
 
 // --- Capture ----------------------------------------------------------------------
@@ -2621,14 +2623,21 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
     if (m_temporal) { if (m_upscaler) m_upscaler->renderSize(mode, rw, rh); else Upscaler().renderSize(mode, rw, rh); }
     resizeOutput(width, height);
     resizeTargets(rw, rh);
+    if (settings.neural && m_upscaler && m_upscaler->hasNeural() && !m_neuralOutput.handle) {
+        constexpr VkImageUsageFlags use = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                          VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        m_neuralOutput = m_vk->createImage({VK_FORMAT_R16G16B16A16_SFLOAT, width, height, 1, 1, use});
+    }
     if (!m_final[0].handle || !m_history[1].handle || !m_color.handle || !m_depth.handle || !m_motion.handle || !m_contact.handle || !m_screen.handle ||
+        (settings.neural && m_upscaler && m_upscaler->hasNeural() && !m_neuralOutput.handle) ||
         !m_matter.handle || !m_normal.handle || !m_mirror.handle || !m_light.handle || !m_haze.handle || !m_glow[0].handle || !m_glow[1].handle || !m_glow[2].handle) {
         m_w = 0;   // mémoire graphique insuffisante : nouvel essai à l'image suivante
         m_vk->release(m_final[0]);
         endFlight(nullptr);
         return;
     }
-    if (mode != m_lastMode) { m_historyValid = false; m_lastMode = mode; }
+    if (mode != m_lastMode) { m_historyValid = false; m_neuralHistoryValid = false; m_lastMode = mode; }
+    if (!settings.neural || !m_upscaler || !m_upscaler->hasNeural()) m_neuralHistoryValid = false;
 
     m_wanted.clear();
     m_wantedSet.clear();
@@ -2723,7 +2732,8 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
     const Vec3d moved = m_view.position - m_previousView.position;
     // Un grand saut n'a rien en commun avec l'image d'avant : le cumul repart de zéro.
     const bool jumped = length(moved) > 0.5 * qMax(100.0, cam.range) || dot(m_view.forward, m_previousView.forward) < 0.5;
-    if (jumped) m_historyValid = false;
+    if (jumped) m_historyValid = m_neuralHistoryValid = false;
+    const bool resetHistory = !m_historyValid;
     const bool still = length(moved) < 1e-6 * cam.range && dot(m_view.forward, m_previousView.forward) > 1 - 1e-12 && dot(m_view.up, m_previousView.up) > 1 - 1e-12;
     m_accumulated = m_historyValid && still ? m_accumulated + 1 : 0;
     // Z inversé, plan lointain à l'infini : profondeur = near / distance.
@@ -2880,7 +2890,7 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
         for (vk::Image* i : {&m_screen, &m_motion, &m_depth})
             if (i->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) turn(cmd, *i, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         vk::Image &past = m_history[m_historyIndex], &next = m_history[1 - m_historyIndex];
-        bool done = false, neural = false;
+        bool done = false;
         if (dlss) {
             UpscaleFrame u;
             u.cmd = cmd;
@@ -2889,30 +2899,44 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
             u.motion = &m_motion;
             u.output = &next;
             u.view = m_view;
-            u.previous = m_historyValid ? m_previousView : m_view;
+            u.previous = resetHistory ? m_view : m_previousView;
             std::copy(jitter, jitter + 2, u.jitter);
-            u.reset = !m_historyValid;
+            u.reset = resetHistory;
             u.mode = mode;
             turn(cmd, next, VK_IMAGE_LAYOUT_GENERAL, true);
             done = m_upscaler->evaluate(u);
-            if (done && settings.neural && m_upscaler->hasNeural()) {   // DLSS 5 travaille sur l'image finie, à la taille de la fenêtre
-                turn(cmd, next, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                turn(cmd, past, VK_IMAGE_LAYOUT_GENERAL, true);
-                u.color = &next;
-                u.output = &past;
-                neural = m_upscaler->evaluateNeural(u);
-            }
         }
         if (!done) {
             if (past.layout == VK_IMAGE_LAYOUT_UNDEFINED) turn(cmd, past, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
             fullscreen(Temporal, {&next}, {&m_screen, &m_motion, &past});
         }
-        image = neural ? &past : &next;
+        image = &next;
         m_historyIndex = 1 - m_historyIndex;
         m_historyValid = true;
     }
-    // Le lissage d'abord : la netteté renforcerait sinon les marches d'escalier. Le cumul a déjà lissé les contours.
+    // Lissage d'abord : le rendu neuronal traite l'image déjà agrandie, avant la netteté.
     if (settings.smoothEdges && !m_temporal) { fullscreen(Smooth, {&m_final[1]}, {image}); image = &m_final[1]; }
+    if (settings.neural && m_upscaler && m_upscaler->hasNeural()) {
+        if (image->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) turn(cmd, *image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        turn(cmd, m_neuralOutput, VK_IMAGE_LAYOUT_GENERAL, true);
+        UpscaleFrame u;
+        u.cmd = cmd;
+        u.color = image;
+        u.depth = &m_depth;
+        u.motion = &m_motion;
+        u.output = &m_neuralOutput;
+        u.view = m_view;
+        u.previous = m_neuralHistoryValid ? m_previousView : m_view;
+        std::copy(jitter, jitter + 2, u.jitter);
+        u.reset = !m_neuralHistoryValid;
+        u.mode = mode;
+        if (m_upscaler->evaluateNeural(u)) {
+            image = &m_neuralOutput;
+            m_neuralHistoryValid = true;
+        } else {
+            m_neuralHistoryValid = false;
+        }
+    }
     fullscreen(Sharpen, {&m_final[0]}, {image});   // simple copie si la netteté est décochée
     turn(cmd, m_final[0], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     endFlight(screen);

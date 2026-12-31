@@ -20,7 +20,8 @@ class QNetworkReply;
 /**
  * @brief Client de Panoramax, la base libre de photos de rue portée par l'IGN et OpenStreetMap France, et de Wikimedia Commons.
  *
- * Panoramax couvre les rues ordinaires. Commons montre surtout les lieux connus : ses photos, prises de plus loin et sans mesure, ne donnent que des façades.
+ * Panoramax couvre les rues ordinaires. Commons montre surtout les lieux connus : les coordonnées du point de vue et son azimut aident à
+ * replacer les photos prises à distance ; elles ne servent qu'aux façades.
  *
  * Quand la caméra est proche du sol, cherche les photos autour du point visé, les télécharge, les fait analyser par StreetPhoto.cpp dans un
  * autre thread et remet au moteur les bâtiments améliorés. Seul un petit carré de coordonnées est envoyé au service. Les visages et les
@@ -94,7 +95,7 @@ private:
         QList<QByteArray> facades;   ///< Photos redressées
     };
     /** @brief Photo annoncée par le service. */
-    struct Found { gf::StreetPhoto photo; QString url, credit; };
+    struct Found { gf::StreetPhoto photo; QString url, credit; double priority = 0; };
     /** @brief Recherche en cours sur un carré. */
     struct Job {
         gf::TileId cell;
@@ -130,6 +131,7 @@ private:
      * @return faux en cas de doute
      */
     static bool isOpen(const QString& licence);
+    friend class StreetPhotosTestAccess;
     /**
      * @brief Lance une requête.
      * @param url adresse

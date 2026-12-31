@@ -1,10 +1,10 @@
-# GlobeFusion
+# Estreol Globe 3D
 
 [Français](README.md) · **English**
 
 A 3D globe built with C++17, Qt 6 and Vulkan 1.3, combining terrain and imagery in real time.
 
-![Current GlobeFusion view of Paris](docs/globefusion-current.png)
+![Current Estreol Globe 3D view of Paris](docs/estreol-globe3d-current.png)
 
 *Screenshot of the application's current rendered view over Paris, with 3D buildings, vegetation and map layers.*
 
@@ -24,7 +24,7 @@ set CMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
 cmake --preset release
 cmake --build --preset release
 build\core_tests.exe
-build\GlobeFusion.exe
+build\EstreolGlobe3D.exe
 ```
 
 - GDAL 3 or later is optional. If found by CMake, it adds JPEG 2000, VRT, HGT and other projections. Its `proj.db` database must be available at runtime (set `PROJ_DATA`).
@@ -88,9 +88,9 @@ Upscaling uses DLSS when available; otherwise `temporal.frag` works on any GPU.
 2. Build with `-DGF_STREAMLINE_DIR=<folder>`. Libraries are copied to `streamline/` next to the executable.
 3. The Tools panel, under “Graphics engine”, shows the actual status. Without the SDK, the application works without DLSS.
 
-**DLSS 5, neural rendering.** As of December 30, 2026, NVIDIA has not published the `sl.dlss_nr` plugin, its header or documentation, and has not said whether it supports Vulkan. The extension point is ready (`Upscaler::evaluateNeural` in `src/render/Upscaler.cpp`), and the known inputs—color, depth and motion vectors—are already computed. The option remains disabled until Streamline exposes the feature. When its header becomes available, the options and expected images still need to be implemented and checked. Access is through the NVIDIA Developer Program.
+**DLSS 5 / DLSS-NR neural rendering.** Streamline neural rendering is optional and requires an SDK distribution that provides `sl_dlss_nr.h`, the `sl.dlss_nr` plugin and its runtime components. Build with `-DGF_STREAMLINE_DIR=<folder>`; if the header or plugin is missing, DLSS Super Resolution remains available and the DLSS-NR checkbox stays disabled. The renderer supplies color, depth and motion vectors, then applies neural rendering after upscaling to window resolution.
 
-Neural rendering invents lighting and materials. Do not use it to interpret imagery or make measurements.
+Neural rendering can alter or invent lighting and detail. Do not use it to interpret imagery or make measurements.
 
 ## Data panel
 
@@ -146,7 +146,7 @@ These layers are useful only nearby: they are neither downloaded nor displayed b
 
 Each wall uses the best available source:
 
-1. **Real photo**, within 900 m, when the wall is clearly visible. Street imagery comes from Panoramax. Well-known places also use **Wikimedia Commons**: photo orientation is estimated by comparing rooflines with the map, then the facade is rectified. Photos with too much uncertainty are rejected. A photographed building's color is extended to its other walls.
+1. **Real photo**, within 900 m, when the wall is clearly visible. Street imagery comes from Panoramax. For well-known places, Wikimedia Commons searches a wider area and uses structured camera viewpoint and direction metadata when available; rooflines are still matched to the map before rectifying a facade. Uncertain matches are rejected. A photographed building's color is extended to its other walls.
 2. **Relief texture**, everywhere else: 18 families (dressed stone with balconies, brick, half-timbering, shuttered render, concrete, glass, cladding, religious buildings, wooden shingles, Japanese houses, and more). Selection uses use, materials and BD TOPO construction date in France, OpenStreetMap color, then region, footprint and height (`src/core/Facades.cpp`). Window bays and floors fit each wall; a shared wall has no windows.
 
 **Supersampling and smoothing.** Textures are painted at 768 pixels square, their relief is smoothed, then they are reduced to 256. Photos are rectified at 4–16 samples per pixel and denoised without blurring edges. On screen, each facade pixel averages four samples, with view rays and shadows passing through the relief: recessed windows, shutters, balconies and cornices have real depth without shimmering. Windows reflect the sky; some are lit at night.
@@ -225,7 +225,7 @@ Color comes from imagery. Bare soil stays bare, harvested fields become stubble,
 
 ### Street photos
 
-Within 900 m, GlobeFusion searches for open photos near the target on **Panoramax** (https://panoramax.fr) and **Wikimedia Commons** (facades only; see “Facades”), without an API key, and uses them to improve buildings:
+Within 900 m, Estreol Globe 3D searches for open photos near the target on **Panoramax** (https://panoramax.fr) and **Wikimedia Commons** (facades only; see “Facades”), without an API key, and uses them to improve buildings. Commons searches up to 500 m around the current cell and prioritizes photos with structured camera-position and direction data:
 
 - **Height**: the roof edge is found against the sky. Its angle and the distance to the wall give the building height.
 - **Shape**: a triangular profile on a narrow wall indicates a gabled roof and its ridge height.
@@ -245,7 +245,7 @@ Privacy and licensing: coordinates for an area of about 200 m are sent to the se
 
 `data/worldwind.json`, loaded by default, is based on the NASA WorldWind Java layer list. Blue Marble (NASA GIBS), Sentinel-2 and Terrain Tiles are enabled by default. Layers served by NASA's WorldWind servers remain available but are unchecked: their shutdown was announced in 2019 and their availability is not guaranteed.
 
-| WorldWind | GlobeFusion |
+| WorldWind | Estreol Globe 3D |
 |---|---|
 | Stars, SkyGradient | Stars and atmosphere computed by shaders |
 | BMNGOneImage, BMNGWMSLayer2 | NASA GIBS Blue Marble; original version on the WorldWind WMS server |
@@ -288,7 +288,7 @@ The “Seas and oceans” layer (`"type": "water"`) is drawn at elevation 0 wher
 
 ### Saved configuration
 
-On exit, `GlobeFusion.ini` is written next to the executable. It stores layer order, checkboxes and opacity, terrain, rendering, lighting and water settings, view, added local files, catalog, window and panels. It is read at startup and takes precedence over `worldwind.xml`. If that folder is read-only, the file goes to the user's configuration folder. `--reset` deletes it; `--offline` and `--catalog` ignore saved layer state. The file contains local paths; check it before sharing.
+On exit, `EstreolGlobe3D.ini` is written next to the executable. It stores layer order, checkboxes and opacity, terrain, rendering, lighting and water settings, view, added local files, catalog, window and panels. It is read at startup and takes precedence over `worldwind.xml`. If that folder is read-only, the file goes to the user's configuration folder. Existing `GlobeFusion.ini` files are migrated automatically. `--reset` deletes it; `--offline` and `--catalog` ignore saved layer state. The file contains local paths; check it before sharing.
 
 ### Settings read from `worldwind.xml`
 
@@ -430,7 +430,7 @@ Code: MIT (to be confirmed by the project owner). Data retain their own licenses
 - WorldWind terrain (SRTM30, ASTER GDEM v2, USGS NED): NASA WMS service; check terms before distribution
 - Terrain Tiles: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 - NASA GIBS: https://www.earthdata.nasa.gov/gibs
-- NVIDIA Streamline and DLSS, not distributed with GlobeFusion: NVIDIA licenses apply; read them before distribution
+- NVIDIA Streamline and DLSS, not distributed with Estreol Globe 3D: NVIDIA licenses apply; read them before distribution
 - Street photos: Panoramax; license and author vary by photo
 - Photos of well-known places: Wikimedia Commons; license and author vary by photo, often CC BY-SA; comply when redistributing images
 - IGN (BD ORTHO, BD TOPO, LiDAR HD): Licence Ouverte Etalab 2.0

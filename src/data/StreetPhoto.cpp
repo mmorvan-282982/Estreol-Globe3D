@@ -17,7 +17,7 @@
 namespace gf {
 namespace {
 
-constexpr double kFarReach = 160.0;   ///< Distance maximale d'un mur pour une photo ordinaire (m) : un monument se photographie de loin
+constexpr double kFarReach = 250.0;   ///< Distance maximale d'un mur pour une photo ordinaire (m) : un monument se photographie de loin
 constexpr double kPeople = 2.4;   ///< Hauteur du bas de mur ôté d'une photo ordinaire (m) : passants et voitures n'y sont pas floutés
 constexpr double kReach = 45.0;   ///< Distance maximale d'un mur utile (m) : au-delà, l'erreur d'angle domine
 constexpr double kNearest = 3.0;   ///< Distance minimale (m) : plus près, l'erreur de position domine

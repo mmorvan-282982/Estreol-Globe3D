@@ -688,12 +688,12 @@ private:
     vk::Image m_matter, m_normal, m_mirror;   ///< À la même taille : couleur propre des surfaces, orientation, reflets
     vk::Image m_light, m_haze, m_glow[3];   ///< Rebond et brume à demi-taille ; éclat, quatre fois plus petit à chaque étage
     bool m_crowded = false;   ///< Vrai si une image n'a pas trouvé de place
-    vk::Image m_history[2], m_final[2];   ///< À la taille de la fenêtre : cumul temporel, étape intermédiaire et résultat
+    vk::Image m_history[2], m_final[2], m_neuralOutput;   ///< À la taille de la fenêtre : cumul, étapes intermédiaires et sortie DLSS-NR
     int m_historyIndex = 0;   ///< Cumul le plus récent
     bool m_temporal = false;   ///< Cumul temporel actif
     bool m_lost = false;   ///< Vrai si la carte a refusé des commandes
     int m_accumulated = 0;   ///< Images cumulées depuis le dernier changement
-    bool m_historyValid = false;   ///< Vrai si le cumul précédent est utilisable
+    bool m_historyValid = false, m_neuralHistoryValid = false;   ///< Historiques du cumul temporel et de DLSS-NR
     ViewState m_view, m_previousView;   ///< Points de vue de l'image en cours et de la précédente
     vk::Image m_lut;   ///< Table de transmittance
     static constexpr int kOceanSize = 256, kOceanLevels = 9;   ///< Côté des textures de houle et leurs niveaux

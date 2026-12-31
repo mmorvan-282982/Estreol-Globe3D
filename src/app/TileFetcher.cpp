@@ -241,7 +241,7 @@ QString TileFetcher::tileUrl(const QString& pattern, const gf::TileId& id) {
  */
 QNetworkReply* TileFetcher::get(const QString& url, bool fresh) {
     QNetworkRequest request{QUrl(url)};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.17 (open source, Qt)"));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("EstreolGlobe3D/0.17 (open source, Qt)"));
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
                          m_offline ? QNetworkRequest::AlwaysCache : fresh ? QNetworkRequest::PreferNetwork : QNetworkRequest::PreferCache);
     request.setTransferTimeout(m_timeout);

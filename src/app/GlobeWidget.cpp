@@ -454,7 +454,7 @@ void GlobeWidget::paint() {
     m_renderer.render(w, h, m_camera, currentLight(), double(m_clock.elapsed()) / 1000.0, m_screen.get());
     if (m_renderer.lost()) {
         m_failed = true;
-        emit errorOccurred(tr("La carte graphique ne répond plus. Relance GlobeFusion ; si l'erreur revient, mets à jour son pilote."));
+        emit errorOccurred(tr("La carte graphique ne répond plus. Relance Estreol Globe 3D ; si l'erreur revient, mets à jour son pilote."));
         return;
     }
     m_fetcher->update(m_renderer.wanted());

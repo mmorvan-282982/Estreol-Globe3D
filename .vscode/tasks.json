@@ -13,7 +13,7 @@
       "type": "cmake",
       "command": "build",
       "preset": "debug",
-      "targets": ["GlobeFusion"],
+      "targets": ["EstreolGlobe3D"],
       "dependsOn": ["CMake: Configure Debug"],
       "dependsOrder": "sequence",
       "problemMatcher": "$msCompile"

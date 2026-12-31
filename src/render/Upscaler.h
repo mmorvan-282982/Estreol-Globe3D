@@ -4,9 +4,7 @@
  *
  * Deux étapes distinctes :
  * - la super-résolution DLSS (sl.dlss), publique : le moteur calcule moins de pixels et DLSS rend une image nette ;
- * - le rendu neuronal de DLSS 5 (sl.dlss_nr), qui retouche l'éclairage de l'image finie. Fin décembre 2026, NVIDIA ne distribue
- *   publiquement ni ce plugin, ni son en-tête, ni sa documentation. L'emplacement est prêt et reste inactif tant que Streamline ne
- *   déclare pas la fonction disponible.
+ * - le rendu neuronal Streamline (sl.dlss_nr), optionnel et activé seulement si le SDK fournit son en-tête et son plugin.
  *
  * Sans Streamline, ou sur une carte d'une autre marque, tout ici répond « indisponible » et le moteur utilise temporal.frag.
  */
@@ -43,8 +41,8 @@ void clipToClip(const ViewState& from, const ViewState& to, float out[16]);
 /** @brief Images et réglages donnés à DLSS pour une image. */
 struct UpscaleFrame {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
-    const vk::Image *color = nullptr, *depth = nullptr, *motion = nullptr;   ///< À la taille de rendu, en lecture par les shaders
-    const vk::Image* output = nullptr;   ///< À la taille de la fenêtre, en disposition GENERAL
+    const vk::Image *color = nullptr, *depth = nullptr, *motion = nullptr;   ///< Couleur d'entrée, profondeur et vecteurs de mouvement
+    const vk::Image* output = nullptr;   ///< Sortie à la taille de la fenêtre, en disposition GENERAL
     ViewState view, previous;   ///< Points de vue de cette image et de la précédente
     float jitter[2] = {0, 0};   ///< Décalage de l'image (pixels de rendu)
     bool reset = false;   ///< Vrai si l'image précédente n'a rien à voir
@@ -73,7 +71,7 @@ public:
     /** @brief Super-résolution DLSS utilisable. */
     bool hasDlss() const { return m_dlss; }
     /** @brief Rendu neuronal de DLSS 5 utilisable. */
-    bool hasNeural() const { return m_neural; }
+    bool hasNeural() const { return m_neural && !m_neuralFailed; }
     /** @brief État à montrer à l'utilisateur. */
     QString status() const { return m_status; }
     /**
@@ -101,7 +99,8 @@ public:
     void stop();
 
 private:
-    bool m_started = false, m_dlss = false, m_neural = false;
+    bool setFrameConstants(const UpscaleFrame& f);
+    bool m_started = false, m_dlss = false, m_neural = false, m_neuralFailed = false;
     QString m_status = QStringLiteral("DLSS : non compilé dans cette version");
     struct Api;
     Api* m_api = nullptr;   ///< Fonctions de Streamline

@@ -408,7 +408,7 @@ QWidget* ToolPanel::buildBackend() {
     v->addWidget(title(tr("Moteur graphique")));
     auto* mode = new QComboBox;   // même ordre que gf::Upscale
     mode->addItems({tr("Automatique"), tr("Sans cumul d'images"), tr("Pleine taille (DLAA)"), tr("Qualité (67 %)"), tr("Équilibré (58 %)"), tr("Performance (50 %)")});
-    mode->setToolTip(tr("Taille à laquelle la scène est calculée avant d'être agrandie par DLSS, ou par le cumul temporel de GlobeFusion si DLSS est absent"));
+    mode->setToolTip(tr("Taille à laquelle la scène est calculée avant d'être agrandie par DLSS, ou par le cumul temporel d'Estreol Globe 3D si DLSS est absent"));
     mode->setCurrentIndex(int(m_globe->settings().upscale));
     connect(mode, QOverload<int>::of(&QComboBox::activated), this, [this](int i) { m_globe->settings().upscale = gf::Upscale(i); m_globe->update(); });
     v->addWidget(mode);

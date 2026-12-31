@@ -40,7 +40,7 @@ void PlaceSearch::search(const QString& text) {
         m_last.start();
         QNetworkRequest request{QUrl(QStringLiteral("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&accept-language=fr&q=")
                                      + QString::fromLatin1(QUrl::toPercentEncoding(key)))};
-        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.7 (open source, Qt)"));
+        request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("EstreolGlobe3D/0.7 (open source, Qt)"));
         request.setTransferTimeout(15000);
         QNetworkReply* reply = m_net.get(request);
         connect(reply, &QNetworkReply::finished, this, [this, reply, ticket, key] {

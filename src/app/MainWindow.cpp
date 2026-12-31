@@ -51,7 +51,7 @@
  */
 MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool explicitCatalog) {
     m_defaultCatalog = catalogPath;
-    setWindowTitle(QStringLiteral("GlobeFusion %1").arg(QCoreApplication::applicationVersion()));
+    setWindowTitle(QStringLiteral("Estreol Globe 3D %1").arg(QCoreApplication::applicationVersion()));
     resize(1500, 900);
     m_globe = new GlobeWidget(this);
     setCentralWidget(m_globe);
@@ -103,7 +103,7 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
         go->addAction(QString::fromUtf8(p.name), this, [this, p] { m_globe->flyTo(p.lat, p.lon, p.range); });
 
     connect(m_globe, &GlobeWidget::statusChanged, this, [this](const QString& t) { statusBar()->showMessage(t); });
-    connect(m_globe, &GlobeWidget::initialized, this, [this](const QString& d) { setWindowTitle(QStringLiteral("GlobeFusion %1 - %2").arg(QCoreApplication::applicationVersion(), d)); });
+    connect(m_globe, &GlobeWidget::initialized, this, [this](const QString& d) { setWindowTitle(QStringLiteral("Estreol Globe 3D %1 - %2").arg(QCoreApplication::applicationVersion(), d)); });
     connect(m_globe, &GlobeWidget::errorOccurred, this, [this](const QString& m) { QMessageBox::warning(this, tr("Rendu"), m); });
     connect(m_globe, &GlobeWidget::creditsChanged, this, &MainWindow::updateCredits);
     m_data = new DataPanel(m_globe);

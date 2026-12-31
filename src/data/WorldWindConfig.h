@@ -7,7 +7,7 @@
 
 namespace gf {
 
-/** @brief Réglages de WorldWind utiles à GlobeFusion ; les autres propriétés concernent ses classes Java. */
+/** @brief Réglages de WorldWind utiles à Estreol Globe 3D ; les autres propriétés concernent ses classes Java. */
 struct WorldWindConfig {
     double latitude = 38;   ///< Latitude de départ (degrés)
     double longitude = 0;   ///< Longitude de départ (degrés)

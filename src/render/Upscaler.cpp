@@ -14,6 +14,9 @@
 #include <sl.h>
 #include <sl_consts.h>
 #include <sl_dlss.h>
+#ifdef GF_WITH_DLSS_NR
+#include <sl_dlss_nr.h>
+#endif
 #if defined(_WIN32) && __has_include(<sl_security.h>)
 #include <sl_security.h>
 #define GF_CHECK_SIGNATURE
@@ -54,14 +57,16 @@ struct Upscaler::Api {
     decltype(&slFreeResources) free = nullptr;
     decltype(&slDLSSGetOptimalSettings) optimal = nullptr;
     decltype(&slDLSSSetOptions) options = nullptr;
+#ifdef GF_WITH_DLSS_NR
+    decltype(&slDLSSNRSetOptions) neuralOptions = nullptr;
+    bool neuralPlugin = false;
+#endif
     sl::FrameToken* frame = nullptr;   ///< Jeton de l'image en cours
+    bool frameReady = false;
     sl::ViewportHandle viewport{0};
 };
 
 namespace {
-/** @brief Numéro du rendu neuronal de DLSS 5 dans Streamline 2.14 (kFeatureDLSS_NR). */
-constexpr sl::Feature kNeural = 1004;
-
 /** @brief Mode DLSS correspondant au réglage. */
 sl::DLSSMode dlssMode(Upscale m) {
     switch (m) {
@@ -88,6 +93,39 @@ sl::Resource resource(const vk::Image& i, VkImageLayout layout) {
     r.usage = uint32_t(i.usage);
     return r;
 }
+
+}
+
+bool Upscaler::setFrameConstants(const UpscaleFrame& f) {
+    const ViewState& v = f.view;
+    const float toClip[16] = {float(1 / v.tanX), 0, 0, 0, 0, float(1 / v.tanY), 0, 0, 0, 0, 0, 1, 0, 0, float(v.nearPlane), 0};
+    const float toView[16] = {float(v.tanX), 0, 0, 0, 0, float(v.tanY), 0, 0, 0, 0, 0, float(1 / v.nearPlane), 0, 0, 1, 0};
+    float before[16], after[16];
+    clipToClip(f.view, f.previous, before);
+    clipToClip(f.previous, f.view, after);
+    const auto vector = [](const Vec3d& a) { return sl::float3(float(a.x), float(a.y), float(a.z)); };
+    sl::Constants c{};
+    c.cameraViewToClip = matrix(toClip);
+    c.clipToCameraView = matrix(toView);
+    c.clipToPrevClip = matrix(before);
+    c.prevClipToClip = matrix(after);
+    c.jitterOffset = sl::float2(f.jitter[0], f.jitter[1]);
+    c.mvecScale = sl::float2(1.f / float(f.motion->width), 1.f / float(f.motion->height));
+    c.cameraPinholeOffset = sl::float2(0.f, 0.f);
+    c.cameraPos = vector(v.position);
+    c.cameraUp = vector(v.up);
+    c.cameraRight = vector(v.right);
+    c.cameraFwd = vector(v.forward);
+    c.cameraNear = float(v.nearPlane);
+    c.cameraFar = 1e9f;
+    c.cameraFOV = float(2 * qAtan(v.tanY));
+    c.cameraAspectRatio = float(v.tanX / v.tanY);
+    c.depthInverted = sl::Boolean::eTrue;
+    c.cameraMotionIncluded = sl::Boolean::eTrue;
+    c.motionVectors3D = sl::Boolean::eFalse;
+    c.motionVectorsJittered = sl::Boolean::eFalse;
+    c.reset = f.reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+    return m_api->constants(c, *m_api->frame, m_api->viewport) == sl::Result::eOk;
 }
 
 Upscaler::~Upscaler() { stop(); delete m_api; }
@@ -118,7 +156,20 @@ QString Upscaler::start(const QString& directory) {
     }
     const std::wstring plugins = directory.toStdWString();
     const wchar_t* folders[] = {plugins.c_str()};
-    const sl::Feature features[] = {sl::kFeatureDLSS, kNeural};
+#ifdef GF_WITH_DLSS_NR
+#ifdef _WIN32
+    const bool neuralPlugin = QFileInfo::exists(directory + QStringLiteral("/sl.dlss_nr.dll"));
+#else
+    const bool neuralPlugin = QFileInfo::exists(directory + QStringLiteral("/libsl.dlss_nr.so"));
+#endif
+    m_api->neuralPlugin = neuralPlugin;
+#endif
+    const sl::Feature features[] = {
+        sl::kFeatureDLSS,
+#ifdef GF_WITH_DLSS_NR
+        sl::kFeatureDLSS_NR
+#endif
+    };
     sl::Preferences p{};
     p.renderAPI = sl::RenderAPI::eVulkan;
     p.engine = sl::EngineType::eCustom;
@@ -126,12 +177,17 @@ QString Upscaler::start(const QString& directory) {
     p.pathsToPlugins = folders;
     p.numPathsToPlugins = 1;
     p.featuresToLoad = features;
-    p.numFeaturesToLoad = 2;
+    p.numFeaturesToLoad = uint32_t(sizeof(features) / sizeof(features[0]));
+#ifdef GF_WITH_DLSS_NR
+    if (!neuralPlugin) p.numFeaturesToLoad = 1;
+#endif
     p.logLevel = sl::LogLevel::eDefault;
     p.flags |= sl::PreferenceFlags::eUseFrameBasedResourceTagging;
-    // Si une version refuse le numéro du rendu neuronal, la super-résolution seule reste possible.
     sl::Result r = m_api->init(p, sl::kSDKVersion);
+#ifdef GF_WITH_DLSS_NR
+    // Streamline can be installed without the optional neural-rendering plugin.
     if (r != sl::Result::eOk) { p.numFeaturesToLoad = 1; r = m_api->init(p, sl::kSDKVersion); }
+#endif
     if (r != sl::Result::eOk) { m_status = QStringLiteral("DLSS : démarrage de Streamline refusé (code %1)").arg(int(r)); return {}; }
     m_started = true;
     return path;
@@ -147,9 +203,27 @@ void Upscaler::probe(vk::Context& context) {
              m_api->function(sl::kFeatureDLSS, "slDLSSSetOptions", options) == sl::Result::eOk;
     m_api->optimal = reinterpret_cast<decltype(m_api->optimal)>(optimal);
     m_api->options = reinterpret_cast<decltype(m_api->options)>(options);
-    m_neural = m_api->supported(kNeural, card) == sl::Result::eOk;
+#ifdef GF_WITH_DLSS_NR
+    void* neuralOptions = nullptr;
+    m_neural = m_api->neuralPlugin &&
+               m_api->supported(sl::kFeatureDLSS_NR, card) == sl::Result::eOk &&
+               m_api->function(sl::kFeatureDLSS_NR, "slDLSSNRSetOptions", neuralOptions) == sl::Result::eOk;
+    m_api->neuralOptions = reinterpret_cast<decltype(m_api->neuralOptions)>(neuralOptions);
+    if (m_neural) {
+        sl::DLSSNRConstants options{};
+        options.mode = sl::DLSSNRMode::eOn;
+        options.intensity = 1.f;
+        options.localToneStrength = 1.f;
+        options.localStructureStrength = 1.f;
+        options.globalToneStrength = 1.f;
+        options.skinStructureStrength = 1.f;
+        m_neural = m_api->neuralOptions(m_api->viewport, options) == sl::Result::eOk;
+    }
+#else
+    m_neural = false;
+#endif
     m_status = m_dlss ? QStringLiteral("DLSS actif") : QStringLiteral("DLSS indisponible sur cette carte (code %1)").arg(int(r));
-    m_status += m_neural ? QStringLiteral(" ; rendu neuronal DLSS 5 annoncé par Streamline") : QStringLiteral(" ; rendu neuronal DLSS 5 : plugin sl.dlss_nr absent ou refusé");
+    m_status += m_neural ? QStringLiteral(" ; rendu neuronal DLSS-NR disponible") : QStringLiteral(" ; rendu neuronal DLSS-NR indisponible");
 }
 
 void Upscaler::renderSize(Upscale mode, int& width, int& height) {
@@ -176,36 +250,10 @@ void Upscaler::renderSize(Upscale mode, int& width, int& height) {
  */
 bool Upscaler::evaluate(const UpscaleFrame& f) {
     if (!m_dlss) return false;
+    m_api->frameReady = false;
     if (m_api->token(m_api->frame, nullptr) != sl::Result::eOk) return false;
-    const ViewState& v = f.view;
-    const float toClip[16] = {float(1 / v.tanX), 0, 0, 0, 0, float(1 / v.tanY), 0, 0, 0, 0, 0, 1, 0, 0, float(v.nearPlane), 0};
-    const float toView[16] = {float(v.tanX), 0, 0, 0, 0, float(v.tanY), 0, 0, 0, 0, 0, float(1 / v.nearPlane), 0, 0, 1, 0};
-    float before[16], after[16];
-    clipToClip(f.view, f.previous, before);
-    clipToClip(f.previous, f.view, after);
-    const auto vector = [](const Vec3d& a) { return sl::float3(float(a.x), float(a.y), float(a.z)); };
-    sl::Constants c{};
-    c.cameraViewToClip = matrix(toClip);
-    c.clipToCameraView = matrix(toView);
-    c.clipToPrevClip = matrix(before);
-    c.prevClipToClip = matrix(after);
-    c.jitterOffset = sl::float2(f.jitter[0], f.jitter[1]);
-    c.mvecScale = sl::float2(1.f / float(f.color->width), 1.f / float(f.color->height));
-    c.cameraPinholeOffset = sl::float2(0.f, 0.f);
-    c.cameraPos = vector(v.position);
-    c.cameraUp = vector(v.up);
-    c.cameraRight = vector(v.right);
-    c.cameraFwd = vector(v.forward);
-    c.cameraNear = float(v.nearPlane);
-    c.cameraFar = 1e9f;   // plan lointain à l'infini
-    c.cameraFOV = float(2 * qAtan(v.tanY));
-    c.cameraAspectRatio = float(v.tanX / v.tanY);
-    c.depthInverted = sl::Boolean::eTrue;
-    c.cameraMotionIncluded = sl::Boolean::eTrue;
-    c.motionVectors3D = sl::Boolean::eFalse;
-    c.motionVectorsJittered = sl::Boolean::eFalse;
-    c.reset = f.reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
-    if (m_api->constants(c, *m_api->frame, m_api->viewport) != sl::Result::eOk) return false;
+    m_api->frameReady = true;
+    if (!setFrameConstants(f)) return false;
     sl::DLSSOptions o{};
     o.mode = dlssMode(f.mode);
     o.outputWidth = uint32_t(f.output->width);
@@ -226,32 +274,63 @@ bool Upscaler::evaluate(const UpscaleFrame& f) {
     return m_api->evaluate(sl::kFeatureDLSS, *m_api->frame, inputs, 1, f.cmd) == sl::Result::eOk;
 }
 
-/**
- * @details À COMPLÉTER quand NVIDIA fournira l'en-tête du plugin : ses options (intensité, masques) et les types exacts des images
- * attendues ne sont pas documentés publiquement. L'appel ci-dessous reprend la convention des autres fonctions de Streamline : image
- * d'entrée, image de sortie, profondeur et trajets, déjà déclarés par evaluate().
- */
 bool Upscaler::evaluateNeural(const UpscaleFrame& f) {
-    if (!m_neural || !m_api->frame) return false;
-    sl::Resource color = resource(*f.color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL), output = resource(*f.output, VK_IMAGE_LAYOUT_GENERAL);
+#ifdef GF_WITH_DLSS_NR
+    if (!hasNeural()) return false;
+    if (!m_api->frameReady) {
+        const sl::Result tokenResult = m_api->token(m_api->frame, nullptr);
+        if (tokenResult != sl::Result::eOk) {
+            m_neuralFailed = true;
+            m_status = QStringLiteral("DLSS-NR frame token failed (code %1)").arg(int(tokenResult));
+            return false;
+        }
+        m_api->frameReady = true;
+    }
+    if (!setFrameConstants(f)) {
+        m_api->frameReady = false;
+        m_neuralFailed = true;
+        m_status = QStringLiteral("DLSS-NR frame constants were rejected");
+        return false;
+    }
+    sl::Resource color = resource(*f.color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    sl::Resource output = resource(*f.output, VK_IMAGE_LAYOUT_GENERAL);
+    sl::Resource depth = resource(*f.depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    sl::Resource motion = resource(*f.motion, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     const sl::Extent outputArea{0, 0, uint32_t(f.output->width), uint32_t(f.output->height)};
+    const sl::Extent renderArea{0, 0, uint32_t(f.depth->width), uint32_t(f.depth->height)};
     const sl::ResourceTag tags[] = {
-        {&color, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &outputArea},
-        {&output, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &outputArea}};
-    if (m_api->tag(*m_api->frame, m_api->viewport, tags, 2, f.cmd) != sl::Result::eOk) return false;
+        {&color, sl::kBufferTypeUpliftInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &outputArea},
+        {&output, sl::kBufferTypeUpliftOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &outputArea},
+        {&depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilEvaluate, &renderArea},
+        {&motion, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &renderArea}};
+    const sl::Result tagResult = m_api->tag(*m_api->frame, m_api->viewport, tags, 4, f.cmd);
+    if (tagResult != sl::Result::eOk) {
+        m_api->frameReady = false;
+        m_neuralFailed = true;
+        m_status = QStringLiteral("DLSS-NR resource tagging failed (code %1)").arg(int(tagResult));
+        return false;
+    }
     const sl::BaseStructure* inputs[] = {&m_api->viewport};
-    const sl::Result r = m_api->evaluate(kNeural, *m_api->frame, inputs, 1, f.cmd);
+    const sl::Result r = m_api->evaluate(sl::kFeatureDLSS_NR, *m_api->frame, inputs, 1, f.cmd);
+    m_api->frameReady = false;
     if (r == sl::Result::eOk) return true;
-    m_neural = false;   // refusé une fois : ne pas insister à chaque image
-    m_status = QStringLiteral("DLSS actif ; rendu neuronal DLSS 5 refusé par Streamline (code %1)").arg(int(r));
+    m_neuralFailed = true;
+    m_status = QStringLiteral("Rendu neuronal DLSS-NR refusé par Streamline (code %1)").arg(int(r));
     return false;
+#else
+    Q_UNUSED(f);
+    return false;
+#endif
 }
 
 void Upscaler::stop() {
     if (!m_started) return;
     if (m_dlss) m_api->free(sl::kFeatureDLSS, m_api->viewport);
+#ifdef GF_WITH_DLSS_NR
+    if (m_neural) m_api->free(sl::kFeatureDLSS_NR, m_api->viewport);
+#endif
     m_api->shutdown();
-    m_started = m_dlss = m_neural = false;
+    m_started = m_dlss = m_neural = m_neuralFailed = false;
 }
 
 #else   // sans Streamline : tout est indisponible, le moteur a son propre cumul temporel
