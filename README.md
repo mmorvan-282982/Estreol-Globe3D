@@ -8,6 +8,13 @@ Globe terrestre 3D en C++17, Qt 6 et Vulkan 1.3, qui recombine relief et imageri
 
 *Capture de la vue actuelle de l’application : Paris, bâtiments 3D, végétation et couches cartographiques.*
 
+### Monuments sous les yeux
+
+| Basilique Saint-Pierre de Rome | Cité interdite de Pékin |
+| --- | --- |
+| ![Basilique Saint-Pierre rendue par Estreol Globe 3D](docs/monuments-basiliques.jpg) | ![Cité interdite de Pékin](docs/cite-interdite.jpg) |
+| Vue réelle de la place près de la basilique, puis rendu détaillé de la façade. | Vue aérienne historique de la Cité interdite depuis Coal Hill. [Photographie Wikimedia Commons](https://commons.wikimedia.org/wiki/File:The_Forbidden_City_-_View_from_Coal_Hill.jpg). |
+
 ## Compiler sous Windows
 
 Prérequis :
