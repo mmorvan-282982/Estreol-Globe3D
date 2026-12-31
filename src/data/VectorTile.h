@@ -3,6 +3,7 @@
  * @brief Bâtiments en volume, tirés de tuiles vectorielles au format Mapbox (MVT).
  */
 #pragma once
+#include "core/Facades.h"
 #include "core/Geo.h"
 #include <QByteArray>
 #include <QList>
@@ -20,9 +21,13 @@ struct BuildingSchema {
     QByteArray minHeight;   ///< Hauteur du bas du volume (m), pour les étages en surplomb
     QByteArray floors;   ///< Nombre d'étages, utilisé si la hauteur manque
     QByteArray hidden;   ///< Attribut vrai pour les emprises à ne pas dessiner en volume
+    QByteArray usage, nature;   ///< Usage et nature, en toutes lettres
+    QByteArray walls, roofs;   ///< Matériaux des murs et du toit, codes des fichiers fonciers
+    QByteArray year;   ///< Date de construction, qui commence par l'année
+    QByteArray color;   ///< Couleur des murs, « #rrvvbb »
 };
 
-/** @brief Sommet d'un bâtiment, 28 octets. */
+/** @brief Sommet d'un bâtiment, 56 octets. */
 struct BuildingVertex {
     float pos[3];   ///< Position à l'altitude 0, relative au centre de la tuile (m, ECEF)
     qint8 normal[4];   ///< Normale est, nord, verticale, sur 127
@@ -30,7 +35,12 @@ struct BuildingVertex {
     float index;   ///< Numéro du bâtiment
     quint16 place[2];   ///< Place dans la tuile, de -0,5 à 1,5 sur 65535, pour la photo aérienne
     float wall[3] = {0, 0, 0};   ///< Photo de façade : place le long du mur, hauteur relative, numéro + 1 (0 sans photo, -1 sur un toit mesuré)
+    float cell[2] = {0, 0};   ///< Place dans la façade : travée le long du mur, étage depuis le sol
+    quint8 look[4] = {0, 0, 0, 0};   ///< Famille de façade + 1 (0 sur un toit), étages, travées, options FacadeFlag
+    quint8 tint[4] = {200, 190, 170, 0};   ///< Teinte du mur ou du toit, sRGB, puis tirage propre au bâtiment
 };
+/** @brief Options d'un mur. */
+enum FacadeFlag : quint8 { BlankFacade = 1, ShopFacade = 2, DoorFacade = 4 };   ///< Sans ouverture ; vitrines au rez-de-chaussée ; porte d'entrée
 
 /** @brief Points au sol d'un bâtiment, qui donnent l'altitude de sa base. */
 struct BuildingFoot {
@@ -39,7 +49,7 @@ struct BuildingFoot {
 };
 
 /** @brief Côté d'une photo de façade redressée (pixels). */
-constexpr int kFacadeSide = 256;
+constexpr int kFacadeSide = 512;
 
 /** @brief Point d'un contour de bâtiment, dans une unité quelconque. */
 struct RingPoint { double x = 0, y = 0; };
@@ -65,6 +75,7 @@ struct BuildingOutline {
     double top = 0, bottom = 0;   ///< Hauteurs du haut et du bas (m)
     double uncertainty = 10;   ///< Écart type de la hauteur (m) : 1 si la source la donne, 2 d'après les étages, 10 si elle est inconnue
     QSharedPointer<RoofShape> roof;   ///< Toit mesuré par LiDAR, nul s'il est inconnu
+    BuildingTraits traits;   ///< Usage, matériaux et date, pour l'aspect des façades
 };
 
 /** @brief Amélioration d'un bâtiment, tirée de photos de rue. */
@@ -87,7 +98,7 @@ struct BuildingMesh {
     TileId id;   ///< Tuile d'origine
     double extent = 4096;   ///< Côté de la tuile, dans les unités des contours
     QList<BuildingOutline> outlines;   ///< Contours et hauteurs, dans le même ordre que @ref feet
-    QList<QByteArray> facades;   ///< Photos de façades redressées, RGBA, 256 × 256 pixels ; vides une fois transférées
+    QList<QByteArray> facades;   ///< Photos de façades redressées, RGBA, kFacadeSide × kFacadeSide pixels ; vides une fois transférées
 };
 
 /**

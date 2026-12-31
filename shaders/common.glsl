@@ -46,5 +46,5 @@ BLOCK(0, 0, std140) uniform Frame {
     int uColumns;                       // transformée de Fourier : 0 = lignes, 1 = colonnes
     int uShadowCount;                   // nombre de cartes d'ombre valides, 0 sans ombres
     int uAtmosphere, uStars, uContactShadows, uRoofPhoto;   // cases à cocher, 0 ou 1
-    int uFacades, uTemporal, uHistory, uPad;                // photos sur les murs ; image cumulée ; image précédente valable
+    int uFacades, uTemporal, uHistory, uWallTextures;                // photos sur les murs ; image cumulée ; image précédente valable
 };

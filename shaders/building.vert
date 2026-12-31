@@ -13,6 +13,9 @@ layout(location = 2) in float aHeight;  // au-dessus du sol du bâtiment
 layout(location = 3) in float aIndex;   // numéro du bâtiment dans la tuile
 layout(location = 4) in vec2 aPlace;    // place dans la tuile, codée de -0,5 à 1,5 car un bâtiment peut déborder
 layout(location = 5) in vec3 aWall;    // photo de façade : place le long du mur, hauteur relative, numéro + 1 (0 sans photo)
+layout(location = 6) in vec2 aCell;     // place dans la façade : travée, étage
+layout(location = 7) in uvec4 aLook;    // famille + 1 (0 sur un toit), étages, travées, options
+layout(location = 8) in vec4 aTint;     // teinte sRGB du mur ou du toit, tirage du bâtiment
 
 #include "building_draw.glsl"
 
@@ -28,6 +31,9 @@ layout(location = 4) out vec2 vPhoto;                        // place dans la ta
 layout(location = 5) flat out float vIndex;                  // « flat » : même valeur sur tout le triangle
 layout(location = 6) out vec2 vWall;       // place dans la photo de façade
 layout(location = 7) flat out float vFacade;   // numéro de la photo de façade + 1
+layout(location = 8) out vec2 vCell;
+layout(location = 9) flat out uvec4 vLook;
+layout(location = 10) flat out vec4 vTint;     // teinte en lumière linéaire
 
 void main() {
     vAltitude = max(base[int(aIndex + 0.5)], 0.0) + aHeight;
@@ -35,6 +41,9 @@ void main() {
     vIndex = aIndex;
     vWall = aWall.xy;
     vFacade = aWall.z;
+    vCell = aCell;
+    vLook = aLook;
+    vTint = vec4(mix(aTint.rgb / 12.92, pow((aTint.rgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, aTint.rgb)), aTint.a);
     vPhoto = (aPlace * 2.0 - 0.5) * uPhotoScale;
     vNormal = uEast * aNormal.x + uNorth * aNormal.y + uUp * aNormal.z;
     // Tout est relatif à la caméra : les nombres restent petits, donc précis au centimètre.

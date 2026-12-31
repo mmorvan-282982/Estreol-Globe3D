@@ -2,7 +2,9 @@
  * @file
  * @brief Implémentation de l'estimation des bâtiments d'après des photos de rue.
  *
- * Étapes, pour chaque photo : 1. contour du ciel  2. correction de l'orientation et de la position, en faisant coïncider les coins des
+ * Une photo ordinaire (StreetPhoto::rough) suit un autre chemin : placePhoto() retrouve son orientation, puis seules ses façades servent.
+ *
+ * Étapes, pour chaque photo de rue : 1. contour du ciel  2. correction de l'orientation et de la position, en faisant coïncider les coins des
  * bâtiments de la carte avec les marches de ce contour  3. pour chaque mur vu, hauteur du toit en 64 points. Les mesures de toutes les photos sont ensuite
  * fusionnées avec la hauteur de la carte, puis la meilleure photo de chaque mur est redressée.
  */
@@ -15,6 +17,8 @@
 namespace gf {
 namespace {
 
+constexpr double kFarReach = 160.0;   ///< Distance maximale d'un mur pour une photo ordinaire (m) : un monument se photographie de loin
+constexpr double kPeople = 2.4;   ///< Hauteur du bas de mur ôté d'une photo ordinaire (m) : passants et voitures n'y sont pas floutés
 constexpr double kReach = 45.0;   ///< Distance maximale d'un mur utile (m) : au-delà, l'erreur d'angle domine
 constexpr double kNearest = 3.0;   ///< Distance minimale (m) : plus près, l'erreur de position domine
 constexpr double kHide = 70.0;   ///< Distance des bâtiments pris en compte pour les masquages (m)
@@ -193,6 +197,102 @@ double alignPhoto(StreetPhoto& photo, const QList<int>& sky, const QList<Wall>& 
     return best / qMax(rival, 0.2);
 }
 
+/**
+ * @brief Retrouve l'azimut et l'inclinaison d'une photo ordinaire.
+ *
+ * @details La ligne des toits prévue par la carte, avec ses hauteurs, est comparée à celle de la photo pour chaque inclinaison et chaque azimut possibles, autour
+ * de quelques positions. L'écart moyen est borné par colonne : un arbre ou une grue n'écarte pas une bonne solution. Elle n'est retenue que si elle est précise,
+ * et nettement meilleure que toute solution d'un autre azimut.
+ *
+ * @return vrai si l'orientation est sûre
+ */
+bool placePhoto(StreetPhoto& photo, const QList<int>& sky, const QList<Wall>& walls) {
+    constexpr int kSteps = 1440, kColumns = 120;   // quart de degré
+    constexpr double kStep = 2 * kPi / kSteps, kWorst = 4 * kDeg;
+    QList<int> columns;
+    for (int i = 0; i < kColumns; ++i) { const int c = int((i + 0.5) / kColumns * photo.width); if (sky[c] > 0) columns.append(c); }
+    if (columns.size() < kColumns * 2 / 5) return false;
+    const double azimuth = photo.azimuth, e0 = photo.east, n0 = photo.north, reach = qBound(2.0, photo.accuracy, 12.0);
+    const int turn = qMax(8, int(photo.headingError / kStep));
+    double best = 1e9, bestE = 0, bestN = 0, bestPitch = 0, spread = 0;
+    int bestTurn = 0;
+    QList<double> byTurn(2 * turn + 1, 1e9);
+    QList<double> roof(kSteps);
+    for (int k = 0; k < 9; ++k) {
+        const double e = e0 + (k % 3 - 1) * reach * 0.6, n = n0 + (k / 3 - 1) * reach * 0.6;
+        double low = 1e9, high = 0;
+        for (int i = 0; i < kSteps; ++i) {
+            const double a = (i + 0.5) * kStep, dx = qSin(a), dy = qCos(a);
+            double top = 0;
+            for (const Wall& w : walls) {
+                const double t = crossing(e, n, dx, dy, w);
+                if (t > 1) top = qMax(top, qAtan2(w.top - photo.cameraHeight, t));
+            }
+            roof[i] = top;
+        }
+        for (double pitch = -12 * kDeg; pitch <= 40 * kDeg; pitch += 1 * kDeg) {
+            QList<double> heading, elevation;
+            photo.pitch = pitch;
+            photo.azimuth = azimuth;
+            for (int c : std::as_const(columns)) {
+                double h = 0, v = 0;
+                photo.look(c + 0.5, sky[c], h, v);
+                heading.append(h);
+                elevation.append(v);
+            }
+            for (int s = -turn; s <= turn; ++s) {
+                double sum = 0.0004 * qAbs(s) * kDeg;
+                low = 1e9; high = -1e9;
+                for (qsizetype i = 0; i < heading.size(); ++i) {
+                    const int at = ((int(std::floor((heading[i] + s * kStep) / kStep)) % kSteps) + kSteps) % kSteps;
+                    low = qMin(low, roof[at]);
+                    high = qMax(high, roof[at]);
+                    sum += qMin(qFabs(roof[at] - elevation[i]), kWorst);
+                }
+                const double score = sum / double(heading.size());
+                byTurn[s + turn] = qMin(byTurn[s + turn], score);
+                if (score < best) { best = score; bestTurn = s; bestE = e; bestN = n; bestPitch = pitch; spread = high - low; }
+            }
+        }
+    }
+    double rival = 1e9;
+    for (int s = -turn; s <= turn; ++s)
+        if (qAbs(s - bestTurn) > 5 * kDeg / kStep) rival = qMin(rival, byTurn[s + turn]);
+    photo.azimuth = azimuth + bestTurn * kStep;
+    photo.pitch = bestPitch;
+    photo.east = bestE;
+    photo.north = bestN;
+    return best < 1.0 * kDeg && spread > 4 * kDeg && best * 1.35 < rival && qAbs(bestTurn) < turn;
+}
+
+/**
+ * @brief Lisse une façade sans effacer ses arêtes.
+ *
+ * @details Chaque pixel devient la moyenne de ses voisins qui lui ressemblent : le bruit et les carrés du JPEG disparaissent, le bord des fenêtres reste net.
+ */
+void smoothFacade(QList<double>& light, const QByteArray& seen) {
+    constexpr int n = kFacadeSide;
+    const QList<double> in = light;
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            const qsizetype i = qsizetype(y) * n + x;
+            if (!seen[i * 4 + 3]) continue;
+            double sum[3] = {}, total = 0;
+            const double key = in[i * 3] + in[i * 3 + 1] + in[i * 3 + 2], range = 0.05 + 0.10 * key;
+            for (int v = qMax(0, y - 2); v <= qMin(n - 1, y + 2); ++v)
+                for (int u = qMax(0, x - 2); u <= qMin(n - 1, x + 2); ++u) {
+                    const qsizetype j = qsizetype(v) * n + u;
+                    if (!seen[j * 4 + 3]) continue;
+                    double away = 0;
+                    for (int k = 0; k < 3; ++k) away += qFabs(in[j * 3 + k] - in[i * 3 + k]);
+                    const double w = qExp(-((u - x) * (u - x) + (v - y) * (v - y)) / 4.0 - away * away / (range * range));
+                    for (int k = 0; k < 3; ++k) sum[k] += in[j * 3 + k] * w;
+                    total += w;
+                }
+            for (int k = 0; k < 3; ++k) light[i * 3 + k] = sum[k] / total;
+        }
+}
+
 } // namespace
 
 /**
@@ -284,7 +384,7 @@ QList<int> skyline(const StreetPhoto& photo) {
 StreetResult analyseStreet(const BuildingMesh& mesh, QList<StreetPhoto> photos, int maxFacades) {
     StreetResult result;
     const QList<Wall> walls = outerWalls(mesh);
-    QList<Measure> measures;
+    QList<Measure> measures, views;   // murs mesurés ; murs seulement vus par une photo ordinaire
     QList<QList<int>> skies;
     QList<double> trusted;   // netteté de l'accord avec la carte, 0 si l'orientation est douteuse
 
@@ -297,12 +397,33 @@ StreetResult analyseStreet(const BuildingMesh& mesh, QList<StreetPhoto> photos, 
         QList<int> number;
         for (int i = 0; i < int(walls.size()); ++i) {
             const Wall& w = walls[i];
-            const double reach = kHide + w.length();
+            const double reach = (photo.rough ? kFarReach + 60 : kHide) + w.length();
             if (qAbs(w.ax - photo.east) < reach && qAbs(w.ay - photo.north) < reach) { close.append(w); number.append(i); }
         }
         if (close.isEmpty()) continue;
         const QList<int> sky = skyline(photo);
         skies[k] = sky;
+        if (photo.rough) {
+            if (!placePhoto(photo, sky, close)) continue;
+            trusted[k] = 1.6;
+            for (int i = 0; i < int(close.size()); ++i) {
+                const Wall& w = close[i];
+                const double toE = photo.east - (w.ax + w.bx) / 2, toN = photo.north - (w.ay + w.by) / 2, d = qHypot(toE, toN);
+                if (d > kFarReach || d < kNearest || (toE * w.nx + toN * w.ny) / d < 0.3 || w.length() < 2.5) continue;
+                int clear = 0;
+                for (int s = 0; s < kSamples; ++s) {
+                    const double u = (s + 0.5) / kSamples, de = w.ax + (w.bx - w.ax) * u - photo.east, dn = w.ay + (w.by - w.ay) * u - photo.north, far_ = qHypot(de, dn);
+                    bool blocked = false;
+                    for (int j = 0; j < int(close.size()) && !blocked; ++j) {
+                        const double t = j == i ? -1 : crossing(photo.east, photo.north, de / far_, dn / far_, close[j]);
+                        blocked = t > 0 && t < far_ - 0.3;
+                    }
+                    clear += !blocked;
+                }
+                if (clear > kSamples * 0.85) views.append({number[i], k, w.top, 9, 0, double(clear) / kSamples});
+            }
+            continue;
+        }
         trusted[k] = alignPhoto(photo, sky, close);
 
         for (int i = 0; i < int(close.size()); ++i) {
@@ -439,6 +560,7 @@ StreetResult analyseStreet(const BuildingMesh& mesh, QList<StreetPhoto> photos, 
     struct Choice { int wall, photo; double score; };
     QList<Choice> choices;
     QHash<int, int> bestOf;
+    measures.append(views);   // la fusion des hauteurs est terminée : ces murs ne comptent plus que pour leur photo
     for (const Measure& m : std::as_const(measures)) {
         const Wall& w = walls[m.wall];
         const StreetPhoto& p = photos[m.photo];
@@ -462,20 +584,36 @@ StreetResult analyseStreet(const BuildingMesh& mesh, QList<StreetPhoto> photos, 
         QList<double> light(qsizetype(kFacadeSide) * kFacadeSide * 3, 0.0);
         double sum = 0;
         int filled = 0;
+        double left = 0, right = 0, high = 0, base = 0, unused = 0;
+        p.project(w.ax, w.ay, full / 2, left, unused);
+        p.project(w.bx, w.by, full / 2, right, unused);
+        p.project((w.ax + w.bx) / 2, (w.ay + w.by) / 2, full, unused, high);
+        p.project((w.ax + w.bx) / 2, (w.ay + w.by) / 2, 0, unused, base);
+        const int over = qBound(2, int(std::ceil(qMax(qFabs(right - left), qFabs(base - high)) / kFacadeSide)), 4);
         for (int row = 0; row < kFacadeSide; ++row)
             for (int col = 0; col < kFacadeSide; ++col) {
                 const double u = (col + 0.5) / kFacadeSide, h = full * (1 - (row + 0.5) / kFacadeSide);
+                if (p.rough && h < kPeople) continue;
                 double x = 0, y = 0, rgb[3];
                 if (!p.project(w.ax + (w.bx - w.ax) * u, w.ay + (w.by - w.ay) * u, h, x, y) || x < 0 || x >= p.width || y < 0 || y >= p.height) continue;
                 const int edge = skies[c.photo][int(x)];
                 if (edge > 0 && y < edge) continue;   // ciel : le mur est plus bas que prévu ici
-                sample(p, x, y, rgb);
                 const qsizetype at = qsizetype(row) * kFacadeSide + col;
-                for (int k = 0; k < 3; ++k) { light[at * 3 + k] = qPow(rgb[k] / 255, 2.2); sum += light[at * 3 + k]; }
+                // Suréchantillonnage : assez de points pour lire tous les pixels de la photo que couvre celui-ci, en moyenne de lumière et non de codes.
+                for (int b = 0; b < over; ++b)
+                    for (int a = 0; a < over; ++a) {
+                        const double su = (col + (a + 0.5) / over) / kFacadeSide, sh = full * (1 - (row + (b + 0.5) / over) / kFacadeSide);
+                        double px = x, py = y;
+                        p.project(w.ax + (w.bx - w.ax) * su, w.ay + (w.by - w.ay) * su, sh, px, py);
+                        sample(p, qBound(0.0, px, p.width - 1.0), qBound(0.0, py, p.height - 1.0), rgb);
+                        for (int k = 0; k < 3; ++k) light[at * 3 + k] += qPow(rgb[k] / 255, 2.2) / (over * over);
+                    }
+                for (int k = 0; k < 3; ++k) sum += light[at * 3 + k];
                 out[at * 4 + 3] = char(-1);
                 ++filled;
             }
-        if (filled < kFacadeSide * kFacadeSide * 6 / 10) continue;
+        if (filled < kFacadeSide * kFacadeSide * (p.rough ? 5 : 6) / 10) continue;
+        smoothFacade(light, out);
         // Clarté ramenée à celle d'un mur courant : la photo contient déjà la lumière du jour où elle a été prise.
         const double gain = 0.36 / qMax(0.02, sum / filled / 3);
         for (qsizetype i = 0; i < light.size() / 3; ++i)

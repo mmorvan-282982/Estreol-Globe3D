@@ -5,6 +5,7 @@
 #include "VectorTile.h"
 #include "Mvt.h"
 #include <QHash>
+#include <QSet>
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -50,6 +51,27 @@ double number(Pbf v) {
     return qIsFinite(out) ? out : 0;
 }
 
+/** @brief Lit une valeur d'attribut sous forme de texte ; vide si ce n'en est pas un. */
+QByteArray text(Pbf v) {
+    QByteArray out;
+    while (v.next()) {
+        if (v.field == 1 && v.wire == 2) {
+            const Pbf t = v.bytes();
+            out = QByteArray(reinterpret_cast<const char*>(t.p), t.end - t.p);
+        } else v.skip();
+    }
+    return out;
+}
+
+/** @brief Lit une couleur « #rrvvbb » ; sans effet sur un autre texte. */
+void readColor(const QByteArray& t, quint8 out[3]) {
+    if (t.size() != 7 || t.at(0) != '#') return;
+    char* end = nullptr;
+    const long v = std::strtol(t.constData() + 1, &end, 16);
+    if (end != t.constData() + 7) return;
+    for (int k = 0; k < 3; ++k) out[k] = quint8(qMax(1l, v >> (16 - 8 * k) & 255));
+}
+
 /**
  * @brief Double de l'aire signée d'un contour.
  *
@@ -87,6 +109,41 @@ struct Builder {
     double extent;   ///< Côté de la tuile, dans ses unités
     BuildingMesh& out;   ///< Résultat
     QList<Cell>& cells;   ///< Sommets, une liste par cellule
+    QSet<quint64> single = {}, shared = {};   ///< Côtés vus une fois, puis côtés communs à deux bâtiments
+
+    /** @brief Clé d'un côté, la même dans les deux sens de parcours. */
+    static quint64 sideKey(const RingPoint& a, const RingPoint& b) {
+        const auto pack = [](const RingPoint& p) { return quint64(quint32(qRound(p.x) + 32768) & 0xffffu) << 16 | (quint32(qRound(p.y) + 32768) & 0xffffu); };
+        const quint64 p = pack(a), q = pack(b);
+        return qMin(p, q) << 32 | qMax(p, q);
+    }
+    /** @brief Note les côtés d'un bâtiment. Un mur commun à deux bâtiments est mitoyen : la part qui dépasse n'a pas de fenêtre. */
+    void noteSides(const BuildingOutline& o) {
+        for (const QList<RingPoint>& r : o.rings)
+            for (qsizetype i = 0, j = r.size() - 1; i < r.size(); j = i++) {
+                const quint64 key = sideKey(r[j], r[i]);
+                (single.contains(key) ? shared : single).insert(key);
+            }
+    }
+    /** @brief Façade d'un mur : ce que ses sommets ont en commun. */
+    struct Skin {
+        quint8 look[4], tint[4];
+        double bays, storey;   ///< Travées sur la longueur ; hauteur d'un étage (m)
+        void dress(BuildingVertex& v, double t) const {
+            v.cell[0] = float(t * bays);
+            v.cell[1] = float(double(v.height) / storey);
+            std::copy(look, look + 4, v.look);
+            std::copy(tint, tint + 4, v.tint);
+        }
+    };
+    /** @brief Travées et options d'un mur. */
+    Skin skinOf(const FacadeLook& f, const RingPoint& a, const RingPoint& b, double unit, double top, bool main, quint8 seed) const {
+        const double length = qHypot(b.x - a.x, b.y - a.y) * unit, bay = double(facadeModel(f.style).bay);
+        const int bays = qBound(1, qRound(length / bay), 250);
+        const bool blank = length < 0.62 * bay || shared.contains(sideKey(a, b));
+        const int flags = (blank ? BlankFacade : 0) | (f.shops && length > 4 ? ShopFacade : 0) | (main ? DoorFacade : 0);
+        return Skin{{quint8(int(f.style) + 1), quint8(f.storeys), quint8(bays), quint8(flags)}, {f.wall[0], f.wall[1], f.wall[2], seed}, blank ? length / bay : double(bays), top / f.storeys};
+    }
 
     /**
      * @brief Construit un toit à deux pans.
@@ -98,11 +155,13 @@ struct Builder {
      * @param ring contour
      * @param corners indices des quatre coins
      * @param fix hauteur des murs, du faîte, et mur en pignon
+     * @param look aspect du bâtiment
+     * @param seed tirage propre au bâtiment
      * @param vertex fabrique de sommets
      * @return faux si le toit doit rester plat
      */
     template <class Make>
-    bool gabled(Cell& cell, const QList<RingPoint>& ring, const QList<int>& corners, const BuildingFix& fix, const Make& vertex) const {
+    bool gabled(Cell& cell, const QList<RingPoint>& ring, const QList<int>& corners, const BuildingFix& fix, const FacadeLook& look, quint8 seed, const Make& vertex) const {
         const int from = int((fix.gable + ring.size() - 1) % ring.size());   // le mur k va du point k - 1 au point k
         int first = -1;
         for (int k = 0; k < 4; ++k)
@@ -124,6 +183,8 @@ struct Builder {
         const auto end = [&](const RingPoint& a, const RingPoint& b, const RingPoint& t, int wall) {
             const double dx = b.x - a.x, dy = b.y - a.y, l = qHypot(dx, dy);
             BuildingVertex v[3] = {vertex(a, dy / l, dx / l, 0, fix.top), vertex(b, dy / l, dx / l, 0, fix.top), vertex(t, dy / l, dx / l, 0, high)};
+            const Skin skin = skinOf(look, a, b, unit, fix.top, false, seed);
+            for (int k = 0; k < 3; ++k) skin.dress(v[k], k == 2 ? 0.5 : double(k));
             for (const BuildingFix::Photo& p : fix.photos)
                 for (int k = 0; k < 3 && p.wall == wall; ++k) { v[k].wall[0] = k == 2 ? 0.5f : float(k); v[k].wall[1] = v[k].height / float(high); v[k].wall[2] = float(p.image + 1); }
             for (const BuildingVertex& q : v) cell.append(q);
@@ -140,7 +201,8 @@ struct Builder {
      * du sol à la hauteur estimée avec elle.
      */
     template <class Make>
-    void measured(Cell& cell, const BuildingOutline& shape, const BuildingFix* fix, double base, const Make& vertex) const {
+    void measured(Cell& cell, const BuildingOutline& shape, const BuildingFix* fix, double base, const FacadeLook& look, quint8 seed, int main, const Make& vertex) const {
+        const double unit = metersPerPixel(id.z, tileLat(id.y + 0.5, id.z), 1) / extent;
         for (const RoofFace& f : shape.roof->faces) {
             const auto point = [&](qsizetype k) {
                 const bool curved = f.smooth.size() == f.points.size();
@@ -160,9 +222,11 @@ struct Builder {
                 const BuildingFix::Photo* photo = nullptr;
                 if (fix) for (const BuildingFix::Photo& p : fix->photos) if (p.wall == wall) photo = &p;
                 const double full = fix ? qMax(1.0, fix->top + (wall == fix->gable ? fix->ridge : 0.0)) : 1;
+                const Skin skin = skinOf(look, r[j], r[i], unit, fix ? fix->top : shape.top, wall == main, seed);
                 for (const RoofShape::Span& s : shape.roof->walls[wall]) {
                     const auto point = [&](double t, double h) {
                         BuildingVertex v = vertex({r[j].x + dx * t, r[j].y + dy * t}, dy / l, dx / l, 0, h);
+                        skin.dress(v, t);
                         if (photo) { v.wall[0] = float(t); v.wall[1] = float(h / full); v.wall[2] = float(photo->image + 1); }
                         return v;
                     };
@@ -204,18 +268,33 @@ struct Builder {
         out.feet.append(foot);
         out.outlines.append(shape);
 
+        // Aspect : attributs, lieu, emprise et hauteur. La couleur d'une façade photographiée est étendue aux murs que personne n'a vus.
+        const double unit = metersPerPixel(id.z, tileLat(id.y + 0.5, id.z), 1) / extent;
+        const quint32 draw = quint32(qRound(outer[0].x)) * 73856093u ^ quint32(qRound(outer[0].y)) * 19349663u ^ (quint32(id.x) * 83492791u + quint32(id.y));
+        const quint8 seed = quint8((draw * 2654435761u) >> 24);
+        FacadeLook look = chooseFacade(shape.traits, foot.lat[0], foot.lon[0], qAbs(area2(outer)) / 2 * unit * unit, top - (bottom > 0 ? bottom : 0), draw);
+        if (bottom > 0) look.storeys = qBound(1, qRound(top / double(facadeModel(look.style).storey)), 250);   // les étages se comptent depuis le sol
+        if (fix && !fix->photos.isEmpty()) averageColor(fix->photos, look.wall);
+        int main = -1;   // porte d'entrée : sur le plus long mur libre
+        double longest = 0;
+        for (qsizetype i = 0, j = outer.size() - 1; i < outer.size(); j = i++) {
+            const double l = qHypot(outer[i].x - outer[j].x, outer[i].y - outer[j].y);
+            if (l > longest && !shared.contains(sideKey(outer[j], outer[i]))) { longest = l; main = int(i); }
+        }
+        if (bottom > 0) main = -1;
+
         const auto place = [&](double v) { return quint16(qRound(qBound(0.0, (v / extent + 0.5) / 2, 1.0) * 65535)); };
         const auto vertex = [&](const RingPoint& p, double east, double north, double up, double height) {
             double lat = 0, lon = 0;
             geo(p, lat, lon);
             const Vec3d q = toEcef({lat, lon, 0}) - out.center;
             return BuildingVertex{{float(q.x), float(q.y), float(q.z)},
-                                  {qint8(qRound(east * 127)), qint8(qRound(north * 127)), qint8(qRound(up * 127)), 0}, float(height), index, {place(p.x), place(p.y)}, {0, 0, 0}};
+                                  {qint8(qRound(east * 127)), qint8(qRound(north * 127)), qint8(qRound(up * 127)), 0}, float(height), index, {place(p.x), place(p.y)}, {0, 0, 0}, {0, 0}, {0, 0, 0, 0}, {look.roof[0], look.roof[1], look.roof[2], seed}};
         };
         const double base = bottom > 0 ? bottom : -kFoundation;
-        if (shape.roof) { measured(cell, shape, fix, base, vertex); return; }
+        if (shape.roof) { measured(cell, shape, fix, base, look, seed, main, vertex); return; }
         const QList<int> corners = fix && fix->gable >= 0 && rings.size() == 1 ? ringCorners(outer) : QList<int>();
-        const bool pitched = corners.size() == 4 && gabled(cell, outer, corners, *fix, vertex);
+        const bool pitched = corners.size() == 4 && gabled(cell, outer, corners, *fix, look, seed, vertex);
         if (!pitched)
             for (const RingPoint& p : triangulate(rings)) cell.append(vertex(p, 0, 0, 1, top));
         int wall = -1;
@@ -227,6 +306,8 @@ struct Builder {
                 BuildingVertex a = vertex(r[j], dy / l, dx / l, 0, base), b = vertex(r[i], dy / l, dx / l, 0, base);
                 BuildingVertex c = a, d = b;
                 c.height = d.height = float(top);
+                const Skin skin = skinOf(look, r[j], r[i], unit, top, wall == main, seed);
+                skin.dress(a, 0); skin.dress(b, 1); skin.dress(c, 0); skin.dress(d, 1);
                 if (fix)
                     for (const BuildingFix::Photo& p : fix->photos) {
                         if (p.wall != wall) continue;
@@ -239,6 +320,20 @@ struct Builder {
             }
     }
 
+    /** @brief Couleur médiane des photos d'un bâtiment : elle ignore fenêtres sombres et reflets. */
+    void averageColor(const QList<BuildingFix::Photo>& photos, quint8 wall[3]) const {
+        QList<int> v[3];
+        for (const BuildingFix::Photo& p : photos) {
+            const QByteArray image = out.facades.value(p.image);
+            for (qsizetype i = 0; i + 3 < image.size(); i += 4 * 61) {
+                const uchar* c = reinterpret_cast<const uchar*>(image.constData()) + i;
+                if (c[3] > 200 && c[0] + c[1] + c[2] > 240) for (int k = 0; k < 3; ++k) v[k].append(c[k]);
+            }
+        }
+        if (v[0].size() < 50) return;
+        for (int k = 0; k < 3; ++k) { std::nth_element(v[k].begin(), v[k].begin() + v[k].size() / 2, v[k].end()); wall[k] = quint8(v[k][v[k].size() / 2]); }
+    }
+
     /**
      * @brief Ajoute un élément, qui peut réunir plusieurs polygones.
      *
@@ -249,8 +344,10 @@ struct Builder {
      * @param top hauteur du toit (m)
      * @param bottom hauteur du bas (m)
      * @param uncertainty écart type de la hauteur (m)
+     * @param traits usage, matériaux et date
+     * @param[in,out] list bâtiments à construire ; ils ne le sont qu'une fois tous les côtés connus
      */
-    void feature(QList<QList<RingPoint>>& rings, double top, double bottom, double uncertainty) {
+    void feature(QList<QList<RingPoint>>& rings, double top, double bottom, double uncertainty, const BuildingTraits& traits, QList<BuildingOutline>& list) {
         QList<QList<RingPoint>> polygon;
         const bool flip = !rings.isEmpty() && area2(rings.first()) < 0;
         for (QList<RingPoint>& r : rings) {
@@ -258,12 +355,12 @@ struct Builder {
             const double a = area2(r);
             if (qFabs(a) < 2) continue;   // plus petit qu'une unité de la tuile
             if (a > 0) {
-                if (!polygon.isEmpty()) add(BuildingOutline{polygon, top, bottom, uncertainty, {}}, nullptr);
+                if (!polygon.isEmpty()) list.append(BuildingOutline{polygon, top, bottom, uncertainty, {}, traits});
                 polygon = {};
             } else if (polygon.isEmpty()) continue;
             polygon.append(r);
         }
-        if (!polygon.isEmpty()) add(BuildingOutline{polygon, top, bottom, uncertainty, {}}, nullptr);
+        if (!polygon.isEmpty()) list.append(BuildingOutline{polygon, top, bottom, uncertainty, {}, traits});
     }
 };
 
@@ -281,15 +378,17 @@ struct Builder {
  * @return faux si la couche est illisible
  */
 bool readLayer(const Pbf& layer, const TileId& id, const BuildingSchema& schema, BuildingMesh& out, QList<Cell>& cells) {
-    enum Role { None, Height, MinHeight, Floors, Hidden };
+    enum Role { None, Height, MinHeight, Floors, Hidden, Year, Usage, Nature, Walls, Roofs, Shade, kRoles };
     QList<int> roles;
     QList<double> values;
+    QList<QByteArray> texts;
     double extent = 4096;
     for (Pbf l = layer; l.next();) {
         if (l.field == 3 && l.wire == 2) {
             const Pbf k = l.bytes();
-            roles.append(k.is(schema.height) ? Height : k.is(schema.minHeight) ? MinHeight : k.is(schema.floors) ? Floors : k.is(schema.hidden) ? Hidden : None);
-        } else if (l.field == 4 && l.wire == 2) values.append(number(l.bytes()));
+            roles.append(k.is(schema.height) ? Height : k.is(schema.minHeight) ? MinHeight : k.is(schema.floors) ? Floors : k.is(schema.hidden) ? Hidden : k.is(schema.year) ? Year : k.is(schema.usage) ? Usage
+                         : k.is(schema.nature) ? Nature : k.is(schema.walls) ? Walls : k.is(schema.roofs) ? Roofs : k.is(schema.color) ? Shade : None);
+        } else if (l.field == 4 && l.wire == 2) { const Pbf v = l.bytes(); values.append(number(v)); texts.append(text(v)); }
         else if (l.field == 5 && l.wire == 0) extent = double(l.varint());
         else l.skip();
         if (l.bad) return false;
@@ -297,16 +396,18 @@ bool readLayer(const Pbf& layer, const TileId& id, const BuildingSchema& schema,
     if (!(extent >= 1 && extent <= 1e6)) return false;
     out.extent = extent;
     Builder builder{id, extent, out, cells};
+    QList<BuildingOutline> list;
     for (Pbf l = layer; l.next();) {
         if (l.field != 2 || l.wire != 2) { l.skip(); continue; }
-        double found[5] = {};
+        double found[kRoles] = {};
+        QByteArray words[kRoles];
         int kind = 0;
         QList<QList<RingPoint>> rings;
         for (Pbf f = l.bytes(); f.next();) {
             if (f.field == 2 && f.wire == 2) {
                 for (Pbf t = f.bytes(); !t.bad && t.p < t.end;) {
                     const quint64 k = t.varint(), v = t.varint();
-                    if (!t.bad && k < quint64(roles.size()) && v < quint64(values.size())) found[roles[qsizetype(k)]] = values[qsizetype(v)];
+                    if (!t.bad && k < quint64(roles.size()) && v < quint64(values.size())) { const int role = roles[qsizetype(k)]; found[role] = values[qsizetype(v)]; words[role] = texts[qsizetype(v)]; }
                 }
             } else if (f.field == 3 && f.wire == 0) kind = int(f.varint());
             else if (f.field == 4 && f.wire == 2) { if (!readRings(f.bytes(), rings)) rings = {}; }
@@ -315,8 +416,17 @@ bool readLayer(const Pbf& layer, const TileId& id, const BuildingSchema& schema,
         if (kind != 3 || found[Hidden] != 0) continue;
         const double height = found[Height] > 0 ? found[Height] : found[Floors] > 0 ? found[Floors] * kFloorHeight : kDefaultHeight;
         const double top = qBound(1.0, height, 1000.0);
-        builder.feature(rings, top, qBound(0.0, found[MinHeight], top - 0.5), found[Height] > 0 ? 1.0 : found[Floors] > 0 ? 2.0 : 10.0);
+        BuildingTraits traits;
+        traits.use = buildingUse(words[Usage], words[Nature]);
+        traits.wall = wallMaterial(words[Walls]);
+        traits.roof = roofMaterial(words[Roofs]);
+        traits.year = qint16(found[Year] >= 1000 && found[Year] <= 2100 ? found[Year] : 0);
+        traits.floors = qint16(qBound(0.0, found[Floors], 200.0));
+        readColor(words[Shade], traits.color);
+        builder.feature(rings, top, qBound(0.0, found[MinHeight], top - 0.5), found[Height] > 0 ? 1.0 : found[Floors] > 0 ? 2.0 : 10.0, traits, list);
     }
+    for (const BuildingOutline& o : std::as_const(list)) builder.noteSides(o);
+    for (const BuildingOutline& o : std::as_const(list)) builder.add(o, nullptr);
     return true;
 }
 
@@ -484,6 +594,7 @@ void rebuildBuildings(const BuildingMesh& in, const QList<BuildingFix>& fixes, c
     const int side = 1 << (kBuildingCell - in.id.z);
     QList<Cell> cells(qsizetype(side) * side);
     Builder builder{in.id, in.extent, out, cells};
+    for (const BuildingOutline& o : in.outlines) builder.noteSides(o);
     for (int i = 0; i < int(in.outlines.size()); ++i) builder.add(in.outlines[i], known.contains(i) ? &fixes[known.value(i)] : nullptr);
     out.first.append(0);
     for (const Cell& c : std::as_const(cells)) {

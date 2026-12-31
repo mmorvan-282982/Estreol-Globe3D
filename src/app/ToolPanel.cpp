@@ -285,12 +285,17 @@ QWidget* ToolPanel::buildQuality() {
     f->addRow(check(tr("Lissage des contours"), tr("Supprime l'effet d'escalier sur les toits, les murs et les crêtes"), s.smoothEdges));
     f->addRow(check(tr("Ombres de contact"), tr("Assombrit le pied des murs, les cours et les rues étroites, en vue proche"), s.contactShadows));
     f->addRow(check(tr("Photo aérienne sur les toits"), tr("Remplace la teinte arbitraire des toits par la photo affichée au sol, si elle est assez détaillée"), s.roofPhotos));
-    auto* facades = new QCheckBox(tr("Photos de rue sur les bâtiments"));
+    auto* facades = new QCheckBox(tr("Vraies photos sur les façades"));
     facades->setChecked(s.facadePhotos);
-    facades->setToolTip(tr("De près, cherche des photos libres sur Panoramax pour habiller les façades et corriger hauteurs et toits. Les coordonnées de la zone "
+    facades->setToolTip(tr("De près, cherche des photos libres sur Panoramax et Wikimedia Commons pour habiller les façades et corriger hauteurs et toits. Les coordonnées de la zone "
                            "affichée sont envoyées au service."));
     connect(facades, &QCheckBox::toggled, this, [this](bool on) { m_globe->setStreetPhotos(on); });
     f->addRow(facades);
+    auto* walls = new QCheckBox(tr("Façades en relief selon le bâtiment et le lieu"));
+    walls->setChecked(s.wallTextures);
+    walls->setToolTip(tr("Matériau, fenêtres et teinte choisis d'après l'usage, la date, les matériaux et la région. C'est un aspect plausible, pas un relevé."));
+    connect(walls, &QCheckBox::toggled, this, [this](bool on) { m_globe->settings().wallTextures = on; m_globe->update(); });
+    f->addRow(walls);
     auto* sharpen = check(tr("Netteté"), tr("Renforce le détail déjà présent dans l'image, sans en inventer"), s.sharpen);
     auto* amount = realSlider(0, 1, double(s.sharpness), [this](float v) { m_globe->settings().sharpness = v; m_globe->update(); });
     amount->setEnabled(s.sharpen);

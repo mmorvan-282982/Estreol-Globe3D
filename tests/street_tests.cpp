@@ -128,11 +128,11 @@ int main(int argc, char** argv) {
             for (const BuildingFix::Photo& p : f.photos) {   // la bande rouge est à gauche du mur, dans le sens du contour
                 const QByteArray& img = r.facades[p.image];
                 double left = 0, right = 0;
-                for (int row = 128; row < 224; ++row)
+                for (int row = kFacadeSide / 2; row < kFacadeSide * 7 / 8; ++row)
                     for (int c : {0, 1, 2}) {
                         const auto red = [&](int col) { const uchar* q = reinterpret_cast<const uchar*>(img.constData()) + (row * kFacadeSide + col) * 4; return double(q[0]) - q[1]; };
-                        left += red(8 + c);
-                        right += red(kFacadeSide - 9 - c);
+                        left += red(kFacadeSide / 32 + c);
+                        right += red(kFacadeSide - kFacadeSide / 32 - 1 - c);
                     }
                 ++texture;
                 shifted += left < right;
@@ -158,6 +158,45 @@ int main(int argc, char** argv) {
     for (int b : {2, 4}) CHECK(found[b] == 0 || error[b] / found[b] < 1.0);   // une hauteur déjà mesurée n'est pas dégradée
     CHECK(gables >= kRuns * 2 / 3 && wrongGables <= 1);
     CHECK(texture > 0 && shifted * 10 <= texture);
+
+    // Photos ordinaires d'une place : inclinaison inconnue, azimut faux de 15°, position fausse de 4 m. Elles ne donnent que des façades.
+    const QList<House> square = {{-22, 30, -6, 44, 17, 0, 17, true, 0}, {-6, 30, 12, 44, 24, 0, 24, true, 2}, {12, 30, 34, 46, 14, 0, 14, true, 1}, {-50, 26, -30, 44, 11, 0, 11, true, 2}};
+    BuildingMesh plaza;
+    CHECK(decodeBuildings(tileOf(square), kHome, BuildingSchema(), plaza));
+    int views = 0, wrongSide = 0, low = 0;
+    for (int run = 0; run < 6; ++run) {
+        StreetPhoto p;
+        p.width = 1200;
+        p.height = 900;
+        p.fieldOfView = 68 * kDeg;
+        p.cameraHeight = 1.6;
+        p.east = 8 * noise();
+        p.north = -14 + 5 * noise();
+        p.azimuth = 8 * kDeg * noise();
+        p.pitch = (12 + 5 * noise()) * kDeg;
+        shoot(p, square);
+        p.rough = true;
+        p.accuracy = 4;
+        p.headingError = 25 * kDeg;
+        p.pitch = 0;
+        p.azimuth += 15 * kDeg * noise();
+        p.east += 3 * noise();
+        p.north += 3 * noise();
+        const StreetResult r = analyseStreet(plaza, {p});
+        CHECK(r.estimates.isEmpty());
+        for (const BuildingFix& f : r.fixes) {
+            CHECK(f.top == plaza.outlines[f.building].top);
+            for (const BuildingFix::Photo& q : f.photos) {
+                const uchar* c = reinterpret_cast<const uchar*>(r.facades[q.image].constData());
+                const auto red = [&](int col) { double s = 0; for (int row = kFacadeSide / 4; row < kFacadeSide * 3 / 4; ++row) { const uchar* e = c + (row * kFacadeSide + col) * 4; s += double(e[0]) - e[1]; } return s; };
+                ++views;
+                wrongSide += red(kFacadeSide / 16) < red(kFacadeSide * 15 / 16) + 1000;
+                low += c[((kFacadeSide - 4) * kFacadeSide + kFacadeSide / 2) * 4 + 3] != 0;   // bas du mur : jamais repris
+            }
+        }
+    }
+    say(QStringLiteral("Photos ordinaires : %1 façades redressées sur 6 photos, %2 mal placées").arg(views).arg(wrongSide));
+    CHECK(views >= 6 && wrongSide * 8 <= views && low == 0);
 
     // Sans ciel, sans image ou sans bâtiment : rien n'est inventé.
     StreetPhoto dark;

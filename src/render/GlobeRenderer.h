@@ -9,8 +9,10 @@
 #include "../compute/ReliefProcessor.h"
 #include "../core/Quadtree.h"
 #include "Upscaler.h"
+#include "FacadeModels.h"
 #include "TreeModels.h"
 #include "Vk.h"
+#include <QThreadPool>
 #include <QHash>
 #include <QMutex>
 #include <QSet>
@@ -128,6 +130,7 @@ struct RenderSettings {
     bool roofPhotos = true;      ///< Photo aérienne sur les toits
     bool bestLayer = true;       ///< À chaque endroit, la photo du sol la plus fine passe devant les autres
     bool facadePhotos = true;    ///< Photos de rue sur les murs
+    bool wallTextures = true;    ///< Façades en relief selon le type de bâtiment et le lieu
     float windStrength = 0.35f;  ///< Force du vent dans les arbres, de 0 (immobiles) à 1 (tempête)
     float treeDensity = 1.f;     ///< Part des arbres dessinés, de 0 à 1
     float fieldRange = 320.f;    ///< Distance jusqu'à laquelle herbe et cultures sont dessinées (m), 0 pour aucune
@@ -469,7 +472,7 @@ private:
         float tan[2], jitter[2];
         float reliefShading, skyOcclusion, hypsometry, slopeOverlay, contours, contourInterval, waterOpacity, waveHeight;
         float foam, clarity, waveBlend, shadowSoftness, waveScale[2], time, windAngle, foamThreshold, foamKeep;
-        qint32 columns, shadowCount, atmosphere, stars, contactShadows, roofPhoto, facades, temporal, history, unused[1];
+        qint32 columns, shadowCount, atmosphere, stars, contactShadows, roofPhoto, facades, temporal, history, wallTextures;
     };
     /** @brief Données d'une tuile de terrain, celles de terrain_draw.glsl ; les images suivent. */
     struct TerrainDraw {
@@ -703,9 +706,14 @@ private:
      * @return l'indice de la réserve, ou -1 si tout est plein
      */
     int takeSlice(int w, int h, int& slice);
-    static constexpr int kFacades = 384;   ///< Photos de murs en mémoire
+    static constexpr int kFacades = 160;   ///< Photos de murs en mémoire, 1,3 Mo chacune
     vk::Image m_facades;   ///< Photos de murs ; créée à la première
     QList<int> m_freeFacades;   ///< Places libres
+    QList<FacadeCell> m_wallCells;   ///< Travées peintes ; vides une fois transférées
+    QThreadPool m_painters;   ///< Peinture des textures de façades, commencée au démarrage
+    vk::Image m_wallColor, m_wallShape;   ///< Textures de façades ; créées avec les premiers bâtiments
+    /** @brief Transfère les textures de façades, après avoir attendu la fin de leur peinture. */
+    void loadWalls();
     /**
      * @brief Ordre de dessin des couches drapées à un endroit.
      *

@@ -2,7 +2,8 @@
  * @file
  * @brief Implémentation du client de photos de rue.
  *
- * Service : catalogue fédéré de Panoramax, https://api.panoramax.xyz, interrogé selon la norme STAC. Aucune clé n'est nécessaire.
+ * Services : catalogue fédéré de Panoramax, https://api.panoramax.xyz, interrogé selon la norme STAC ; Wikimedia Commons, https://commons.wikimedia.org,
+ * par l'interface de MediaWiki. Aucune clé n'est nécessaire.
  */
 #include "StreetPhotos.h"
 #include <QImage>
@@ -12,6 +13,7 @@
 #include <QNetworkDiskCache>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUrlQuery>
 #include <algorithm>
@@ -92,7 +94,7 @@ void StreetPhotos::update(const gf::Camera& camera) {
 
 QNetworkReply* StreetPhotos::get(const QUrl& url) {
     QNetworkRequest request{url};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.14 (open source, Qt)"));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.15 (open source, Qt)"));
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, m_offline ? QNetworkRequest::AlwaysCache : QNetworkRequest::PreferCache);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(20000);
@@ -118,17 +120,141 @@ void StreetPhotos::search(const gf::TileId& cell) {
         reply->deleteLater();
         if (job->generation != m_generation) return;
         const int at = tileFor(job->cell);
-        if (reply->error() == QNetworkReply::NoError && at >= 0) job->photos = parse(reply->readAll(), *m_tiles.at(at).mesh);
-        if (job->photos.isEmpty()) { m_busy = false; return; }   // pas de photo ici, ou service absent : la carte reste telle quelle
-        download(job);
+        if (reply->error() == QNetworkReply::NoError && at >= 0) job->photos = parse(reply->readAll(), *m_tiles.at(at).mesh) + job->photos;
+        searched(job);
+    });
+    job->left = 2;
+    searchCommons(job);
+}
+
+void StreetPhotos::searched(const QSharedPointer<Job>& job) {
+    if (--job->left > 0) return;
+    if (job->photos.isEmpty()) { m_busy = false; return; }   // pas de photo ici, ou services absents : la carte reste telle quelle
+    download(job);
+}
+
+/**
+ * @details Deux requêtes : les photos prises autour du carré, avec leur licence et leur focale, puis leurs données structurées, seules à donner l'azimut quand
+ * l'appareil ne l'a pas écrit dans le fichier.
+ */
+void StreetPhotos::searchCommons(const QSharedPointer<Job>& job) {
+    const gf::TileId c = job->cell;
+    const double lat = gf::tileLat(c.y + 0.5, c.z), lon = gf::tileLon(c.x + 0.5, c.z);
+    QUrl url(QStringLiteral("https://commons.wikimedia.org/w/api.php"));
+    QUrlQuery q;
+    const auto add = [](QUrlQuery& query, const char* key, const QString& value) { query.addQueryItem(QString::fromLatin1(key), value); };
+    add(q, "action", QStringLiteral("query"));
+    add(q, "format", QStringLiteral("json"));
+    add(q, "generator", QStringLiteral("geosearch"));
+    add(q, "ggsnamespace", QStringLiteral("6"));   // fichiers ; la position principale d'un fichier est celle de l'appareil
+    add(q, "ggsradius", QString::number(qBound(50, int(gf::metersPerPixel(c.z, lat, 1) * 0.9), 1000)));
+    add(q, "ggscoord", QStringLiteral("%1|%2").arg(lat / gf::kDeg, 0, 'f', 6).arg(lon / gf::kDeg, 0, 'f', 6));
+    add(q, "ggslimit", QStringLiteral("50"));
+    add(q, "prop", QStringLiteral("coordinates|imageinfo"));
+    add(q, "colimit", QStringLiteral("50"));
+    add(q, "iiprop", QStringLiteral("url|size|mime|metadata|extmetadata"));
+    add(q, "iiextmetadatafilter", QStringLiteral("LicenseShortName|Artist"));
+    add(q, "iiurlwidth", QStringLiteral("1920"));
+    url.setQuery(q);
+    QNetworkReply* reply = get(url);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, job, url, add] {
+        reply->deleteLater();
+        if (job->generation != m_generation) return;
+        if (reply->error() == QNetworkReply::NoError) job->commons = reply->readAll();
+        QStringList ids;
+        const QJsonObject pages = QJsonDocument::fromJson(job->commons).object().value(QStringLiteral("query")).toObject().value(QStringLiteral("pages")).toObject();
+        for (const QString& id : pages.keys())
+            if (id.toLongLong() > 0 && ids.size() < 50) ids.append(QStringLiteral("M") + id);
+        if (ids.isEmpty()) { searched(job); return; }
+        QUrl more = url;
+        QUrlQuery q;
+        add(q, "action", QStringLiteral("wbgetentities"));
+        add(q, "format", QStringLiteral("json"));
+        add(q, "ids", ids.join(QStringLiteral("|")));
+        more.setQuery(q);
+        QNetworkReply* facts = get(more);
+        connect(facts, &QNetworkReply::finished, this, [this, facts, job] {
+            facts->deleteLater();
+            if (job->generation != m_generation) return;
+            const int at = tileFor(job->cell);
+            const QByteArray entities = facts->error() == QNetworkReply::NoError ? facts->readAll() : QByteArray();   // en leur absence, l'azimut du fichier peut suffire
+            if (at >= 0) job->photos += parseCommons(job->commons, entities, *m_tiles.at(at).mesh);
+            searched(job);
+        });
     });
 }
 
+/**
+ * @details Azimut, du plus sûr au moins sûr : celui des données structurées (P7787, qualificatif de la position P1259), celui que l'appareil a écrit dans le
+ * fichier, puis la direction du lieu représenté (P9149). Une photo sans focale ou sans azimut est ignorée : l'orienter serait deviner.
+ */
+QList<StreetPhotos::Found> StreetPhotos::parseCommons(const QByteArray& json, const QByteArray& facts, const gf::BuildingMesh& mesh) {
+    QList<Found> all, out;
+    const QJsonObject pages = QJsonDocument::fromJson(json).object().value(QStringLiteral("query")).toObject().value(QStringLiteral("pages")).toObject();
+    const QJsonObject entities = QJsonDocument::fromJson(facts).object().value(QStringLiteral("entities")).toObject();
+    const auto rational = [](const QJsonValue& v) {   // « 225/1 », « 225.5 » ou un nombre
+        const QStringList parts = v.toVariant().toString().split(QLatin1Char('/'));
+        const double under = parts.size() > 1 ? parts.at(1).toDouble() : 1;
+        return under != 0 ? parts.at(0).toDouble() / under : 0.0;
+    };
+    for (const QString& id : pages.keys()) {
+        const QJsonObject page = pages.value(id).toObject(), info = page.value(QStringLiteral("imageinfo")).toArray().at(0).toObject(), at = page.value(QStringLiteral("coordinates")).toArray().at(0).toObject();
+        const QJsonObject extra = info.value(QStringLiteral("extmetadata")).toObject();
+        const auto field = [&](const QString& name) { return extra.value(name).toObject().value(QStringLiteral("value")).toString(); };
+        const QString licence = field(QStringLiteral("LicenseShortName")), url = info.value(QStringLiteral("thumburl")).toString();
+        if (info.value(QStringLiteral("mime")).toString() != QLatin1String("image/jpeg") || !url.startsWith(QLatin1String("https://")) || !isOpen(licence) || !at.value(QStringLiteral("lat")).isDouble()) continue;
+        double focal = 0, heading = -1, error = 25;
+        for (const QJsonValue& v : info.value(QStringLiteral("metadata")).toArray()) {
+            const QJsonObject m = v.toObject();
+            const QString name = m.value(QStringLiteral("name")).toString();
+            if (name == QLatin1String("FocalLengthIn35mmFilm")) focal = rational(m.value(QStringLiteral("value")));
+            if (name == QLatin1String("GPSImgDirection")) heading = rational(m.value(QStringLiteral("value")));
+        }
+        Found f;
+        gf::localPosition(mesh, qBound(-85.0, at.value(QStringLiteral("lat")).toDouble(), 85.0) * gf::kDeg, qBound(-180.0, at.value(QStringLiteral("lon")).toDouble(), 180.0) * gf::kDeg, f.photo.east, f.photo.north);
+        const QJsonObject statements = entities.value(QStringLiteral("M") + id).toObject().value(QStringLiteral("statements")).toObject();
+        const auto valueOf = [](const QJsonObject& snak) { return snak.value(QStringLiteral("datavalue")).toObject().value(QStringLiteral("value")).toObject(); };
+        const QJsonObject view = statements.value(QStringLiteral("P1259")).toArray().at(0).toObject().value(QStringLiteral("qualifiers")).toObject().value(QStringLiteral("P7787")).toArray().at(0).toObject();
+        if (!view.isEmpty()) heading = valueOf(view).value(QStringLiteral("amount")).toString().toDouble();
+        if (heading < 0) {
+            const QJsonObject place = valueOf(statements.value(QStringLiteral("P9149")).toArray().at(0).toObject().value(QStringLiteral("mainsnak")).toObject());
+            if (place.value(QStringLiteral("latitude")).isDouble()) {
+                double e = 0, n = 0;
+                gf::localPosition(mesh, qBound(-85.0, place.value(QStringLiteral("latitude")).toDouble(), 85.0) * gf::kDeg, qBound(-180.0, place.value(QStringLiteral("longitude")).toDouble(), 180.0) * gf::kDeg, e, n);
+                e -= f.photo.east;
+                n -= f.photo.north;
+                if (qHypot(e, n) > 15) { heading = std::fmod(qAtan2(e, n) / gf::kDeg + 360, 360.0); error = 30; }
+            }
+        }
+        const double width = info.value(QStringLiteral("width")).toDouble(), height = info.value(QStringLiteral("height")).toDouble();
+        if (!(focal >= 12 && focal <= 120) || heading < 0 || heading > 360 || width < 1000 || height < 700 || width > 2.2 * height) continue;   // un panorama assemblé n'a pas la géométrie d'une photo
+        f.photo.azimuth = heading * gf::kDeg;
+        f.photo.fieldOfView = 2 * qAtan(43.27 / 2 * width / qHypot(width, height) / focal);   // la focale équivalente se rapporte à la diagonale du 24 × 36
+        f.photo.cameraHeight = 1.6;
+        f.photo.accuracy = 8;
+        f.photo.rough = true;
+        f.photo.headingError = error * gf::kDeg;
+        f.url = url;
+        QString author = field(QStringLiteral("Artist"));
+        author.remove(QRegularExpression(QStringLiteral("<[^>]*>")));
+        f.credit = QStringLiteral("Photo : « %1 », %2, Wikimedia Commons (%3)").arg(page.value(QStringLiteral("title")).toString().section(QLatin1Char(':'), 1).left(80),
+                                                                                  author.simplified().isEmpty() ? QStringLiteral("auteur inconnu") : author.simplified().left(60), licence);
+        all.append(f);
+    }
+    for (const Found& f : std::as_const(all)) {   // deux vues voisines dans la même direction se répètent
+        bool crowded = false;
+        for (const Found& k : std::as_const(out)) crowded |= qHypot(k.photo.east - f.photo.east, k.photo.north - f.photo.north) < 6 && qFabs(std::remainder(k.photo.azimuth - f.photo.azimuth, 2 * gf::kPi)) < 0.4;
+        if (!crowded) out.append(f);
+        if (out.size() == kViews) break;
+    }
+    return out;
+}
+
 bool StreetPhotos::isOpen(const QString& licence) {
-    const QString l = licence.toLower();
+    const QString l = licence.toLower().replace(QLatin1Char(' '), QLatin1Char('-'));   // « CC BY-SA 4.0 » ou « CC-BY-SA-4.0 »
     const QStringList parts = l.split(QLatin1Char('-'));
     if (parts.contains(QStringLiteral("nc")) || parts.contains(QStringLiteral("nd"))) return false;
-    return l.startsWith(QStringLiteral("etalab")) || l.startsWith(QStringLiteral("cc-by")) || l.startsWith(QStringLiteral("cc0"));
+    return l.startsWith(QStringLiteral("etalab")) || l.startsWith(QStringLiteral("cc-by")) || l.startsWith(QStringLiteral("cc0")) || l == QLatin1String("public-domain");
 }
 
 /**

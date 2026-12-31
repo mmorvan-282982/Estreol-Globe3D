@@ -7,6 +7,7 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <algorithm>
+#include <iterator>
 #include <cstring>
 #include <utility>
 
@@ -143,7 +144,10 @@ bool GlobeRenderer::buildPipelines(VkPipeline* out, QString& error) {
     const VkVertexInputAttributeDescription buildingParts[] = {
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, quint32(offsetof(BuildingVertex, pos))}, {1, 0, VK_FORMAT_R8G8B8A8_SNORM, quint32(offsetof(BuildingVertex, normal))},
         {2, 0, VK_FORMAT_R32_SFLOAT, quint32(offsetof(BuildingVertex, height))}, {3, 0, VK_FORMAT_R32_SFLOAT, quint32(offsetof(BuildingVertex, index))},
-        {4, 0, VK_FORMAT_R16G16_UNORM, quint32(offsetof(BuildingVertex, place))}, {5, 0, VK_FORMAT_R32G32B32_SFLOAT, quint32(offsetof(BuildingVertex, wall))}};
+        {4, 0, VK_FORMAT_R16G16_UNORM, quint32(offsetof(BuildingVertex, place))}, {5, 0, VK_FORMAT_R32G32B32_SFLOAT, quint32(offsetof(BuildingVertex, wall))},
+        {6, 0, VK_FORMAT_R32G32_SFLOAT, quint32(offsetof(BuildingVertex, cell))}, {7, 0, VK_FORMAT_R8G8B8A8_UINT, quint32(offsetof(BuildingVertex, look))},
+        {8, 0, VK_FORMAT_R8G8B8A8_UNORM, quint32(offsetof(BuildingVertex, tint))}};
+    static_assert(sizeof(BuildingVertex) == 56);
     const VkVertexInputAttributeDescription treeParts[] = {
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, quint32(offsetof(TreeVertex, pos))}, {1, 0, VK_FORMAT_R8G8B8A8_SNORM, quint32(offsetof(TreeVertex, normal))},
         {2, 0, VK_FORMAT_R16G16_UNORM, quint32(offsetof(TreeVertex, uv))}, {3, 0, VK_FORMAT_R8G8B8A8_UNORM, quint32(offsetof(TreeVertex, part))},
@@ -199,7 +203,7 @@ bool GlobeRenderer::buildPipelines(VkPipeline* out, QString& error) {
         VkPipelineVertexInputStateCreateInfo input = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         input.vertexBindingDescriptionCount = r.input == 3 ? 2 : r.input ? 1 : 0;
         input.pVertexBindingDescriptions = bindings;
-        input.vertexAttributeDescriptionCount = r.input == 1 ? 4 : r.input == 2 ? 6 : r.input == 3 ? 7 : 0;
+        input.vertexAttributeDescriptionCount = r.input == 1 ? quint32(std::size(tileParts)) : r.input == 2 ? quint32(std::size(buildingParts)) : r.input == 3 ? quint32(std::size(treeParts)) : 0;
         input.pVertexAttributeDescriptions = r.input == 1 ? tileParts : r.input == 2 ? buildingParts : treeParts;
         VkPipelineInputAssemblyStateCreateInfo assembly = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -367,7 +371,7 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
     constexpr VkShaderStageFlags kPixel = VK_SHADER_STAGE_FRAGMENT_BIT, kDraw = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     m_commonLayout = layout({{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, kDraw | VK_SHADER_STAGE_COMPUTE_BIT, nullptr}, {1, kImage, 1, kPixel, nullptr},
                              {2, kImage, 1, kPixel, nullptr}, {3, kImage, quint32(kPools), kPixel, nullptr}, {4, kImage, 1, kPixel, nullptr}, {5, kImage, 1, kPixel, nullptr},
-                             {6, kBuffer, 1, kPixel, nullptr}, {7, kImage, 1, kPixel, nullptr}});
+                             {6, kBuffer, 1, kPixel, nullptr}, {7, kImage, 1, kPixel, nullptr}, {8, kImage, 1, kPixel, nullptr}, {9, kImage, 1, kPixel, nullptr}});
     m_drawLayout = layout({{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, kDraw, nullptr}});
     m_setLayouts[TileKind] = layout({{0, kImage, 1, kDraw, nullptr}, {1, kImage, 1, kPixel, nullptr}});
     m_setLayouts[BaseKind] = layout({{0, kBuffer, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}});
@@ -477,6 +481,11 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
     m_sentPhotos = m_photos;
     m_photoBuffer = makeBuffer(m_photos.constData(), VkDeviceSize(m_photos.size()) * sizeof(Photo), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
+    // Façades : peintes en arrière-plan, bien avant que le premier bâtiment ne soit à l'écran.
+    m_wallCells = QList<FacadeCell>(kFacadeLayers);
+    FacadeCell* const cells = m_wallCells.data();
+    for (int k = 0; k < kFacadeLayers; ++k) m_painters.start([cells, k] { cells[k] = paintFacade(FacadeStyle(k / kFacadeParts), FacadePart(k % kFacadeParts)); });
+
     // Arbres : formes et feuillages sont calculés ici une fois pour toutes.
     m_trees.build();
     m_treeVertices = makeBuffer(m_trees.vertices.constData(), VkDeviceSize(m_trees.vertices.size()) * sizeof(TreeVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
@@ -507,11 +516,35 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
 }
 
 /**
+ * @details Sans mémoire graphique suffisante, les murs gardent une teinte unie.
+ */
+void GlobeRenderer::loadWalls() {
+    m_painters.waitForDone();
+    int levels = 1;
+    while ((kFacadeCell >> levels) > 0) ++levels;
+    m_wallColor = m_vk->createImage({VK_FORMAT_R8G8B8A8_SRGB, kFacadeCell, kFacadeCell, levels, kFacadeLayers, kFilled, true});
+    m_wallShape = m_vk->createImage({VK_FORMAT_R8G8B8A8_UNORM, kFacadeCell, kFacadeCell, levels, kFacadeLayers, kFilled, true});
+    if (m_wallColor.handle && m_wallShape.handle) {
+        turn(m_flight->upload, m_wallColor, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+        turn(m_flight->upload, m_wallShape, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+        for (int k = 0; k < kFacadeLayers; ++k) {
+            const FacadeCell& c = m_wallCells.at(k);
+            fillImage(m_wallColor, k, c.color.constData(), VkDeviceSize(c.color.size()));
+            fillImage(m_wallShape, k, c.shape.constData(), VkDeviceSize(c.shape.size()));
+        }
+    }
+    m_wallCells = {};
+}
+
+/**
  * @brief Libère les ressources de la carte graphique.
  *
  * @details Attend la fin du travail en cours, puis détruit tout. Sans effet avant init(), et sans danger après un init() interrompu.
  */
 void GlobeRenderer::shutdown() {
+    m_painters.clear();
+    m_painters.waitForDone();
+    m_wallCells = {};
     if (!m_vk || !m_vk->device) return;
     vk::Context& vk = *m_vk;
     vk.DeviceWaitIdle(vk.device);
@@ -519,7 +552,7 @@ void GlobeRenderer::shutdown() {
     for (Mesh& m : m_meshes) vk.release(m.vbo);
     m_meshes.clear();
     for (Pool& p : m_pools) { vk.release(p.tex); p = {}; }
-    for (vk::Image* i : {&m_lut, &m_flatHeight, &m_flatDerived, &m_blank, &m_shadow, &m_oceanField, &m_oceanWaves, &m_oceanMoments, &m_facades, &m_leaves, &m_color, &m_depth,
+    for (vk::Image* i : {&m_lut, &m_flatHeight, &m_flatDerived, &m_blank, &m_shadow, &m_oceanField, &m_oceanWaves, &m_oceanMoments, &m_facades, &m_wallColor, &m_wallShape, &m_leaves, &m_color, &m_depth,
                          &m_motion, &m_contact, &m_screen, &m_history[0], &m_history[1], &m_final[0], &m_final[1]}) vk.release(*i);
     vk.release(m_indices);
     vk.release(m_photoBuffer);
@@ -762,6 +795,7 @@ void GlobeRenderer::upload(TilePayload& p) {
         freeTexture(t);
         t.mesh = p.buildings;
         BuildingMesh& m = *t.mesh;
+        if (!m.vertices.isEmpty() && !m_wallCells.isEmpty()) loadWalls();
         if (!m.facades.isEmpty() && !m_facades.handle) {
             int levels = 1;
             while ((kFacadeSide >> levels) > 0) ++levels;
@@ -1308,7 +1342,8 @@ void GlobeRenderer::writeCommonSet() {
     constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kOpen = VK_IMAGE_LAYOUT_GENERAL;
     const VkDescriptorBufferInfo frame = {m_flight->frameData.handle, 0, sizeof(FrameData)}, photos = {m_photoBuffer.handle, 0, VK_WHOLE_SIZE};
     const VkDescriptorImageInfo single[] = {{m_linear, m_lut.view, kOpen}, {m_compare, m_shadow.view, kRead}, {m_repeat, m_oceanWaves.view, kOpen}, {m_repeat, m_oceanMoments.view, kOpen},
-                                            {m_tileSampler, m_facades.handle ? m_facades.view : m_blank.view, kRead}};
+                                            {m_tileSampler, m_facades.handle ? m_facades.view : m_blank.view, kRead},
+                                            {m_repeat, m_wallColor.handle ? m_wallColor.view : m_blank.view, kRead}, {m_repeat, m_wallShape.handle ? m_wallShape.view : m_blank.view, kRead}};
     VkDescriptorImageInfo pools[kPools];
     for (int i = 0; i < kPools; ++i) pools[i] = {m_tileSampler, m_pools[i].tex.handle ? m_pools[i].tex.view : m_blank.view, kRead};
     QList<VkWriteDescriptorSet> writes;
@@ -1331,6 +1366,8 @@ void GlobeRenderer::writeCommonSet() {
     write(5, kImage, 1, &single[3], nullptr);
     write(6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, nullptr, &photos);
     write(7, kImage, 1, &single[4], nullptr);
+    write(8, kImage, 1, &single[5], nullptr);
+    write(9, kImage, 1, &single[6], nullptr);
     m_vk->UpdateDescriptorSets(m_vk->device, quint32(writes.size()), writes.constData(), 0, nullptr);
 }
 
@@ -2682,6 +2719,7 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
     if (photos) updatePhotos(tiles);
     F.roofPhoto = photos;
     F.facades = settings.facadePhotos;
+    F.wallTextures = settings.wallTextures && m_wallColor.handle && m_wallShape.handle;
     F.temporal = m_temporal;
     F.history = m_historyValid;
     char* mapped = static_cast<char*>(m_flight->frameData.mapped);

@@ -22,6 +22,8 @@ struct StreetPhoto {
     double fieldOfView = 1.2;   ///< Angle horizontal (rad)
     bool panorama = false;   ///< Image à 360°, en projection équirectangulaire
     double accuracy = 4;   ///< Précision de la position (m)
+    bool rough = false;   ///< Photo ordinaire : azimut approché, inclinaison inconnue. Elle ne sert qu'aux façades, jamais aux hauteurs
+    double headingError = 0.35;   ///< Photo ordinaire : erreur possible de l'azimut (rad)
     int width = 0, height = 0;   ///< Taille (pixels)
     QByteArray rgb;   ///< Pixels, trois octets chacun, première ligne en haut
 

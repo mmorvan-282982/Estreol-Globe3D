@@ -29,6 +29,11 @@
       "vectorLayer": "batiment",
       "heightField": "hauteur",
       "floorsField": "nombre_d_etages",
+      "usageField": "usage_1",
+      "natureField": "nature",
+      "wallField": "materiaux_des_murs",
+      "roofField": "materiaux_de_la_toiture",
+      "yearField": "date_d_apparition",
       "bounds": [-5.3, 41.3, 9.7, 51.2],
       "attribution": "IGN, BD TOPO et LiDAR HD, Licence Ouverte Etalab 2.0"
     },
@@ -43,6 +48,7 @@
       "heightField": "render_height",
       "minHeightField": "render_min_height",
       "hiddenField": "hide_3d",
+      "colorField": "colour",
       "attribution": "Bâtiments : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap ; toits : AHN (CC0), PDOK",
       "heightFormat": "tiff",
       "lidarSurface": true,
@@ -61,6 +67,7 @@
       "heightField": "render_height",
       "minHeightField": "render_min_height",
       "hiddenField": "hide_3d",
+      "colorField": "colour",
       "attribution": "Bâtiments : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap"
     },
     {

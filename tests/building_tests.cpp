@@ -7,6 +7,7 @@
 #include "data/LidarRoof.h"
 #include "Headless.h"
 #include "VectorTileWriter.h"
+#include "render/FacadeModels.h"
 #include "render/GlobeRenderer.h"
 #include <QCoreApplication>
 #include <limits>
@@ -249,6 +250,81 @@ static void roofs() {
     CHECK(raiseRoofs(m, {}) == 0);
 }
 
+/** @brief Teste le choix des façades, leur découpage en travées et leurs textures. */
+static void facades() {
+    // Attributs de la BD TOPO et codes des fichiers fonciers.
+    CHECK(buildingUse("Résidentiel", "Eglise") == BuildingUse::Religious && buildingUse("Agricole", "Indifférenciée") == BuildingUse::Farm && buildingUse("", "") == BuildingUse::Unknown);
+    CHECK(wallMaterial("40") == WallMaterial::Brick && wallMaterial("01") == WallMaterial::Stone && wallMaterial("00") == WallMaterial::Unknown && roofMaterial("20") == RoofMaterial::Slate && roofMaterial("") == RoofMaterial::Unknown);
+
+    // Le lieu, puis l'usage, le matériau et la date.
+    const auto part = [](const BuildingTraits& t, double lat, double lon, double area, double height, std::initializer_list<FacadeStyle> wanted) {
+        int n = 0;
+        for (quint32 i = 0; i < 400; ++i) for (FacadeStyle w : wanted) n += chooseFacade(t, lat * kDeg, lon * kDeg, area, height, i * 7919u + 3u).style == w;
+        return n / 400.0;
+    };
+    using S = FacadeStyle;
+    BuildingTraits any, home;
+    home.use = BuildingUse::Home;
+    CHECK(part(home, 48.87, 2.34, 250, 19, {S::Haussmann}) > 0.6 && part(home, 48.87, 2.34, 250, 19, {S::Clapboard, S::JapanFlats, S::Brownstone, S::HalfTimber}) == 0);
+    CHECK(part(home, 50.63, 3.06, 90, 6, {S::Brick}) > 0.7 && part(home, 48.58, 7.75, 90, 6, {S::HalfTimber}) > 0.25 && part(home, 43.6, 4.9, 90, 6, {S::Shutters, S::Stone}) == 1);
+    CHECK(part(any, 42.2, -71.2, 120, 6, {S::Clapboard, S::Brick}) == 1 && part(any, 35.66, 139.6, 90, 6, {S::JapanHouse}) == 1);
+    BuildingTraits t = home;
+    t.year = 1968;
+    CHECK(part(t, 48.87, 2.34, 400, 28, {S::Concrete}) == 1);
+    t = home;
+    t.wall = WallMaterial::Brick;
+    CHECK(part(t, 47.0, 2.5, 100, 6, {S::Brick}) == 1);
+    t = {};
+    t.use = BuildingUse::Religious;
+    CHECK(part(t, 48.87, 2.34, 800, 20, {S::Church}) == 1);
+    t.color[0] = 10; t.color[1] = 200; t.color[2] = 30;
+    CHECK(chooseFacade(t, 0.8, 0, 100, 6, 1).wall[1] == 200);
+    for (int s = 0; s < 3000; ++s) {   // jamais de valeur hors bornes, où que ce soit
+        t = {};
+        t.use = BuildingUse(s % 10);
+        const FacadeLook f = chooseFacade(t, (-80 + s % 161) * kDeg, (-180 + (s * 37) % 360) * kDeg, 10 + s, 1 + s % 300, quint32(s));
+        CHECK(int(f.style) < int(S::Count) && f.storeys >= 1 && f.storeys <= 250);
+    }
+
+    // Mur : travées entières, étages sur la hauteur, mitoyen sans fenêtre, porte sur un seul mur.
+    const TileId id{15, 16597, 11272};
+    const double unit = metersPerPixel(15, tileLat(id.y + 0.5, 15), 1) / 4096;
+    const double w = std::round(12 / unit), d = std::round(10 / unit);
+    VectorTileWriter tile;
+    for (double x : {1000.0, 1000.0 + w}) tile.polygon({{{x, 1000}, {x + w, 1000}, {x + w, 1000 + d}, {x, 1000 + d}}}, {{"hauteur", x > 1000 ? 25.0 : 19.0, nullptr}, {"usage_1", 0, "Résidentiel"}, {"date_d_apparition", 0, "1890-01-01"}});
+    BuildingSchema schema;
+    schema.layer = "b"; schema.height = "hauteur"; schema.usage = "usage_1"; schema.year = "date_d_apparition";
+    BuildingMesh m;
+    CHECK(decodeBuildings(tile.tile("b"), id, schema, m) && m.outlines.size() == 2 && m.outlines[0].traits.year == 1890 && m.outlines[0].traits.use == BuildingUse::Home);
+    int blank = 0, doors = 0, walls = 0;
+    for (qsizetype i = 0; i + 5 < m.vertices.size(); ++i) {
+        const BuildingVertex& v = m.vertices[i];
+        if (!v.look[0]) { CHECK(v.normal[2] > 100); continue; }
+        CHECK(v.look[1] >= 1 && v.look[2] >= 1 && v.cell[0] >= 0 && v.cell[0] <= float(v.look[2]) + ((v.look[3] & BlankFacade) ? 0.6f : 0.01f));
+        if (v.height > 1) CHECK(qFabs(v.cell[1] - float(v.look[1])) < 0.01f);
+        ++walls;
+        blank += (v.look[3] & BlankFacade) != 0;
+        doors += (v.look[3] & DoorFacade) != 0;
+    }
+    CHECK(walls >= 40 && blank == 12 && doors == 12);   // six sommets par mur : un mur mitoyen et une porte par bâtiment
+
+    // Textures : raccord d'une travée à l'autre, relief dans ses bornes, vitres là où il en faut.
+    for (int s = 0; s < int(S::Count); ++s) {
+        const FacadeCell a = paintFacade(S(s), UpperBay), b = paintFacade(S(s), BlankWall);
+        CHECK(a.color.size() == kFacadeCell * kFacadeCell * 4 && a.shape.size() == a.color.size());
+        double glass = 0, none = 0, seam = 0, inside = 0;
+        for (int y = 0; y < kFacadeCell; ++y) {
+            const auto at = [&](int x) { return int(uchar(b.color.constData()[(y * kFacadeCell + x) * 4 + 1])); };
+            seam += qAbs(at(0) - at(kFacadeCell - 1));
+            inside += qAbs(at(100) - at(101)) + qAbs(at(30) - at(31)) + qAbs(at(200) - at(201));
+            for (int x = 0; x < kFacadeCell; ++x) { glass += uchar(a.shape.constData()[(y * kFacadeCell + x) * 4 + 2]) / 255.0; none += uchar(b.shape.constData()[(y * kFacadeCell + x) * 4 + 2]); }
+        }
+        glass /= kFacadeCell * kFacadeCell;
+        if (glass <= 0.02 || seam >= inside + 40.0 * kFacadeCell) say(QStringLiteral("%1 : vitres %2, raccord %3 contre %4").arg(QString::fromUtf8(facadeModel(S(s)).name)).arg(glass).arg(seam).arg(inside));
+        CHECK(none == 0 && (S(s) == S::Shop || glass > 0.02) && glass < 0.95 && seam < inside + 40.0 * kFacadeCell);
+    }
+}
+
 /**
  * @brief Lance les tests.
  *
@@ -264,6 +340,7 @@ int main(int argc, char** argv) {
     const QStringList args = QCoreApplication::arguments();
     decoding();
     roofs();
+    facades();
     if (args.size() < 2) return 2;
     vk::Context vk;
     GlobeRenderer r;

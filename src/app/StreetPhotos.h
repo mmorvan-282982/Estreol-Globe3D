@@ -18,11 +18,13 @@
 class QNetworkReply;
 
 /**
- * @brief Client de Panoramax, la base libre de photos de rue portée par l'IGN et OpenStreetMap France.
+ * @brief Client de Panoramax, la base libre de photos de rue portée par l'IGN et OpenStreetMap France, et de Wikimedia Commons.
+ *
+ * Panoramax couvre les rues ordinaires. Commons montre surtout les lieux connus : ses photos, prises de plus loin et sans mesure, ne donnent que des façades.
  *
  * Quand la caméra est proche du sol, cherche les photos autour du point visé, les télécharge, les fait analyser par StreetPhoto.cpp dans un
  * autre thread et remet au moteur les bâtiments améliorés. Seul un petit carré de coordonnées est envoyé au service. Les visages et les
- * plaques sont floutés par Panoramax avant publication.
+ * plaques sont floutés par Panoramax avant publication. Commons ne floute rien : le bas des murs, où passent les gens, n'est pas repris de ses photos.
  *
  * Toutes les méthodes s'appellent depuis le thread de l'interface.
  */
@@ -79,9 +81,10 @@ signals:
 
 private:
     static constexpr int kCell = 17;   ///< Niveau des carrés de recherche, environ 200 m de côté en France
-    static constexpr int kPhotos = 16;   ///< Photos analysées par carré
+    static constexpr int kPhotos = 16;   ///< Photos de rue analysées par carré
+    static constexpr int kViews = 10;   ///< Photos de Wikimedia Commons analysées par carré
     static constexpr int kTiles = 64;   ///< Tuiles de bâtiments gardées en mémoire
-    static constexpr int kTileFacades = 120;   ///< Photos de façades par tuile
+    static constexpr int kTileFacades = 40;   ///< Photos de façades par tuile
     /** @brief Tuile de bâtiments et ce que les photos ont apporté. */
     struct Tile {
         gf::TileKey key;
@@ -96,7 +99,8 @@ private:
     struct Job {
         gf::TileId cell;
         QList<Found> photos;
-        int left = 0;   ///< Téléchargements attendus
+        QByteArray commons;   ///< Réponse de Wikimedia Commons, en attendant les orientations
+        int left = 0;   ///< Réponses attendues
         int generation = 0;
     };
     /**
@@ -107,6 +111,19 @@ private:
      * @return les photos utilisables : licence libre, orientation et angle connus
      */
     static QList<Found> parse(const QByteArray& json, const gf::BuildingMesh& mesh);
+    /**
+     * @brief Lit les photos trouvées sur Wikimedia Commons.
+     *
+     * @param pages réponse de la recherche : adresses, licences, données de prise de vue
+     * @param entities réponse des données structurées : azimut de la vue, lieu représenté
+     * @param mesh tuile qui fixe le repère local
+     * @return les photos utilisables : licence libre, focale connue, azimut au moins approché
+     */
+    static QList<Found> parseCommons(const QByteArray& pages, const QByteArray& entities, const gf::BuildingMesh& mesh);
+    /** @brief Cherche des photos de lieux connus sur Wikimedia Commons, puis leur orientation. */
+    void searchCommons(const QSharedPointer<Job>& job);
+    /** @brief Lance les téléchargements quand toutes les recherches ont répondu. */
+    void searched(const QSharedPointer<Job>& job);
     /**
      * @brief Dit si une licence autorise l'usage et la modification, même commerciaux.
      * @param licence nom de la licence

@@ -145,11 +145,37 @@ sous leur nom. Les distances sont des ordres de grandeur, pour une vue de 900 pi
 - **Toits réels** (France) : le LiDAR HD donne la forme de chaque toit. Le nuage bruité est lissé en pans nets : les plans sont retrouvés, alignés sur les murs,
   puis coupés le long des faîtages et des décrochements ; les pignons montent jusqu'au toit. Une coupole ou une voûte reçoit une surface courbe. Cheminées et
   branches sont écartées (`src/data/LidarRoof.cpp`).
-- Sans LiDAR ni photo de rue, ou si des arbres cachent le toit, un bâtiment reste un volume simple à toit plat. La teinte des murs est arbitraire.
+- Sans LiDAR ni photo de rue, ou si des arbres cachent le toit, un bâtiment reste un volume simple à toit plat. L'aspect des murs est décrit dans « Façades ».
   Une hauteur absente est estimée d'après les étages (3 m chacun), sinon fixée à 5 m.
 - OpenStreetMap ne sert que là où l'IGN n'a aucun bâtiment, par carré d'environ 800 m.
 - Relief de surface : les bâtiments de la carte y sont remplacés par leurs volumes, voir « Végétation ».
 - Le relief fin est fondu dans le relief mondial en ligne. Là où le LiDAR HD n'est pas disponible, le relief mondial reste.
+
+### Façades
+
+![Avant et après, dans une rue inventée](docs/facades-avant-apres.jpg)
+
+*Images calculées par le moteur sur des bâtiments inventés. Autres régions : `docs/facades-regions.jpg`.*
+
+Chaque mur prend la meilleure source disponible :
+
+1. **Vraie photo**, à moins de 900 m, si le mur a été bien vu. Les rues viennent de Panoramax. Les lieux connus viennent aussi de **Wikimedia Commons** : l'orientation de
+   chaque photo est retrouvée en comparant la ligne des toits à la carte, puis la façade est redressée. Une photo au doute trop grand est écartée. La couleur d'un bâtiment
+   photographié est étendue à ses autres murs.
+2. **Texture en relief**, partout ailleurs : 18 familles (pierre de taille à balcons, brique, colombages, enduit à volets, béton, verre, bardage, édifice religieux, bardeaux de bois,
+   maison japonaise...). Le choix suit l'usage, les matériaux et la date de la BD TOPO en France, la couleur relevée dans OpenStreetMap, puis la région, l'emprise et la hauteur
+   (`src/core/Facades.cpp`). Travées et étages s'ajustent à chaque mur ; un mur mitoyen reste sans fenêtre.
+
+**Suréchantillonnage et lissage.** Les textures sont peintes à 768 points de côté, leur relief est lissé, puis elles sont réduites à 256. Les photos sont redressées avec 4 à 16 points par
+pixel, puis débruitées sans toucher aux arêtes. À l'écran, chaque pixel de façade est la moyenne de quatre points, où le regard et l'ombre traversent le relief : fenêtres en retrait,
+volets, balcons et corniches ont une vraie profondeur, sans scintiller. Les vitres reflètent le ciel ; la nuit, une partie est éclairée.
+
+- **Une texture est un aspect plausible, pas la vraie façade.** Les règles régionales viennent de connaissances générales.
+- Les matériaux de la BD TOPO sont lus comme les codes des fichiers fonciers (1 pierre, 3 béton, 4 briques...). Les noms des attributs et les valeurs d'usage ont été écrits de mémoire : à
+  vérifier avec l'édition servie.
+- Photos de Commons : il faut une licence libre, une focale et un azimut au moins approché, donc beaucoup de photos sont inutilisables. Commons ne floute pas les passants : les 2,4 m du bas des
+  murs ne sont jamais repris. Auteur, titre et licence de chaque photo utilisée s'affichent avec les mentions.
+- Le relief est dans la texture : la silhouette du bâtiment reste plane. Case à décocher dans le panneau d'outils si l'affichage ralentit.
 
 ### Végétation
 
@@ -233,7 +259,7 @@ culture de la parcelle visée, avec « déclarée » ou « estimée ». La dista
 
 ### Photos de rue
 
-À moins de 900 m, GlobeFusion cherche des photos libres autour du point visé sur **Panoramax** (https://panoramax.fr), sans clé, et s'en sert pour
+À moins de 900 m, GlobeFusion cherche des photos libres autour du point visé sur **Panoramax** (https://panoramax.fr) et **Wikimedia Commons** (façades seulement, voir « Façades »), sans clé, et s'en sert pour
 améliorer les bâtiments :
 
 - **Taille** : le bord du toit se découpe sur le ciel. Son angle et la distance du mur donnent la hauteur.
@@ -252,7 +278,7 @@ Fiabilité :
   comme mesure.
 
 Vie privée et licences : les coordonnées d'un carré d'environ 200 m sont envoyées au service. Panoramax floute visages et plaques avant de publier.
-Seules les licences ouvertes sont acceptées (Etalab, CC BY, CC BY-SA, CC0) ; chaque auteur utilisé est cité en bas de la fenêtre. Pour CC BY-SA, une
+Seules les licences ouvertes sont acceptées (Etalab, CC BY, CC BY-SA, CC0, domaine public) ; chaque auteur utilisé est cité en bas de la fenêtre. Pour CC BY-SA, une
 image dérivée doit être partagée sous la même licence. La recherche se coupe dans Outils, Qualité d'image.
 
 ### Correspondance avec `worldwind.layers.xml`
@@ -420,6 +446,7 @@ WMTS REST en EPSG:3857 (Web Mercator).
 | `lidarSurface` | `buildings` : vrai si `lidarUrl` donne l'altitude de la surface ; `groundUrl` en est retranché |
 | `infraredUrl`, `colorUrl` | `vegetation`, facultatif : photos infrarouge (proche infrarouge, rouge, vert) et en couleurs, avec `{bbox}` |
 | `lidarUrl`, `groundUrl` | `buildings`, facultatif : hauteurs au-dessus du sol (1024 × 1024) et altitudes du sol (256 × 256), avec `{bbox}` ; `groundUrl` sert aussi aux `detail` de surface |
+| `usageField`, `natureField`, `wallField`, `roofField`, `yearField`, `colorField` | `buildings`, facultatif : usage, nature, codes des matériaux, date et couleur `#rrvvbb`, pour l'aspect des façades |
 | `standsUrl` | `vegetation`, facultatif : peuplements en GeoJSON (EPSG:3857), avec un attribut `essence` ou `tfv` |
 | `tileJson` | `buildings`, `vegetation` : document qui donne l'adresse des tuiles, à la place de `url` |
 | `tileLevel` | `buildings`, `vegetation` : niveau des tuiles à télécharger, de 13 à 15 |
@@ -462,7 +489,7 @@ premier affichage relit tout le fichier. `gf_rasterinfo fichier.tif` indique ce 
 - Ombres portées : trois cascades autour du point visé, effacées progressivement au-delà de 800 km de distance.
 - La diffusion multiple de l'atmosphère est approchée.
 - La capture n'enregistre pas de son.
-- Bâtiments : débords de toit, lucarnes de moins de 5 m² et cheminées ne sont pas modélisés ; façade seulement avec une photo de rue ; un grand bâtiment coupé entre deux tuiles peut montrer un léger décalage.
+- Bâtiments : débords de toit, lucarnes de moins de 5 m² et cheminées ne sont pas modélisés ; façade vraie seulement avec une photo, plausible sinon ; un grand bâtiment coupé entre deux tuiles peut montrer un léger décalage.
 - Photo sur les toits : la prise de vue n'est pas toujours verticale, donc l'image d'un bâtiment élevé peut être décalée de
   quelques mètres et montrer un bout de rue ou de façade.
 - Bâtiments : ils apparaissent et disparaissent par carrés, sans fondu.
@@ -478,6 +505,7 @@ attributions affichées en bas de la fenêtre sont obligatoires :
 - NASA GIBS : https://www.earthdata.nasa.gov/gibs
 - NVIDIA Streamline et DLSS, non fournis avec GlobeFusion : licences propres à NVIDIA, à lire avant toute diffusion
 - Photos de rue : Panoramax, licence et auteur propres à chaque photo
+- Photos de lieux connus : Wikimedia Commons, licence et auteur propres à chaque photo, souvent CC BY-SA : à respecter pour toute image diffusée
 - IGN (BD ORTHO, BD TOPO, LiDAR HD) : Licence Ouverte Etalab 2.0
 - Pays-Bas : AHN et BRP (CC0), photos PDOK, conditions à vérifier avant diffusion
 - Suisse : © swisstopo ; Autriche : basemap.at, CC BY 4.0 ; Espagne : PNOA, CC BY 4.0 scne.es

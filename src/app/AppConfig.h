@@ -79,6 +79,7 @@ void eachSetting(gf::RenderSettings& s, Number&& number, Flag&& flag) {
     flag("ombres_contact", s.contactShadows);
     flag("photo_toits", s.roofPhotos);
     flag("photo_facades", s.facadePhotos);
+    flag("facades_relief", s.wallTextures);
     flag("meilleure_couche", s.bestLayer);
     flag("dlss5_neuronal", s.neural);
     flag("nettete", s.sharpen);

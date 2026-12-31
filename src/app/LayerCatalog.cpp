@@ -248,6 +248,12 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
             s.schema.minHeight = name(QStringLiteral("minHeightField"));
             s.schema.floors = name(QStringLiteral("floorsField"));
             s.schema.hidden = name(QStringLiteral("hiddenField"));
+            s.schema.usage = name(QStringLiteral("usageField"));
+            s.schema.nature = name(QStringLiteral("natureField"));
+            s.schema.walls = name(QStringLiteral("wallField"));
+            s.schema.roofs = name(QStringLiteral("roofField"));
+            s.schema.year = name(QStringLiteral("yearField"));
+            s.schema.color = name(QStringLiteral("colorField"));
         }
         const QJsonArray bounds = o.value(QStringLiteral("bounds")).toArray();   // ouest, sud, est, nord, en degrés
         if (bounds.size() == 4) {
