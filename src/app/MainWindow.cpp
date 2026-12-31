@@ -47,10 +47,9 @@
  *
  * @param catalogPath chemin du catalogue
  * @param config réglages de départ
- * @param procedural vrai pour cocher la planète procédurale au lieu des données en ligne
  * @param explicitCatalog vrai si le catalogue est imposé au lancement ; l'état enregistré des couches est alors ignoré
  */
-MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool procedural, bool explicitCatalog) {
+MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool explicitCatalog) {
     m_defaultCatalog = catalogPath;
     setWindowTitle(QStringLiteral("GlobeFusion %1").arg(QCoreApplication::applicationVersion()));
     resize(1500, 900);
@@ -83,8 +82,7 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     addDockWidget(Qt::BottomDockWidgetArea, credits);
 
     QMenu* file = menuBar()->addMenu(tr("&Fichier"));
-    file->addAction(tr("Afficher les données en ligne"), this, [this, catalogPath] { openCatalog(catalogPath); });
-    file->addAction(tr("Afficher la planète procédurale (sans réseau)"), this, [this, catalogPath] { openCatalog(catalogPath, true); });
+    file->addAction(tr("Revenir au catalogue d'origine"), this, [this, catalogPath] { openCatalog(catalogPath); });
     file->addAction(tr("Ouvrir un catalogue de couches..."), this, [this] {
         const QString path = QFileDialog::getOpenFileName(this, tr("Catalogue"), QCoreApplication::applicationDirPath() + QStringLiteral("/data"), tr("JSON (*.json)"));
         if (!path.isEmpty()) openCatalog(path);
@@ -125,8 +123,8 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     tools->setExpanded(false);   // laisse toute la hauteur aux couches ; touche P pour l'ouvrir
     buildSearch();
     buildDownloads();
-    openCatalog(catalogPath, procedural);
-    if (!procedural && !explicitCatalog) restoreLayers();
+    openCatalog(catalogPath);
+    if (!explicitCatalog) restoreLayers();
     if (!QSslSocket::supportsSsl())
         QMessageBox::warning(this, tr("Téléchargement impossible"),
             tr("Qt ne trouve pas son module de connexion sécurisée (HTTPS) : aucune donnée en ligne ne peut être chargée.\n"
@@ -433,9 +431,8 @@ void MainWindow::updateDownloads() {
  * démarrage, le catalogue intégré à l'exécutable prend le relais, pour que la liste ne soit jamais vide.
  *
  * @param path chemin du catalogue
- * @param procedural vrai pour cocher la planète procédurale au lieu des données en ligne
  */
-void MainWindow::openCatalog(const QString& path, bool procedural) {
+void MainWindow::openCatalog(const QString& path) {
     QString error;
     QStringList warnings;
     QList<LayerSource> sources = loadCatalog(path, error, warnings);
@@ -443,12 +440,11 @@ void MainWindow::openCatalog(const QString& path, bool procedural) {
     if (sources.isEmpty()) {
         QMessageBox::warning(this, tr("Catalogue"), error);
         const QString builtIn = QStringLiteral(":/data/worldwind.json");
-        if (m_globe->sources().isEmpty() && path != builtIn) openCatalog(builtIn, procedural);
+        if (m_globe->sources().isEmpty() && path != builtIn) openCatalog(builtIn);
         return;
     }
     m_catalog = path;
     m_locals.clear();
-    if (procedural) showProcedural(sources);
     m_globe->setSources(sources);
     m_data->rebuild();
     updateCredits();

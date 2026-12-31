@@ -24,10 +24,9 @@ public:
      *
      * @param catalogPath chemin du catalogue
      * @param config réglages de départ
-     * @param procedural vrai pour cocher la planète procédurale au lieu des données en ligne
      * @param explicitCatalog vrai si le catalogue est imposé au lancement ; l'état enregistré des couches est alors ignoré
      */
-    MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool procedural, bool explicitCatalog);
+    MainWindow(const QString& catalogPath, const gf::WorldWindConfig& config, bool explicitCatalog);
 
 protected:
     /**
@@ -54,9 +53,8 @@ private:
      * @brief Charge un catalogue et affiche les erreurs éventuelles.
      *
      * @param path chemin du catalogue
-     * @param procedural vrai pour cocher la planète procédurale au lieu des données en ligne
      */
-    void openCatalog(const QString& path, bool procedural = false);
+    void openCatalog(const QString& path);
     /**
      * @brief Demande des fichiers à l'utilisateur, les ajoute et cadre la vue dessus.
      *

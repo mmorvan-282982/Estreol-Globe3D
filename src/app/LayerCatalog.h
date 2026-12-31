@@ -3,6 +3,7 @@
  * @brief Catalogue de couches : lecture du JSON et ajout de fichiers locaux.
  */
 #pragma once
+#include "data/HeightReply.h"
 #include "render/GlobeRenderer.h"
 #include <QList>
 #include <QString>
@@ -11,7 +12,8 @@
 /** @brief Relief fin et régional, servi en ligne, à fondre dans le relief mondial. */
 struct ReliefDetail {
     int layer = 0;   ///< Indice de la couche d'origine, pour signaler ses pannes
-    QString url;   ///< Adresse avec {bbox} ou {z} {x} {y}, altitudes flottantes sur 32 bits
+    QString url;   ///< Adresse avec {bbox} ou {z} {x} {y}, altitudes au format @c format
+    gf::HeightFormat format = gf::HeightFormat::Raw32;   ///< Format des réponses
     gf::Coverage area;   ///< Zone et niveaux servis
     bool surface = false;   ///< Contient les bâtiments et la végétation
     QString groundUrl;   ///< Surface : altitudes du sol nu, pour ôter ce que le moteur dessine lui-même ; facultatif
@@ -21,24 +23,21 @@ struct ReliefDetail {
 
 /** @brief Couche et origine de ses données. */
 struct LayerSource {
-    /**
-     * @brief Indique une couche calculée, sans fichier ni réseau.
-     *
-     * @details Reconnaît le préfixe d'adresse réservé à la planète procédurale.
-     *
-     * @return vrai pour une couche procédurale
-     */
-    bool isProcedural() const { return url.startsWith(QLatin1String("synthetic://")); }
     /** @brief Description transmise au moteur. */
     gf::LayerDesc desc;
-    QString url;            ///< Avec {z} {x} {y} ou {bbox} (WMS), ou synthetic://elevation|imagery|night
+    QString url;            ///< Avec {z} {x} {y}, {bbox} (WMS), ou {west} {south} {east} {north}
     QString tileJson;       ///< Bâtiments : document qui donne l'adresse des tuiles, si elle change à chaque édition
     gf::BuildingSchema schema;   ///< Bâtiments : noms des attributs
     gf::VegetationSchema plants;   ///< Végétation : noms des attributs
-    QString canopyUrl;   ///< Végétation : hauteurs mesurées, facultatif ; adresse avec {bbox}, valeurs flottantes sur 32 bits
+    QString canopyUrl;   ///< Végétation : hauteurs mesurées, facultatif ; adresse avec {bbox}, valeurs au format @c heightFormat
+    QString canopyGroundUrl;   ///< Végétation : altitudes du sol, si canopyUrl donne celles de la surface au lieu de hauteurs ; facultatif
+    QString cropsUrl;   ///< Végétation : parcelles agricoles déclarées, facultatif ; réponse GeoJSON en EPSG:3857
     QString standsUrl;   ///< Végétation : peuplements et essences, facultatif ; adresse avec {bbox}, réponse GeoJSON en EPSG:3857
     QString infraredUrl;   ///< Végétation : photo infrarouge fausses couleurs, facultatif ; adresse avec {bbox}
-    QString colorUrl;   ///< Végétation : photo en couleurs naturelles, facultatif ; adresse avec {bbox}
+    QString colorUrl;   ///< Végétation : photo en couleurs naturelles, facultatif ; adresse avec {bbox}, ou {z} {x} {y} avec colorZoom
+    int colorZoom = 0;   ///< Végétation : niveaux de plus demandés à colorUrl quand elle sert des tuiles, assemblées ensuite
+    gf::HeightFormat heightFormat = gf::HeightFormat::Raw32;   ///< Format de toutes les hauteurs de la couche
+    bool lidarSurface = false;   ///< Bâtiments : lidarUrl donne l'altitude de la surface ; groundUrl en est alors retranché
     QString lidarUrl;   ///< Bâtiments : hauteurs LiDAR au-dessus du sol, facultatif ; adresse avec {bbox}
     QString groundUrl;   ///< Bâtiments, relief de surface : altitudes du sol nu, facultatif ; adresse avec {bbox}
     bool surface = false;   ///< Relief fin : modèle de surface, avec bâtiments et végétation
@@ -60,13 +59,6 @@ struct LayerSource {
  * @param[in,out] sources couches du catalogue
  */
 void linkDetails(QList<LayerSource>& sources);
-
-/**
- * @brief Coche les couches procédurales et décoche les couches en ligne.
- *
- * @param[in,out] sources couches du catalogue
- */
-void showProcedural(QList<LayerSource>& sources);
 
 /**
  * @brief Lit un catalogue JSON.

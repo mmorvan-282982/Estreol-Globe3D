@@ -31,14 +31,14 @@ int main(int argc, char** argv) {
     // Ces noms servent à trouver la configuration, lue dès maintenant.
     QCoreApplication::setOrganizationName(QStringLiteral("GlobeFusion"));
     QCoreApplication::setApplicationName(QStringLiteral("GlobeFusion"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.13.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.14.0"));
     QApplication::setStyle(QStringLiteral("Fusion"));   // même apparence partout, lisible sur les panneaux sombres
     QApplication app(argc, argv);
 
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.addVersionOption();
-    const QCommandLineOption offline(QStringLiteral("offline"), QStringLiteral("Coche la planète procédurale au départ ; les couches en ligne restent disponibles."));
+    const QCommandLineOption offline(QStringLiteral("offline"), QStringLiteral("N'utilise que les données déjà présentes dans le cache disque."));
     const QCommandLineOption catalog(QStringLiteral("catalog"), QStringLiteral("Catalogue de couches JSON."), QStringLiteral("fichier"));
     const QCommandLineOption settings(QStringLiteral("worldwind"), QStringLiteral("Réglages au format worldwind.xml."), QStringLiteral("fichier"));
     const QCommandLineOption reset(QStringLiteral("reset"), QStringLiteral("Oublie la configuration enregistrée."));
@@ -51,8 +51,9 @@ int main(int argc, char** argv) {
     QString error;
     if (!config.load(parser.isSet(settings) ? parser.value(settings) : data + QStringLiteral("worldwind.xml"), error))
         qWarning().noquote() << error << "; réglages par défaut";
+    if (parser.isSet(offline)) config.offline = true;
     if (parser.isSet(reset)) QFile::remove(configPath());
-    MainWindow window(path, config, parser.isSet(offline), parser.isSet(catalog));
+    MainWindow window(path, config, parser.isSet(catalog));
     window.show();
     return QApplication::exec();
 }

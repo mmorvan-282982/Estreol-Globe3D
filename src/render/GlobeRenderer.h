@@ -130,6 +130,7 @@ struct RenderSettings {
     bool facadePhotos = true;    ///< Photos de rue sur les murs
     float windStrength = 0.35f;  ///< Force du vent dans les arbres, de 0 (immobiles) à 1 (tempête)
     float treeDensity = 1.f;     ///< Part des arbres dessinés, de 0 à 1
+    float fieldRange = 320.f;    ///< Distance jusqu'à laquelle herbe et cultures sont dessinées (m), 0 pour aucune
     Upscale upscale = Upscale::Auto;   ///< Taille de rendu et cumul des images
     bool neural = false;         ///< Rendu neuronal de DLSS 5, s'il est disponible
     bool sharpen = true;         ///< Accentuation de l'image
@@ -144,6 +145,9 @@ struct RenderStats {
     int facades = 0;   ///< Photos de façades en mémoire
     int trees = 0;   ///< Arbres dessinés
     int nearestSpecies = -1;   ///< Essence de l'arbre le plus proche du point visé, -1 si aucun
+    int tufts = 0;   ///< Carrés d'herbe et de culture dessinés
+    Crop crop = Crop::None;   ///< Culture du point visé
+    bool cropDeclared = false;   ///< Vrai si cette culture vient d'un registre, faux si elle est estimée
     int baseLayer = -1;   ///< Photo du sol montrée au point visé, -1 si aucune
     double baseResolution = 0;   ///< Finesse de ce qui est montré au point visé (m par pixel)
     int renderWidth = 0, renderHeight = 0;   ///< Taille de calcul de la scène
@@ -299,6 +303,10 @@ public:
 private:
     /** @brief Jeu de liaisons, avec sa réserve pour pouvoir le rendre. */
     struct DescriptorSet { VkDescriptorSet handle = VK_NULL_HANDLE; VkDescriptorPool pool = VK_NULL_HANDLE; };
+    /** @brief Carré d'herbe ou de culture posé sur le relief. */
+    struct SownTuft { Tuft tuft; float pos[3]; float ground; float slope[2]; };   ///< Position à l'altitude 0, relative au centre de la tuile ; altitude ; pente vers l'est et le nord
+    /** @brief Semis d'un carré de végétation. */
+    struct SownSquare { QList<SownTuft> tufts; quint64 epoch = 0; float ground = 0; };
     /** @brief Tuile en cache GPU, ou souvenir d'un échec. */
     struct Texture {
         bool ready = false, failed = false, permanent = false;   ///< Chargée ; en échec ; échec définitif
@@ -321,6 +329,7 @@ private:
         QList<GrownTree> grown;   ///< Arbres, dans le même ordre
         QList<quint64> grownEpoch;   ///< Pour chaque carré, version du relief sur laquelle il est posé, 0 si aucune
         QList<float> grownGround;   ///< Altitude moyenne de chaque carré (m)
+        QList<SownSquare> sown;   ///< Herbe et cultures de chaque carré, semées seulement quand on s'en approche
     };
     /** @brief Maillage d'une tuile, relatif à son centre. */
     struct Mesh { vk::Buffer vbo; Vec3d center; quint64 lastUse = 0; };
@@ -475,7 +484,7 @@ private:
     /** @brief Données d'une forme d'arbre, celles de tree_draw.glsl. */
     struct TreeDraw { float shift[3], time, up[3], wind, east[3], gust0, north[3], gust1, windDir[3], unused, bark[4]; };
     /** @brief Arbre à dessiner, relatif à la caméra, 28 octets. */
-    struct TreeInstance { float pos[3], height, width, turn; quint8 tint[4]; };
+    struct TreeInstance { float pos[3], height, width, turn; quint8 tint[4]; float slope[2]; };
 
     // --- Commandes et transferts ----------------------------------------------------------
     static constexpr int kInFlight = 2;   ///< Images préparées d'avance par le processeur
@@ -788,6 +797,12 @@ private:
      */
     void chooseTrees(int viewportH);
     /**
+     * @brief Sème l'herbe et les cultures proches, puis choisit les carrés à dessiner. Appelée par chooseTrees().
+     *
+     * @param viewportH hauteur de rendu (pixels)
+     */
+    void chooseTufts(int viewportH);
+    /**
      * @brief Dessine les arbres choisis.
      *
      * @param origin origine des coordonnées de rendu (m, ECEF)
@@ -809,7 +824,7 @@ private:
     double m_treeFull = 0;   ///< Distance jusqu'à laquelle tous les arbres sont dessinés (m)
     double m_treeLoad = 1;   ///< Part des arbres gardée pour tenir la limite, de 0 à 1
     QList<double> m_forestKey;   ///< Vue et réglages pour lesquels les arbres ont été choisis
-    int m_shownTrees = 0, m_nearestSpecies = -1;   ///< Arbres choisis dans la vue ; essence la plus proche du point visé
+    int m_shownTrees = 0, m_shownTufts = 0, m_nearestSpecies = -1;   ///< Arbres choisis dans la vue ; essence la plus proche du point visé
     double m_tallestTree = 0;   ///< Taille à l'écran du plus grand arbre (pixels)
     bool m_animated = false;   ///< Vrai si le vent agite des arbres visibles
     quint64 m_reliefEpoch = 1;   ///< Augmente à chaque changement du relief chargé

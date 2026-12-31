@@ -130,6 +130,16 @@ QSharedPointer<RasterFile> openRaster(const QString& path, const RasterOptions& 
  */
 QSharedPointer<RasterFile> openTiff(const QString& path, const RasterOptions& o, QString& error);
 /**
+ * @brief Ouvre un TIFF reçu du réseau, gardé en mémoire.
+ *
+ * Le géoréférencement n'est pas lu : l'emprise est déjà connue de celui qui l'a demandé.
+ *
+ * @param bytes contenu du fichier
+ * @param[out] error raison de l'échec
+ * @return le fichier ouvert, ou un pointeur nul
+ */
+QSharedPointer<RasterFile> openTiffData(const QByteArray& bytes, QString& error);
+/**
  * @brief Ouvre une grille ASCII ESRI, chargée entièrement en mémoire.
  *
  * @param path chemin du fichier

@@ -1,7 +1,7 @@
 # Documentation du code : lancer « doxygen » à la racine, puis ouvrir docs/doxygen/html/index.html
 PROJECT_NAME           = GlobeFusion
 PROJECT_BRIEF          = "Globe 3D : fusion de relief et d'imagerie"
-PROJECT_NUMBER         = 0.5.1
+PROJECT_NUMBER = 0.14.0
 OUTPUT_DIRECTORY       = docs/doxygen
 OUTPUT_LANGUAGE        = French
 INPUT                  = README.md src tests

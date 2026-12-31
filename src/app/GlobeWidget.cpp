@@ -267,7 +267,7 @@ void GlobeWidget::setRelief(int layer) {
  * @brief Réagit à la panne ou au retour d'une source.
  *
  * @details Transmet l'information au panneau. Si la source en panne est le relief affiché, passe au premier autre relief
- * qui n'est pas lui-même en panne, pour ne pas laisser un globe lisse. Le relief procédural est exclu : il est inventé. Le relief d'origine n'est pas rétabli de lui-même
+ * qui n'est pas lui-même en panne, pour ne pas laisser un globe lisse. Le relief d'origine n'est pas rétabli de lui-même
  * s'il revient : l'utilisateur garde le choix.
  *
  * @param layer indice de la couche
@@ -281,7 +281,7 @@ void GlobeWidget::watchSource(int layer, bool available) {
     const gf::LayerDesc& lost = m_sources.at(layer).desc;
     if (lost.type != gf::LayerType::Elevation || !lost.visible) return;
     for (int i = 0; i < int(m_sources.size()); ++i)
-        if (m_sources.at(i).desc.type == gf::LayerType::Elevation && !m_down.contains(i) && !m_sources.at(i).isProcedural()) { setRelief(i); return; }
+        if (m_sources.at(i).desc.type == gf::LayerType::Elevation && !m_down.contains(i)) { setRelief(i); return; }
 }
 
 /**
@@ -507,6 +507,8 @@ void GlobeWidget::updateStatus() {
         const gf::Species& e = gf::species(s.nearestSpecies);
         tree = QStringLiteral("  |  arbre visé : %1 (%2)").arg(QString::fromUtf8(e.name), QString::fromUtf8(e.latin));
     }
+    if (s.crop != gf::Crop::None)
+        tree += QStringLiteral("  |  parcelle visée : %1 (%2)").arg(QString::fromUtf8(gf::cropName(s.crop)), s.cropDeclared ? QStringLiteral("déclarée") : QStringLiteral("estimée"));
     emit statusChanged(QStringLiteral("%1  |  distance %2 km  |  %3 img/s  |  %4 tuiles (niveau %5), %6 en attente  |  relief : %7%8")
         .arg(where).arg(m_camera.range / 1000.0, 0, 'f', 1).arg(m_fps, 0, 'f', 0)
         .arg(s.tiles).arg(s.deepestLevel).arg(s.wanted)

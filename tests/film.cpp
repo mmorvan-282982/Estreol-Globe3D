@@ -8,7 +8,7 @@
  * Une ligne par clé : t lat lon portée cap inclinaison soleilLat soleilLon exagération courbes teintes pentes
  * opacitéLocale.
  */
-#include "core/Synthetic.h"
+#include "Synthetic.h"
 #include "render/GlobeRenderer.h"
 #include "Headless.h"
 #include <QAtomicInt>

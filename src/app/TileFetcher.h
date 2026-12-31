@@ -90,7 +90,7 @@ signals:
 
 private:
     /**
-     * @brief Lance la production d'une tuile : réseau, calcul procédural ou fichiers locaux.
+     * @brief Lance la production d'une tuile : réseau ou fichiers locaux.
      *
      * @param key tuile
      */
@@ -145,6 +145,7 @@ private:
      * @param raw taille de grille attendue pour chaque réponse, 0 si elle n'est pas une grille de nombres
      * @param done fonction appelée avec les réponses, sauf si le catalogue a changé entre-temps
      */
+    static constexpr int kLastPart = 6;   ///< Végétation : première tuile de la photo en couleurs ; toutes partagent la même santé
     void gather(const QStringList& urls, int layer, const QList<int>& raw, const std::function<void(const Answers&)>& done);
     /**
      * @brief Télécharge les bâtiments d'une tuile avec les mesures LiDAR de leurs toits.

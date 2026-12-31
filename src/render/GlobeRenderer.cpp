@@ -148,8 +148,8 @@ bool GlobeRenderer::buildPipelines(VkPipeline* out, QString& error) {
         {0, 0, VK_FORMAT_R32G32B32_SFLOAT, quint32(offsetof(TreeVertex, pos))}, {1, 0, VK_FORMAT_R8G8B8A8_SNORM, quint32(offsetof(TreeVertex, normal))},
         {2, 0, VK_FORMAT_R16G16_UNORM, quint32(offsetof(TreeVertex, uv))}, {3, 0, VK_FORMAT_R8G8B8A8_UNORM, quint32(offsetof(TreeVertex, part))},
         {4, 1, VK_FORMAT_R32G32B32_SFLOAT, quint32(offsetof(TreeInstance, pos))}, {5, 1, VK_FORMAT_R32G32B32_SFLOAT, quint32(offsetof(TreeInstance, height))},
-        {6, 1, VK_FORMAT_R8G8B8A8_UNORM, quint32(offsetof(TreeInstance, tint))}};
-    static_assert(offsetof(TreeInstance, turn) == offsetof(TreeInstance, height) + 8 && sizeof(TreeInstance) == 28 && sizeof(TreeVertex) == 24);
+        {6, 1, VK_FORMAT_R8G8B8A8_UNORM, quint32(offsetof(TreeInstance, tint))}, {7, 1, VK_FORMAT_R32G32_SFLOAT, quint32(offsetof(TreeInstance, slope))}};
+    static_assert(offsetof(TreeInstance, turn) == offsetof(TreeInstance, height) + 8 && sizeof(TreeInstance) == 36 && sizeof(TreeVertex) == 24);
     constexpr VkFormat kColor = VK_FORMAT_R16G16B16A16_SFLOAT, kScreen = VK_FORMAT_R8G8B8A8_UNORM;
     struct Recipe {
         const char *vertex, *fragment;
@@ -687,6 +687,7 @@ void GlobeRenderer::freeTexture(Texture& t) {
     t.grown = {};
     t.grownEpoch = {};
     t.grownGround = {};
+    t.sown = {};
     t.bytes = 0;
 }
 
@@ -807,6 +808,7 @@ void GlobeRenderer::upload(TilePayload& p) {
         t.grown = QList<GrownTree>(p.plants->spots.size());
         t.grownEpoch = QList<quint64>(chunks, 0);
         t.grownGround = QList<float>(chunks, 0.f);
+        t.sown = QList<SownSquare>(p.plants->fields.side ? chunks : 0);
         t.bytes = p.plants->spots.size() * qsizetype(sizeof(TreeSpot) + sizeof(GrownTree));
         constexpr int side = VegetationMesh::kCover;
         if (p.plants->cover.size() == qsizetype(side) * side * 4) {   // sans place sur la carte, la photo reste simplement telle quelle
@@ -1974,7 +1976,7 @@ void GlobeRenderer::collectPlants(const QList<VisibleTile>& tiles) {
     int level = 99;
     for (const LayerDesc& l : std::as_const(m_layers))
         if (l.type == LayerType::Vegetation && l.active()) level = qMin(level, qMax(l.minLevel, kBuildingCell));
-    if (level == 99 || settings.treeDensity <= 0) return;
+    if (level == 99 || (settings.treeDensity <= 0 && settings.fieldRange <= 0)) return;
     const auto pick = [&](const TileId& cell, bool ask) {
         for (int s = 0; s < int(m_layers.size()); ++s) {
             const LayerDesc& l = m_layers[s];
@@ -1986,7 +1988,7 @@ void GlobeRenderer::collectPlants(const QList<VisibleTile>& tiles) {
             if (!it->ready || !it->plants || it->plants->side < VegetationMesh::kChunks) continue;
             const int cells = 1 << (kBuildingCell - key.id.z);
             const Plot p{key, (cell.x - key.id.x * cells) * VegetationMesh::kChunks, (cell.y - key.id.y * cells) * VegetationMesh::kChunks};
-            bool any = false;
+            bool any = it->plants->fields.side > 0;
             for (int y = p.y; y < p.y + VegetationMesh::kChunks && !any; ++y)
                 any = it->plants->first[y * it->plants->side + p.x + VegetationMesh::kChunks] > it->plants->first[y * it->plants->side + p.x];
             if (!any) continue;
@@ -2026,7 +2028,7 @@ void GlobeRenderer::gatherTrees(int viewportH) {
     m_batches = QList<Batch>(m_forest.size(), Batch{0, 0});
 
     // Sous le vent seul, rien de ce qui suit ne change : le choix de l'image précédente resservira tel quel.
-    QList<double> key = {double(viewportH), double(settings.exaggeration), double(settings.treeDensity), m_treeLoad, double(m_reliefEpoch), double(m_cascadeCount), double(m_plots.size())};
+    QList<double> key = {double(viewportH), double(settings.exaggeration), double(settings.treeDensity), double(settings.fieldRange), m_treeLoad, double(m_reliefEpoch), double(m_cascadeCount), double(m_plots.size())};
     for (const Vec3d& a : {m_view.position, m_view.forward, m_view.right, m_cascades[0].box.center, m_cascades[0].box.z}) { key.append(a.x); key.append(a.y); key.append(a.z); }
     for (double a : {m_view.tanX, m_view.tanY, m_cascades[0].box.radius, m_cascades[1].box.radius}) key.append(a);
     for (const Plot& p : std::as_const(m_plots)) key.append(double(p.key.id.x) * 1048576.0 + p.key.id.y + p.key.source * 1e14 + p.x * 0.001 + p.y * 0.00001);
@@ -2036,7 +2038,18 @@ void GlobeRenderer::gatherTrees(int viewportH) {
     }
     stats.trees = m_shownTrees;
     stats.nearestSpecies = m_nearestSpecies;
-    m_animated = settings.windStrength > 0 && m_tallestTree > 12;   // plus loin, le mouvement ferait moins d'un pixel
+    stats.tufts = m_shownTufts;
+    stats.crop = Crop::None;
+    const Geodetic target = toGeodetic(m_view.position + m_view.forward * (m_view.nearPlane * 1000));   // le point visé, dont vient le plan proche
+    for (const Plot& p : std::as_const(m_plots)) {
+        const VegetationMesh& m = *m_textures[p.key].plants;
+        const Parcel* parcel = m.fields.at(lonToTile(target.lon, m.id.z) - m.id.x, latToTile(target.lat, m.id.z) - m.id.y);
+        if (!parcel) continue;
+        stats.crop = parcel->crop;
+        stats.cropDeclared = parcel->declared;
+        break;
+    }
+    m_animated = settings.windStrength > 0 && (m_tallestTree > 12 || m_shownTufts > 0);   // plus loin, le mouvement ferait moins d'un pixel
 
     // Envoi, tous les arbres à la suite.
     qsizetype total = 0;
@@ -2067,9 +2080,15 @@ void GlobeRenderer::gatherTrees(int viewportH) {
 void GlobeRenderer::chooseTrees(int viewportH) {
     constexpr int kMost = 110000, kBudget = 6000;   // arbres dessinés dans la vue ; arbres posés par image
     for (QList<TreeInstance>& f : m_forest) f.clear();
-    m_shownTrees = 0;
+    m_shownTrees = m_shownTufts = 0;
     m_tallestTree = 0;
+    m_nearestSpecies = -1;
     if (m_plots.isEmpty()) return;
+    chooseTufts(viewportH);
+    if (settings.treeDensity <= 0) {
+        if (m_unsettled) m_forestKey.clear();
+        return;
+    }
 
     struct Square { Texture* t; int index; double distance; quint8 passes; };
     QList<Square> squares;
@@ -2126,7 +2145,6 @@ void GlobeRenderer::chooseTrees(int viewportH) {
     double tallest = 0, nearest = 1e300;
     int shown = 0;
     const double aim = v.nearPlane * 1000;   // distance du point visé, dont vient le plan proche
-    m_nearestSpecies = -1;
     for (const Square& q : std::as_const(squares)) {
         const Texture& t = *q.t;
         if (!t.grownEpoch[q.index]) continue;
@@ -2173,6 +2191,122 @@ void GlobeRenderer::chooseTrees(int viewportH) {
     if (shown > kMost) m_treeLoad = qMax(0.1, m_treeLoad * qMax(0.7, double(kMost) * 0.97 / shown));
     else if (m_treeLoad < 1 && shown < kMost * 3 / 4) m_treeLoad = qMin(1.0, m_treeLoad * 1.03);
     if (m_unsettled) m_forestKey.clear();   // il reste des arbres à poser : recommencer à l'image suivante
+}
+
+/**
+ * @details Un carré n'est semé qu'à l'approche de l'observateur, dans la limite d'un quota par image. L'altitude est lue aux nœuds d'une grille, dont vient aussi
+ * la pente : un champ en côte suit le sol. Près de l'observateur, tous les carrés sont dessinés ; plus loin, un sur quatre, deux fois plus large. Au-delà, la
+ * photo montre déjà le champ.
+ */
+void GlobeRenderer::chooseTufts(int viewportH) {
+    constexpr int kBudget = 12000;   // carrés semés par image
+    constexpr double kNear = 95;   // distance jusqu'à laquelle aucun carré n'est sauté (m)
+    const double farthest = double(settings.fieldRange);
+    const ViewState& v = m_view;
+    const double exag = double(settings.exaggeration), slantX = qSqrt(1 + v.tanX * v.tanX), slantY = qSqrt(1 + v.tanY * v.tanY), scale = viewportH / (2 * v.tanY);
+    struct Square { Texture* t; int index; double distance; bool shown, shadow; };
+    QList<Square> squares;
+    for (const Plot& p : std::as_const(m_plots)) {
+        Texture* t = &m_textures[p.key];
+        if (t->sown.isEmpty()) continue;
+        const VegetationMesh& m = *t->plants;
+        const Vec3d base = m.center - v.position;
+        for (int k = 0; k < VegetationMesh::kChunks * VegetationMesh::kChunks; ++k) {
+            const int i = (p.y + k / VegetationMesh::kChunks) * m.side + p.x + k % VegetationMesh::kChunks;
+            SownSquare& s = t->sown[i];
+            // Altitude pas encore connue : celle du sol sous le point visé en tient lieu.
+            const double ground = s.epoch ? double(s.ground) : groundHeight(tileLat(m.id.y + (i / m.side + 0.5) / m.side, m.id.z), tileLon(m.id.x + (i % m.side + 0.5) / m.side, m.id.z));
+            const Vec3d at = base + m.chunks[i] + m.up * (qMax(0.0, ground) * exag);
+            const double reach = m.reach + 30, d = length(at), depth = dot(at, v.forward);
+            if (d - reach > farthest) {
+                if (d - reach > 2.5 * farthest && s.epoch) s = {};   // loin derrière : rend la mémoire
+                continue;
+            }
+            const bool shown = depth > -reach && qFabs(dot(at, v.right)) < depth * v.tanX + reach * slantX && qFabs(dot(at, v.up)) < depth * v.tanY + reach * slantY;
+            bool shadow = false;
+            if (m_cascadeCount > 0) {
+                const ShadowBox& b = m_cascades[0].box;
+                const Vec3d q = at + v.position - b.center;
+                shadow = qFabs(dot(q, b.x)) < b.radius + reach && qFabs(dot(q, b.y)) < b.radius + reach;
+            }
+            if (shown || shadow) squares.append(Square{t, i, d, shown, shadow});
+        }
+    }
+    std::sort(squares.begin(), squares.end(), [](const Square& a, const Square& b) { return a.distance < b.distance; });
+
+    int budget = kBudget;
+    for (int stale = 0; stale < 2; ++stale)
+        for (const Square& q : std::as_const(squares)) {
+            SownSquare& s = q.t->sown[q.index];
+            if (s.epoch == m_reliefEpoch || (s.epoch != 0) != (stale == 1)) continue;
+            if (budget <= 0) { m_unsettled = true; break; }
+            const VegetationMesh& m = *q.t->plants;
+            const double size = 1.0 / m.side, x0 = (q.index % m.side) * size, y0 = (q.index / m.side) * size, meters = m.reach / 0.7072 * m.side;
+            if (!s.epoch) {
+                for (const Tuft& t : sowTufts(m.fields, x0, y0, size, meters)) {
+                    const Vec3d p = toEcef({tileLat(m.id.y + double(t.y), m.id.z), tileLon(m.id.x + double(t.x), m.id.z), 0}) - m.center;
+                    s.tufts.append(SownTuft{t, {float(p.x), float(p.y), float(p.z)}, 0, {0, 0}});
+                }
+            }
+            constexpr int kGrid = 24;   // un nœud tous les 4 m environ
+            float grid[(kGrid + 1) * (kGrid + 1)];
+            double sum = 0;
+            for (int k = 0; k < (kGrid + 1) * (kGrid + 1); ++k) {
+                grid[k] = s.tufts.isEmpty() ? 0.f : float(groundHeight(tileLat(m.id.y + y0 + double(k / (kGrid + 1)) / kGrid * size, m.id.z), tileLon(m.id.x + x0 + double(k % (kGrid + 1)) / kGrid * size, m.id.z)));
+                sum += double(grid[k]);
+            }
+            const float cell = float(size * meters / kGrid);
+            for (SownTuft& t : s.tufts) {
+                const float fx = float((double(t.tuft.x) - x0) / size * kGrid), fy = float((double(t.tuft.y) - y0) / size * kGrid);
+                const int i = qBound(0, int(fx), kGrid - 1), j = qBound(0, int(fy), kGrid - 1);
+                const float a = fx - float(i), b = fy - float(j), *g = grid + j * (kGrid + 1) + i, nw = g[0], ne = g[1], sw = g[kGrid + 1], se = g[kGrid + 2];
+                t.ground = (nw * (1 - a) + ne * a) * (1 - b) + (sw * (1 - a) + se * a) * b;
+                t.slope[0] = ((ne - nw) * (1 - b) + (se - sw) * b) / cell;
+                t.slope[1] = ((nw - sw) * (1 - a) + (ne - se) * a) / cell;
+            }
+            s.ground = float(sum / ((kGrid + 1) * (kGrid + 1)));
+            s.epoch = m_reliefEpoch;
+            budget -= 200 + int(s.tufts.size());
+        }
+
+    int shown = 0;
+    for (const Square& q : std::as_const(squares)) {
+        const SownSquare& s = q.t->sown[q.index];
+        if (!s.epoch) continue;
+        const VegetationMesh& m = *q.t->plants;
+        const Vec3d base = m.center - v.position;
+        for (const SownTuft& t : s.tufts) {
+            const Vec3d at = base + Vec3d{double(t.pos[0]), double(t.pos[1]), double(t.pos[2])} + m.up * (qMax(0.0, double(t.ground)) * exag);
+            const double d = qMax(0.5, length(at));
+            if (d > farthest || (!t.tuft.sparse && d > kNear * 1.15)) continue;
+            const double pixels = double(t.tuft.height) * exag * scale / d;
+            if (pixels < 0.7) continue;
+            // Hors du champ, à l'unité : un carré de cent mètres en contient près de deux mille.
+            const double depth = dot(at, v.forward), reach = 4;
+            const bool seen = q.shown && depth > -reach && qFabs(dot(at, v.right)) < depth * v.tanX + reach * slantX && qFabs(dot(at, v.up)) < depth * v.tanY + reach * slantY;
+            const bool shade = q.shadow && t.tuft.height > 0.35f && d < 70;
+            if (!seen && !shade) continue;
+            // Les carrés sautés s'effacent peu à peu pendant que leurs voisins s'élargissent.
+            const double thin = qBound(0.0, (d - kNear * 0.75) / (kNear * 0.40), 1.0), fade = qMin(1.0, (farthest - d) / (0.25 * farthest)) * qMin(1.0, (pixels - 0.5) / 0.8);
+            const double grow = t.tuft.sparse ? fade : fade * (1 - thin);
+            if (grow <= 0.04) continue;
+            TreeInstance e = {};
+            put(e.pos, at);
+            e.height = float(double(t.tuft.height) * exag * grow);
+            e.width = t.tuft.width * float(t.tuft.sparse ? 1 + thin : 1.0);
+            e.turn = t.tuft.turn;
+            std::copy(t.tuft.tint, t.tuft.tint + 3, e.tint);
+            e.tint[3] = t.tuft.random;
+            for (int k = 0; k < 2; ++k) e.slope[k] = t.ground > 0 ? t.slope[k] * float(exag) : 0.f;
+            const int shape = (t.tuft.species * TreeModels::kVariants + t.tuft.variant) * TreeModels::kDetails;
+            if (seen) {
+                m_forest[shape + (d < 22 ? 0 : d < 70 ? 1 : 2)].append(e);
+                ++shown;
+            }
+            if (shade) m_forest[kTreeShapes + shape + 2].append(e);
+        }
+    }
+    m_shownTufts = shown;
 }
 
 /**

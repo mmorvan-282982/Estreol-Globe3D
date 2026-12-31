@@ -369,6 +369,9 @@ QWidget* ToolPanel::buildVegetation() {
     auto* density = realSlider(0, 1, double(s.treeDensity), bind(s.treeDensity));
     density->setToolTip(tr("Part des arbres dessinés : à baisser si l'affichage ralentit"));
     f->addRow(tr("Densité"), density);
+    auto* fields = realSlider(0, 600, double(s.fieldRange), bind(s.fieldRange));
+    fields->setToolTip(tr("Distance jusqu'à laquelle l'herbe et les cultures sont dessinées en volume (m). À 0, seule la photo reste."));
+    f->addRow(tr("Herbe et champs"), fields);
     return box;
 }
 

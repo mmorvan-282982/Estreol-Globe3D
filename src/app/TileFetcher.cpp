@@ -4,7 +4,6 @@
  */
 #include "TileFetcher.h"
 #include "data/LidarRoof.h"
-#include "core/Synthetic.h"
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -16,6 +15,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
+#include <algorithm>
 
 /**
  * @brief Construit le chargeur.
@@ -71,7 +71,7 @@ void TileFetcher::setSources(const QList<LayerSource>& sources) {
     m_sources = sources;
     m_hosts.clear();
     for (const LayerSource& s : sources) {
-        const bool online = !s.url.isEmpty() && !s.url.startsWith(QLatin1String("synthetic://"));
+        const bool online = !s.url.isEmpty();
         m_hosts.append(online ? QUrl(s.url).host() : QUrl(s.tileJson).host());
     }
     for (int i = 0; i < int(sources.size()); ++i)
@@ -101,9 +101,9 @@ void TileFetcher::update(const QList<gf::TileKey>& wanted) {
 }
 
 /**
- * @brief Lance la production d'une tuile : réseau, calcul procédural ou fichiers locaux.
+ * @brief Lance la production d'une tuile : réseau ou fichiers locaux.
  *
- * @details Une source procédurale ou locale part directement dans le pool de threads. Une source en ligne donne
+ * @details Une source locale part directement dans le pool de threads. Une source en ligne donne
  * lieu à une requête, dont l'adresse est formée à partir du modèle, avec le cache disque en priorité. À la
  * réponse, le décodage est confié au pool. Une tuile absente du serveur est tout de même produite si des fichiers
  * locaux la couvrent.
@@ -117,7 +117,7 @@ void TileFetcher::start(const gf::TileKey& key) {
     // Au-delà du dernier niveau de la source mondiale, son ancêtre sert de fond.
     const gf::TileId base = key.id.ancestor(qMin(key.id.z, source.desc.maxLevel));
 
-    if (!source.isProcedural() && !source.details.isEmpty()) {
+    if (!source.details.isEmpty()) {
         QList<ReliefDetail> details;
         for (const ReliefDetail& d : source.details)
             if (key.id.z >= d.area.minLevel && d.area.intersects(key.id)) details.append(d);
@@ -138,18 +138,11 @@ void TileFetcher::start(const gf::TileKey& key) {
         return;
     }
 
-    if (source.url.isEmpty() || source.url.startsWith(QLatin1String("synthetic://"))) {
+    if (source.url.isEmpty()) {
         m_pool.start([this, key, source, base, generation] {
             gf::TilePayload p;
             p.key = key;
-            QByteArray rgba;
-            if (!source.url.isEmpty()) {
-                const auto kind = source.url.endsWith(QLatin1String("elevation")) ? gf::SyntheticKind::Elevation
-                                : source.url.endsWith(QLatin1String("night"))     ? gf::SyntheticKind::Night
-                                                                                  : gf::SyntheticKind::Imagery;
-                rgba = gf::syntheticTile(kind, base);
-            }
-            assemble(source, m_relief, base, std::move(rgba), 256, 256, p);
+            assemble(source, m_relief, base, QByteArray(), 256, 256, p);
             deliver(std::move(p), generation);
         });
         return;
@@ -197,7 +190,7 @@ void TileFetcher::start(const gf::TileKey& key) {
  *
  * @details Remplace le niveau, la colonne et la ligne dans le modèle, ou l'emprise de la tuile pour un service WMS.
  *
- * @param pattern modèle avec {z} {x} {y} ou {bbox}
+ * @param pattern modèle avec {z} {x} {y}, {bbox}, ou {west} {south} {east} {north}
  * @param id tuile
  * @return l'adresse complète
  */
@@ -206,10 +199,14 @@ QString TileFetcher::tileUrl(const QString& pattern, const gf::TileId& id) {
     url.replace(QLatin1String("{z}"), QString::number(id.z));
     url.replace(QLatin1String("{x}"), QString::number(id.x));
     url.replace(QLatin1String("{y}"), QString::number(id.y));
-    if (url.contains(QStringLiteral("{bbox}"))) {
-        // WMS : emprise de la tuile en mètres Web Mercator, soit ouest, sud, est, nord.
+    if (url.contains(QStringLiteral("{bbox}")) || url.contains(QStringLiteral("{west}"))) {
+        // WMS ou WCS : emprise de la tuile en mètres Web Mercator, soit ouest, sud, est, nord.
         const double half = gf::kPi * gf::kWgsA, size = 2 * half / double(1ll << id.z);
         const double west = id.x * size - half, north = half - id.y * size;
+        url.replace(QLatin1String("{west}"), QString::number(west, 'f', 6));
+        url.replace(QLatin1String("{south}"), QString::number(north - size, 'f', 6));
+        url.replace(QLatin1String("{east}"), QString::number(west + size, 'f', 6));
+        url.replace(QLatin1String("{north}"), QString::number(north, 'f', 6));
         url.replace(QLatin1String("{bbox}"), QStringLiteral("%1,%2,%3,%4").arg(west, 0, 'f', 6).arg(north - size, 0, 'f', 6)
                                                   .arg(west + size, 0, 'f', 6).arg(north, 0, 'f', 6));
     }
@@ -227,7 +224,7 @@ QString TileFetcher::tileUrl(const QString& pattern, const gf::TileId& id) {
  */
 QNetworkReply* TileFetcher::get(const QString& url, bool fresh) {
     QNetworkRequest request{QUrl(url)};
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.13 (open source, Qt)"));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GlobeFusion/0.14 (open source, Qt)"));
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
                          m_offline ? QNetworkRequest::AlwaysCache : fresh ? QNetworkRequest::PreferNetwork : QNetworkRequest::PreferCache);
     request.setTransferTimeout(m_timeout);
@@ -270,6 +267,31 @@ void TileFetcher::resolve(int index) {
             emit tileReady();
         });
     });
+}
+
+/**
+ * @brief Ramène une réponse de hauteurs au format Raw32 ; vide si elle est illisible.
+ */
+static QByteArray readHeights(const QByteArray& bytes, gf::HeightFormat format) {
+    QByteArray raw;
+    if (bytes.isEmpty() || format == gf::HeightFormat::Raw32) return bytes;
+    if (format == gf::HeightFormat::Tiff) return gf::tiffHeights(bytes, raw) ? raw : QByteArray();
+    const QImage image = QImage::fromData(bytes).convertToFormat(QImage::Format_RGBA8888);
+    if (image.isNull() || image.width() != image.height()) return {};
+    return gf::gsiHeights(QByteArray(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes()), image.width(), raw) ? raw : QByteArray();
+}
+
+/**
+ * @brief Vrai si une réponse a l'allure d'une grille de hauteurs, et non d'un message d'erreur.
+ *
+ * @param bytes réponse
+ * @param format format attendu
+ * @param side côté de la grille, pour un format sans en-tête
+ */
+static bool looksLikeHeights(const QByteArray& bytes, gf::HeightFormat format, int side) {
+    if (format == gf::HeightFormat::Raw32) return bytes.size() == qsizetype(side) * side * 4;
+    if (format == gf::HeightFormat::Tiff) return bytes.startsWith("II") || bytes.startsWith("MM");
+    return bytes.startsWith("\x89PNG");
 }
 
 /** @brief Relief en cours d'assemblage : fond mondial et reliefs fins attendus. */
@@ -356,7 +378,7 @@ void TileFetcher::startDetailed(const gf::TileKey& key, const QList<ReliefDetail
                 job->backgroundFailed = !ok;
             } else {
                 // Une réponse d'une autre taille est un message d'erreur du serveur.
-                const bool readable = ok && bytes.size() == qsizetype(256) * 256 * 4;
+                const bool readable = ok && looksLikeHeights(bytes, job->details.at(part).format, 256);
                 if (ok && !readable) cause = QStringLiteral("réponse illisible");
                 if (readable) job->parts[part] = bytes;
                 const bool absent = status == 404;
@@ -377,11 +399,11 @@ void TileFetcher::startDetailed(const gf::TileKey& key, const QList<ReliefDetail
         // Relief de surface : il faut aussi le sol nu, et savoir où sont les arbres et les bâtiments à ôter.
         job->remove = d.remove;
         job->left += 2;
-        gather({tileUrl(d.groundUrl, key.id)}, d.layer, {256}, [this, job](const Answers& a) {
-            job->ground = a.parts.at(0);
+        gather({tileUrl(d.groundUrl, key.id)}, d.layer, {d.format == gf::HeightFormat::Raw32 ? 256 : 0}, [this, job, format = d.format](const Answers& a) {
+            job->ground = readHeights(a.parts.at(0), format);
             if (--job->left == 0) finishDetailed(job);
         });
-        withPlants({d.plants, key.id.ancestor(gf::kBuildingCell)}, [this, job](const QSharedPointer<gf::VegetationMesh>& mesh, bool) {
+        withPlants({d.plants, key.id.ancestor(m_sources.at(d.plants).desc.tileLevel)}, [this, job](const QSharedPointer<gf::VegetationMesh>& mesh, bool) {
             job->plants = mesh;
             if (--job->left == 0) finishDetailed(job);
         });
@@ -419,7 +441,7 @@ void TileFetcher::finishDetailed(const QSharedPointer<ReliefJob>& job) {
         for (int i = 0; i < int(job->parts.size()) && width == 256 && height == 256; ++i) {
             QList<float> heights, weights;
             bool any = false;
-            if (job->parts.at(i).isEmpty() || !gf::decodeRaw32(job->parts.at(i), 256, heights, weights, any) || !any) continue;
+            if (job->parts.at(i).isEmpty() || !gf::decodeRaw32(readHeights(job->parts.at(i), job->details.at(i).format), 256, heights, weights, any) || !any) continue;
             if (job->details.at(i).surface) {
                 p.baked = gf::VegetationMesh::Trees | gf::VegetationMesh::Roofs;
                 QList<float> ground, known;
@@ -452,10 +474,39 @@ void TileFetcher::finishDetailed(const QSharedPointer<ReliefJob>& job) {
 }
 
 /**
+ * @brief Lit les contours d'un objet GeoJSON.
+ *
+ * @details Les coordonnées, en mètres Web Mercator, deviennent des fractions de la tuile.
+ *
+ * @param feature objet
+ * @param id tuile
+ * @return les contours, extérieurs et trous ensemble
+ */
+static QList<QList<gf::RingPoint>> readShape(const QJsonObject& feature, const gf::TileId& id) {
+    QList<QList<gf::RingPoint>> rings;
+    const double half = gf::kPi * gf::kWgsA, size = 2 * half / double(1ll << id.z);
+    const QJsonObject shape = feature.value(QStringLiteral("geometry")).toObject();
+    const QJsonArray coordinates = shape.value(QStringLiteral("coordinates")).toArray();
+    const auto polygon = [&](const QJsonArray& list) {
+        for (const QJsonValue& r : list) {
+            QList<gf::RingPoint> ring;
+            for (const QJsonValue& p : r.toArray()) {
+                const QJsonArray xy = p.toArray();
+                ring.append(gf::RingPoint{(xy.at(0).toDouble() + half) / size - id.x, (half - xy.at(1).toDouble()) / size - id.y});
+            }
+            if (ring.size() >= 3) rings.append(ring);
+        }
+    };
+    if (shape.value(QStringLiteral("type")).toString() == QLatin1String("MultiPolygon"))
+        for (const QJsonValue& p : coordinates) polygon(p.toArray());
+    else polygon(coordinates);
+    return rings;
+}
+
+/**
  * @brief Lit les peuplements forestiers d'une réponse GeoJSON.
  *
- * @details Les coordonnées, en mètres Web Mercator, deviennent des fractions de la tuile. L'essence vient de l'attribut « essence » ; s'il est
- * trop vague, le libellé complet du type de formation est essayé.
+ * @details L'essence vient de l'attribut « essence » ; s'il est trop vague, le libellé complet du type de formation est essayé.
  *
  * @param bytes réponse
  * @param id tuile
@@ -463,7 +514,6 @@ void TileFetcher::finishDetailed(const QSharedPointer<ReliefJob>& job) {
  */
 static QList<gf::ForestStand> readStands(const QByteArray& bytes, const gf::TileId& id) {
     QList<gf::ForestStand> out;
-    const double half = gf::kPi * gf::kWgsA, size = 2 * half / double(1ll << id.z);
     const QJsonArray features = QJsonDocument::fromJson(bytes).object().value(QStringLiteral("features")).toArray();
     for (const QJsonValue& f : features) {
         const QJsonObject properties = f.toObject().value(QStringLiteral("properties")).toObject();
@@ -476,22 +526,60 @@ static QList<gf::ForestStand> readStands(const QByteArray& bytes, const gf::Tile
         gf::ForestStand stand;
         stand.essence = essence >= 4 ? essence : qMax(essence, form);   // les codes vont du plus vague (1 à 3) au plus précis
         if (!stand.essence) continue;
-        const QJsonObject shape = f.toObject().value(QStringLiteral("geometry")).toObject();
-        const QJsonArray coordinates = shape.value(QStringLiteral("coordinates")).toArray();
-        const auto polygon = [&](const QJsonArray& rings) {
-            for (const QJsonValue& r : rings) {
-                QList<gf::RingPoint> ring;
-                for (const QJsonValue& p : r.toArray()) {
-                    const QJsonArray xy = p.toArray();
-                    ring.append(gf::RingPoint{(xy.at(0).toDouble() + half) / size - id.x, (half - xy.at(1).toDouble()) / size - id.y});
-                }
-                if (ring.size() >= 3) stand.rings.append(ring);
-            }
-        };
-        if (shape.value(QStringLiteral("type")).toString() == QLatin1String("MultiPolygon"))
-            for (const QJsonValue& p : coordinates) polygon(p.toArray());
-        else polygon(coordinates);
+        stand.rings = readShape(f.toObject(), id);
         if (!stand.rings.isEmpty()) out.append(stand);
+    }
+    return out;
+}
+
+/**
+ * @brief Lit les parcelles agricoles déclarées d'une réponse GeoJSON : registre français ou néerlandais.
+ *
+ * @param bytes réponse
+ * @param id tuile
+ * @return les parcelles dont la culture est reconnue
+ */
+static QList<gf::DeclaredField> readCrops(const QByteArray& bytes, const gf::TileId& id) {
+    QList<gf::DeclaredField> out;
+    const QJsonArray features = QJsonDocument::fromJson(bytes).object().value(QStringLiteral("features")).toArray();
+    for (const QJsonValue& f : features) {
+        const QJsonObject properties = f.toObject().value(QStringLiteral("properties")).toObject();
+        QByteArray code, group;
+        for (auto it = properties.begin(); it != properties.end(); ++it) {
+            const QString name = it.key().toLower();
+            if (name == QLatin1String("code_cultu") || name == QLatin1String("gewas")) code = it.value().toString().toUtf8();
+            if (name == QLatin1String("code_group")) group = it.value().toVariant().toString().toUtf8();   // texte ou nombre
+        }
+        gf::DeclaredField field;
+        field.crop = gf::declaredCrop(code, group);
+        if (field.crop == gf::Crop::None) continue;
+        field.rings = readShape(f.toObject(), id);
+        if (!field.rings.isEmpty()) out.append(field);
+    }
+    return out;
+}
+
+/**
+ * @brief Assemble les tuiles d'une photo en une seule image ; une tuile manquante laisse un trou noir, que la détection ignore.
+ *
+ * @param parts réponses, rangée par rangée
+ * @param from première tuile
+ * @param side tuiles par côté
+ * @return l'image, vide si aucune tuile n'est lisible
+ */
+static gf::AerialImage readMosaic(const QList<QByteArray>& parts, int from, int side) {
+    constexpr int kTile = 256;
+    gf::AerialImage out;
+    for (int k = 0; k < side * side; ++k) {
+        const QByteArray& bytes = parts.at(from + k);
+        const QImage image = bytes.isEmpty() ? QImage() : QImage::fromData(bytes).convertToFormat(QImage::Format_RGBA8888);
+        if (image.width() != kTile || image.height() != kTile) continue;
+        if (!out.width) {
+            out.width = out.height = kTile * side;
+            out.rgba = QByteArray(qsizetype(out.width) * out.height * 4, '\0');
+        }
+        for (int y = 0; y < kTile; ++y)
+            std::copy_n(reinterpret_cast<const char*>(image.constScanLine(y)), kTile * 4, out.rgba.data() + (qsizetype(k / side * kTile + y) * out.width + k % side * kTile) * 4);
     }
     return out;
 }
@@ -522,7 +610,7 @@ void TileFetcher::gather(const QStringList& urls, int layer, const QList<int>& r
     const int generation = m_generation;
     QList<int> asked;
     for (int i = 0; i < int(urls.size()); ++i)
-        if (i == 0 || (!urls.at(i).isEmpty() && detailUsable(layer, i))) asked.append(i);
+        if (i == 0 || (!urls.at(i).isEmpty() && detailUsable(layer, qMin(i, kLastPart)))) asked.append(i);
     *left = int(asked.size());
     for (int part : std::as_const(asked)) {
         QNetworkReply* reply = get(urls.at(part));
@@ -537,7 +625,7 @@ void TileFetcher::gather(const QStringList& urls, int layer, const QList<int>& r
             const bool readable = ok && (side == 0 ? part == 0 || !bytes.trimmed().startsWith("<") : bytes.size() == qsizetype(side) * side * 4);
             const bool absent = status == 404;
             if (part == 0 && !ok) { answers->failed = true; answers->absent = absent; }
-            if (part > 0) noteDetail(layer, readable || absent, part);
+            if (part > 0) noteDetail(layer, readable || absent, qMin(part, kLastPart));
             if (!readable && !absent)
                 m_errors[layer] = QStringLiteral("%1 : %2").arg(m_hosts.at(layer), ok ? QStringLiteral("réponse illisible") : status ? QStringLiteral("erreur HTTP %1").arg(status) : reply->errorString());
             if (readable) answers->parts[part] = std::move(bytes);
@@ -554,7 +642,8 @@ void TileFetcher::gather(const QStringList& urls, int layer, const QList<int>& r
 void TileFetcher::startBuildings(const gf::TileKey& key) {
     const LayerSource source = m_sources.at(key.source);
     const auto url = [&key](const QString& pattern) { return pattern.isEmpty() ? QString() : tileUrl(pattern, key.id); };
-    gather({url(source.url), url(source.lidarUrl), url(source.groundUrl)}, key.source, {0, 1024, 256}, [this, key, source, generation = m_generation](const Answers& a) {
+    const bool raw = source.heightFormat == gf::HeightFormat::Raw32;
+    gather({url(source.url), url(source.lidarUrl), url(source.groundUrl)}, key.source, {0, raw ? 1024 : 0, raw ? 256 : 0}, [this, key, source, generation = m_generation](const Answers& a) {
         m_queue.release(key);
         if (a.failed) { fail(key, a.absent); return; }
         m_pool.start([this, key, source, a, generation] {
@@ -564,8 +653,12 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
             p.ok = gf::decodeBuildings(a.parts.at(0), key.id, source.schema, *mesh);
             gf::RoofSurvey survey;
             bool any = false;
-            if (p.ok && gf::decodeCanopy(a.parts.at(1), survey.heights) && survey.heights.size) {
-                if (gf::decodeRaw32(a.parts.at(2), 256, survey.ground.heights, survey.ground.known, any) && any) survey.ground.size = 256;
+            const QByteArray ground = readHeights(a.parts.at(2), source.heightFormat);
+            QByteArray heights = readHeights(a.parts.at(1), source.heightFormat);
+            if (source.lidarSurface) heights = gf::aboveGround(heights, ground);
+            if (p.ok && gf::decodeCanopy(heights, survey.heights) && survey.heights.size) {
+                const int side = int(qSqrt(double(ground.size() / 4)) + 0.5);
+                if (gf::decodeRaw32(ground, side, survey.ground.heights, survey.ground.known, any) && any) survey.ground.size = side;
                 gf::raiseRoofs(*mesh, survey);
             }
             if (p.ok) p.buildings = mesh;
@@ -577,7 +670,7 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
 /**
  * @brief Fournit la plantation d'une tuile, calculée une seule fois pour tous ceux qui la demandent.
  *
- * @details Zones de la carte, hauteurs LiDAR, peuplements, photo infrarouge et photo en couleurs partent ensemble. Seules les zones sont
+ * @details Zones de la carte, hauteurs LiDAR, peuplements, parcelles déclarées, photo infrarouge et photo en couleurs partent ensemble. Seules les zones sont
  * indispensables, et encore : si la carte n'a rien ici, les hauteurs suffisent à trouver les arbres. Le calcul se fait dans le pool de threads,
  * les appels en retour dans le thread de l'interface.
  */
@@ -608,17 +701,28 @@ void TileFetcher::withPlants(const gf::TileKey& key, const PlantsReady& ready) {
         } else m_cells.remove(key);
         for (const PlantsReady& f : waiting) f(mesh, absent);
     };
-    gather({url(source.url), url(source.canopyUrl), url(source.standsUrl), url(source.infraredUrl), url(source.colorUrl)}, key.source, {0, 1024, 0, 0, 0},
-           [this, key, source, generation, finishCell](const Answers& a) {
+    if (source.url.isEmpty()) {   // adresse des tuiles pas encore connue
+        if (!source.tileJson.isEmpty()) resolve(key.source);
+        finishCell({}, false);
+        return;
+    }
+    QStringList urls = {url(source.url), url(source.canopyUrl), url(source.standsUrl), url(source.infraredUrl), url(source.cropsUrl), url(source.canopyGroundUrl)};
+    const int mosaic = 1 << source.colorZoom;
+    for (int k = 0; k < mosaic * mosaic; ++k)
+        urls.append(source.colorUrl.isEmpty() ? QString() : tileUrl(source.colorUrl, {key.id.z + source.colorZoom, key.id.x * mosaic + k % mosaic, key.id.y * mosaic + k / mosaic}));
+    gather(urls, key.source, {0, source.heightFormat == gf::HeightFormat::Raw32 ? 1024 : 0},
+           [this, key, source, mosaic, generation, finishCell](const Answers& a) {
         if (a.failed && !(a.absent && !a.parts.at(1).isEmpty())) { finishCell({}, a.absent); return; }
-        m_pool.start([this, key, source, a, generation, finishCell] {
+        m_pool.start([this, key, source, mosaic, a, generation, finishCell] {
             gf::CanopyGrid canopy;
-            gf::decodeCanopy(a.parts.at(1), canopy);
+            QByteArray heights = readHeights(a.parts.at(1), source.heightFormat);
+            if (!source.canopyGroundUrl.isEmpty()) heights = gf::aboveGround(heights, readHeights(a.parts.at(5), source.heightFormat));
+            gf::decodeCanopy(heights, canopy);
             gf::AerialView view;
             view.infrared = readPhoto(a.parts.at(3));
-            view.color = readPhoto(a.parts.at(4));
+            view.color = mosaic > 1 ? readMosaic(a.parts, kLastPart, mosaic) : readPhoto(a.parts.at(kLastPart));
             auto mesh = QSharedPointer<gf::VegetationMesh>::create();
-            if (!gf::plantTile(a.parts.at(0), key.id, source.plants, readStands(a.parts.at(2), key.id), canopy, view, *mesh)) mesh.reset();
+            if (!gf::plantTile(a.parts.at(0), key.id, source.plants, readStands(a.parts.at(2), key.id), canopy, view, *mesh, readCrops(a.parts.at(4), key.id))) mesh.reset();
             QMetaObject::invokeMethod(this, [this, finishCell, mesh, generation] { if (generation == m_generation) finishCell(mesh, false); }, Qt::QueuedConnection);
         });
     });

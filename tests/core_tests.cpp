@@ -4,7 +4,7 @@
  */
 #include "compute/ReliefProcessor.h"
 #include "core/Quadtree.h"
-#include "core/Synthetic.h"
+#include "Synthetic.h"
 #include "Check.h"
 #include "app/AppConfig.h"
 #include "app/ColumnLayout.h"
@@ -104,7 +104,7 @@ int main() {
         QStringList keys;
         eachSetting(s, [&](const char* k, float& v, float lo, float hi) { CHECK(v >= lo && v <= hi && !keys.contains(QString::fromUtf8(k))); keys.append(QString::fromUtf8(k)); },
                     [&](const char* k, bool&) { CHECK(!keys.contains(QString::fromUtf8(k))); keys.append(QString::fromUtf8(k)); });
-        CHECK(keys.size() == 29);
+        CHECK(keys.size() == 30);
     }
 
     // Coordonnées GPS : formats acceptés, puis textes qui n'en sont pas.

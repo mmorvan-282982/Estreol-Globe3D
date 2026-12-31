@@ -129,13 +129,17 @@ QStringList expandFiles(const QJsonValue& value, const QDir& base) {
 void linkDetails(QList<LayerSource>& sources) {
     QList<ReliefDetail> details;
     // Un relief de surface contient des arbres et des bâtiments que le moteur dessine mieux : ils en seront ôtés si leurs couches sont affichées.
-    int plants = -1, remove = 0;
-    for (int i = 0; i < int(sources.size()); ++i) {
-        const LayerSource& s = sources.at(i);
-        if (!s.desc.visible) continue;
-        if (s.desc.type == gf::LayerType::Vegetation && !s.canopyUrl.isEmpty() && plants < 0) { plants = i; remove |= gf::VegetationMesh::Trees; }
-        if (s.desc.type == gf::LayerType::Buildings) remove |= gf::VegetationMesh::Roofs;
-    }
+    bool buildings = false;
+    for (const LayerSource& s : std::as_const(sources)) buildings |= s.desc.visible && s.desc.type == gf::LayerType::Buildings;
+    const auto plantsFor = [&](const gf::Coverage& a) {   // végétation mesurée au LiDAR qui couvre le milieu du relief
+        const double x = (a.x0 + a.x1) / 2, y = (a.y0 + a.y1) / 2;
+        for (int i = 0; i < int(sources.size()); ++i) {
+            const LayerSource& s = sources.at(i);
+            const gf::Coverage& b = s.desc.area;
+            if (s.desc.visible && s.desc.type == gf::LayerType::Vegetation && !s.canopyUrl.isEmpty() && x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return i;
+        }
+        return -1;
+    };
     for (int i = 0; i < int(sources.size()); ++i) {
         const LayerSource& s = sources.at(i);
         if (s.desc.type != gf::LayerType::Detail || !s.desc.visible) continue;
@@ -146,28 +150,17 @@ void linkDetails(QList<LayerSource>& sources) {
         d.area.minLevel = s.desc.minLevel;
         d.area.maxLevel = s.desc.maxLevel;
         d.surface = s.surface;
-        if (s.surface && plants >= 0) { d.groundUrl = s.groundUrl; d.plants = plants; d.remove = remove; }
+        d.format = s.heightFormat;
+        const int plants = s.surface ? plantsFor(s.desc.area) : -1;
+        if (plants >= 0) { d.groundUrl = s.groundUrl; d.plants = plants; d.remove = gf::VegetationMesh::Trees | (buildings ? int(gf::VegetationMesh::Roofs) : 0); }
         details.append(d);
     }
     for (LayerSource& s : sources) {
         if (s.desc.type != gf::LayerType::Elevation) continue;
         s.desc.local = s.local ? s.local->coverage() : QList<gf::Coverage>();
-        s.details = s.isProcedural() ? QList<ReliefDetail>() : details;   // un relief inventé ne se raccorde pas au vrai
+        s.details = details;
         for (const ReliefDetail& d : std::as_const(s.details)) s.desc.local.append(d.area);
     }
-}
-
-/**
- * @brief Coche les couches procédurales et décoche les couches en ligne.
- *
- * @details Aucune couche n'est retirée : celles qui demandent le réseau restent dans le panneau et se chargent dès qu'elles
- * sont cochées. L'eau et les fichiers locaux gardent leur état, car ils ne demandent pas de réseau.
- *
- * @param[in,out] sources couches du catalogue
- */
-void showProcedural(QList<LayerSource>& sources) {
-    for (LayerSource& s : sources)
-        if (!s.url.isEmpty() || !s.tileJson.isEmpty()) s.desc.visible = s.isProcedural();
 }
 
 /**
@@ -217,6 +210,9 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         s.surface = o.value(QStringLiteral("surface")).toBool(false);
         s.groundUrl = o.value(QStringLiteral("groundUrl")).toString();
         s.lidarUrl = o.value(QStringLiteral("lidarUrl")).toString();
+        s.lidarSurface = o.value(QStringLiteral("lidarSurface")).toBool(false);
+        const QString heights = o.value(QStringLiteral("heightFormat")).toString();
+        s.heightFormat = heights == QLatin1String("tiff") ? gf::HeightFormat::Tiff : heights == QLatin1String("gsi-png") ? gf::HeightFormat::GsiPng : gf::HeightFormat::Raw32;
         s.desc.minLevel = qBound(0, o.value(QStringLiteral("minLevel")).toInt(0), 19);
         s.desc.maxLevel = qBound(s.desc.minLevel, o.value(QStringLiteral("maxLevel")).toInt(8), 19);
         s.desc.opacity = float(qBound(0.0, o.value(QStringLiteral("opacity")).toDouble(1.0), 1.0));
@@ -239,6 +235,9 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
             s.infraredUrl = o.value(QStringLiteral("infraredUrl")).toString();
             s.colorUrl = o.value(QStringLiteral("colorUrl")).toString();
             s.standsUrl = o.value(QStringLiteral("standsUrl")).toString();
+            s.canopyGroundUrl = o.value(QStringLiteral("canopyGroundUrl")).toString();
+            s.cropsUrl = o.value(QStringLiteral("cropsUrl")).toString();
+            s.colorZoom = qBound(0, o.value(QStringLiteral("colorZoom")).toInt(0), 3);
         }
         if (buildings) {
             const auto name = [&o](const QString& key) { return o.value(key).toString().toUtf8(); };

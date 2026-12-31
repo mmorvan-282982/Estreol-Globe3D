@@ -1,6 +1,6 @@
 # GlobeFusion
 
-Globe terrestre 3D en C++17, Qt 6 et OpenGL 4.6, qui recombine relief et imagerie en temps réel.
+Globe terrestre 3D en C++17, Qt 6 et Vulkan 1.3, qui recombine relief et imagerie en temps réel.
 
 ## Compiler sous Windows
 
@@ -8,6 +8,7 @@ Prérequis :
 
 - Visual Studio 2022, charge de travail « Développement Desktop en C++ » (CMake et Ninja inclus)
 - Qt 6.5 ou plus récent, kit MSVC 2022 64 bits (licence LGPLv3 ou commerciale)
+- SDK Vulkan 1.3 ou plus récent (https://vulkan.lunarg.com) : en-têtes et compilateur de shaders `glslc`
 - CUDA Toolkit 12.8 ou plus récent pour une RTX 50 (facultatif)
 
 Dans une invite « x64 Native Tools Command Prompt for VS 2022 », en adaptant le chemin de Qt :
@@ -16,19 +17,16 @@ Dans une invite « x64 Native Tools Command Prompt for VS 2022 », en adaptant l
 set CMAKE_PREFIX_PATH=C:\Qt\6.8.3\msvc2022_64
 cmake --preset release
 cmake --build --preset release
-out\build\release\core_tests.exe
-out\build\release\GlobeFusion.exe --offline
-out\build\release\GlobeFusion.exe
+build\core_tests.exe
+build\GlobeFusion.exe
 ```
 
-Dans VS Code, adaptez `CMAKE_PREFIX_PATH` dans `.vscode/settings.json` si Qt est installé ailleurs.
-
-- VS Code utilise le preset `debug` par défaut pour le débogage. En ligne de commande, lancez
-  `cmake --preset debug` puis `cmake --build --preset debug` ; l'exécutable sera dans `out\build\debug`.
 - GDAL 3 ou plus récent est facultatif : s'il est trouvé par CMake, il ajoute JPEG 2000, VRT, HGT et
   toutes les projections. Il lui faut sa base `proj.db` à l'exécution (variable `PROJ_DATA`).
-- `--offline` affiche une planète procédurale : utile pour valider le GPU avant le réseau.
-- `cmake --preset sans-cuda` construit sans CUDA (dossier `out\build\sans-cuda`).
+- `--offline` n'utilise que les données déjà présentes dans le cache disque, sans rien demander au réseau.
+- `cmake --preset sans-cuda` construit sans CUDA (dossier `build-cpu`).
+- `cmake --preset release -DGF_STREAMLINE_DIR=C:/sdk/streamline` ajoute DLSS, voir « DLSS ».
+- `ctest --test-dir build` lance les tests ; ceux du rendu demandent une carte Vulkan 1.3, mais pas de fenêtre.
 - Autre carte NVIDIA : `cmake --preset release -DCMAKE_CUDA_ARCHITECTURES=89` (RTX 40), `86` (RTX 30).
 
 ## Commandes
@@ -36,12 +34,14 @@ Dans VS Code, adaptez `CMAKE_PREFIX_PATH` dans `.vscode/settings.json` si Qt est
 | Action | Effet |
 |---|---|
 | Glisser gauche | déplacer |
-| Glisser droit | orienter et incliner |
-| Molette, + et - | zoomer |
+| Glisser droit | orienter la caméra sur place, jusqu'à l'horizon et au ciel |
+| Glisser central | tourner autour du point visé |
+| Molette, + et - | avancer ou reculer dans la direction du regard |
+| Ctrl+F | rechercher un lieu |
 | N / Espace | nord en haut / vue verticale |
 | P / D | replier ou déplier le panneau d'outils / des données |
 | F9 | démarrer ou arrêter la capture vidéo |
-| F5 | recharger les shaders de `shaders/` à côté de l'exécutable |
+| F5 | recompiler (si `glslc` est dans le PATH) et recharger les shaders de `shaders/` à côté de l'exécutable |
 
 ## Panneau d'outils
 
@@ -51,30 +51,220 @@ Panneau semi-transparent posé sur la vue 3D ; son opacité est réglable et mé
   ou utiliser les curseurs. La lumière est définie au-dessus du point visé. « Tourne avec la caméra » compte
   l'orientation depuis le haut de l'écran ; « Soleil réel » revient à la date et à l'heure UTC.
 - **Ombrage** : ombres portées (intensité, flou), pentes, creux, exposition.
+- **Qualité d'image** : une case par effet, plus la force de la netteté. Tous sont cochés au départ et mémorisés.
+  - *Lissage des contours* : supprime l'effet d'escalier.
+  - *Ombres de contact* : assombrit le pied des murs, les cours et les rues étroites ; s'efface entre 2 et 5 km de distance environ.
+  - *Photo aérienne sur les toits* : reprend l'image affichée au sol, si elle est au moins de niveau 15. Les murs gardent une
+    teinte arbitraire.
+  - *Photos de rue sur les bâtiments* : voir « Photos de rue ».
+  - *Netteté* : renforce le détail déjà présent, sur toute l'image.
+- **Végétation** : force du vent, part des arbres dessinés, distance d'affichage de l'herbe et des champs.
+- **Moteur graphique** : taille de rendu et DLSS, voir ci-dessous.
 - **Capture vidéo** : dossier, format, cadence. Le dossier et les choix sont mémorisés.
+
+## Moteur graphique : Vulkan
+
+Moteur Vulkan 1.3 natif : aucune couche de traduction, OpenGL n'est plus utilisé. Il faut un pilote récent, NVIDIA, AMD ou Intel. Sans
+Vulkan 1.3, un message l'indique et la vue 3D reste vide.
+
+- La vue est une fenêtre native incluse dans la fenêtre Qt. Les panneaux semi-transparents sont donc de petites fenêtres posées dessus.
+- Sous Linux, l'application est prévue pour X11 (`QT_QPA_PLATFORM=xcb`) : Wayland interdit de placer ces panneaux.
+- `GF_VULKAN_CONTROLE=1` (variable d'environnement) active la couche de contrôle de Khronos, fournie par le SDK. Les messages vont sur stderr.
+
+### Taille de rendu
+
+| Choix | Effet |
+|---|---|
+| Automatique | DLAA si DLSS est disponible, sinon « Sans cumul » |
+| Sans cumul d'images | chaque image est indépendante, contours lissés après coup |
+| Pleine taille, Qualité, Équilibré, Performance | la scène est calculée à 100, 67, 58 ou 50 % de la taille, puis agrandie en cumulant les images |
+
+L'agrandissement est fait par DLSS s'il est disponible, sinon par `temporal.frag`, qui marche sur toute carte.
+
+### DLSS
+
+1. Télécharger le SDK NVIDIA Streamline (https://github.com/NVIDIA-RTX/Streamline, versions publiées) et en accepter la licence.
+2. Construire avec `-DGF_STREAMLINE_DIR=<dossier>`. Les bibliothèques sont copiées dans `streamline/`, à côté de l'exécutable.
+3. L'état réel s'affiche dans le panneau Outils, section « Moteur graphique ». Sans ce dossier, le programme marche sans DLSS.
+
+**DLSS 5, rendu neuronal.** Au 30 décembre 2026, NVIDIA ne publie ni le plugin `sl.dlss_nr`, ni son en-tête, ni sa documentation, et ne dit pas
+s'il accepte Vulkan. L'emplacement est prêt (`Upscaler::evaluateNeural`, `src/render/Upscaler.cpp`) et les données qu'on lui connaît, couleur,
+profondeur et trajets, sont déjà calculées. La case reste grisée tant que Streamline n'annonce pas la fonction. Quand l'en-tête sera disponible,
+il faudra y compléter les options et contrôler les images attendues. Accès : programme développeur NVIDIA.
+
+Le rendu neuronal invente de la lumière et de la matière. Il ne convient pas pour interpréter une image ou mesurer quoi que ce soit.
 
 ## Panneau des données
 
 Même aspect que le panneau d'outils, juste au-dessus de lui à gauche de la vue. Replier l'un des deux donne sa place à
 l'autre ; un contenu trop haut défile.
 
+- **Meilleure résolution automatique** (cochée par défaut) : à chaque endroit, la photo du sol la plus fine parmi les couches cochées passe
+  devant, quel que soit l'ordre de la liste. Les autres ne sont téléchargées que si elle a des zones vides, manque ici ou n'est pas encore
+  arrivée. Les cartes, l'eau et les lumières restent au-dessus, dans l'ordre choisi. La barre d'état donne la photo montrée au point visé et sa
+  finesse réelle. Décochée, seul l'ordre de la liste compte.
 - **Case à cocher** : affiche ou masque la couche. Une couche masquée ne télécharge rien.
 - **Ordre** : glisser une ligne, ou utiliser Monter et Descendre. La première ligne est dessinée en dernier, donc au-dessus.
 - **Transparence** : sélectionner une ligne, puis régler le curseur de 0 à 100 %.
 - **⚠ serveur injoignable** : affiché après quatre échecs de suite.
 
-Le relief, les étoiles et l'atmosphère n'ont qu'une case à cocher. Les réglages du panneau ne sont pas encore
+Les reliefs ont leur propre liste à cocher, un seul à la fois ; si son serveur ne répond pas, un autre le remplace. Les étoiles et l'atmosphère
+n'ont qu'une case à cocher. Les réglages du panneau ne sont pas encore
 conservés d'un lancement à l'autre ; ceux du catalogue servent au départ.
+
+### Bâtiments 3D, végétation et relief fin
+
+Ces couches n'ont de sens que de près : elles ne sont ni téléchargées ni affichées au-delà de leur zoom d'activation, rappelé
+sous leur nom. Les distances sont des ordres de grandeur, pour une vue de 900 pixels de haut.
+
+| Couche | S'active à | Au départ |
+|---|---|---|
+| Photos aériennes IGN (France) | 20 km environ (zoom 13) | cochée |
+| Bâtiments 3D IGN, BD TOPO (France) | 5 km environ (zoom 15) | cochée |
+| Bâtiments 3D OpenStreetMap, par OpenFreeMap (monde) | 5 km environ (zoom 15) | cochée |
+| Végétation IGN : BD TOPO, BD Forêt, hauteurs LiDAR HD (France) | 5 km environ (zoom 15) | cochée |
+| Végétation OpenStreetMap, par OpenFreeMap (monde) | 5 km environ (zoom 15) | cochée |
+| Relief fin LiDAR HD, sol nu (France) | 5 km environ (zoom 15) | cochée |
+| Relief de surface LiDAR HD, avec arbres et toits (France) | 5 km environ (zoom 15) | décochée |
+
+**États-Unis, Japon, Europe.** Toutes ces couches sont cochées au départ, sauf le relief de surface néerlandais :
+
+| Pays | Photo proche | Relief fin | Végétation et cultures |
+|---|---|---|---|
+| États-Unis (hors Alaska et Hawaï) | NAIP, 60 cm | 3DEP, sol nu | photos NAIP en couleurs et infrarouge |
+| Japon | GSI | GSI à 5 m, puis 1 m là où il existe | photos GSI |
+| Pays-Bas | PDOK | AHN à 50 cm, sol nu et surface | LiDAR AHN, photos, infrarouge, parcelles déclarées (BRP) ; toits réels d'après le LiDAR |
+| Suisse, Autriche, Espagne | swisstopo, basemap.at, PNOA | relief mondial | photos |
+
+- La carte (bois, champs, bâtiments) y vient d'OpenStreetMap. Hors de France et des Pays-Bas, la hauteur des arbres est déduite de leur largeur.
+- **Adresses et réglages de ces services : repris de leurs pages officielles, mais jamais essayés en ligne lors du développement.** Une couche en panne est signalée
+  dans la liste, et la couche mondiale prend le relais.
+- Le codage des altitudes japonaises (`gsiHeights`) a été écrit de mémoire : à vérifier sur un lieu d'altitude connue.
+- L'Angleterre publie son LiDAR dans une projection que le moteur ne demande pas en ligne : non retenue. Le registre des cultures américain (CDL) non plus, faute d'accès vérifié.
+
+- **Toits réels** (France) : le LiDAR HD donne la forme de chaque toit. Le nuage bruité est lissé en pans nets : les plans sont retrouvés, alignés sur les murs,
+  puis coupés le long des faîtages et des décrochements ; les pignons montent jusqu'au toit. Une coupole ou une voûte reçoit une surface courbe. Cheminées et
+  branches sont écartées (`src/data/LidarRoof.cpp`).
+- Sans LiDAR ni photo de rue, ou si des arbres cachent le toit, un bâtiment reste un volume simple à toit plat. La teinte des murs est arbitraire.
+  Une hauteur absente est estimée d'après les étages (3 m chacun), sinon fixée à 5 m.
+- OpenStreetMap ne sert que là où l'IGN n'a aucun bâtiment, par carré d'environ 800 m.
+- Relief de surface : les bâtiments de la carte y sont remplacés par leurs volumes, voir « Végétation ».
+- Le relief fin est fondu dans le relief mondial en ligne. Là où le LiDAR HD n'est pas disponible, le relief mondial reste.
+
+### Végétation
+
+![Six paysages et leurs essences](docs/vegetation.jpg)
+
+*Images calculées par le moteur sur un relief et des parcelles d'essai, aux coordonnées indiquées ; ce ne sont pas les vrais paysages de ces lieux.*
+
+Des arbres en volume poussent là où la carte signale un bois, une haie, une lande, un verger ou une vigne et, partout où la détection ci-dessous en trouve un.
+Les essences dépendent du lieu, selon l'indice le plus précis disponible :
+
+1. **Essence relevée** (France) : la BD Forêt de l'IGN donne l'essence dominante des peuplements (hêtre, pin maritime, douglas...). Environ 7 % d'arbres
+   d'accompagnement s'y ajoutent.
+2. **Type de végétation** : feuillus, conifères, mixte, haie, verger...
+3. **Région et altitude** : 17 régions du monde et 52 essences. Par exemple pin maritime dans les Landes, hêtre, sapin et épicéa dans les Vosges, mélèze
+   et pin à crochets en haute montagne, pin d'Alep et garrigue en Provence, acacia parasol dans la savane.
+
+**Détection** (là où une photo fine ou un LiDAR est disponible). Quatre indices votent pour chaque point, tous les 80 cm environ (`src/data/Greenery.cpp`) :
+
+- la couleur : photo infrarouge (France, Pays-Bas, États-Unis), où une feuille se détache nettement, et photo en couleurs naturelles ;
+- la hauteur au-dessus du sol, d'après le LiDAR (France, Pays-Bas) ;
+- la forme : un feuillage est irrégulier, un toit est fait de plans ;
+- la carte : bois, bâtiments.
+
+Un indice manquant ne vote pas. Sans aucune hauteur, les arbres sont cherchés sur la photo seule : taches vertes plus sombres et plus grenues qu'un pré, en écartant leur ombre. Chaque arbre est ensuite délimité : il est planté à sa vraie place, avec sa hauteur, sa largeur et la nuance relevée sur la
+photo. L'infrarouge aide aussi à séparer feuillus et conifères. Arbres de rue, de jardin et bosquets absents de la carte apparaissent donc.
+
+**Remplacement de la donnée.** Là où un arbre est détecté, il remplace la donnée brute :
+
+- sur la photo aérienne, son image à plat laisse place à un sous-bois, à la couleur du sol voisin ; au loin, quand les arbres dessinés s'éclaircissent,
+  la photo revient peu à peu ;
+- dans le relief de surface LiDAR, sa bosse est ramenée au sol. Les bâtiments de la carte y sont remplacés de même par leurs volumes. Ce que le moteur ne
+  dessine pas (hangar absent de la carte, pont, pylône) reste dans le relief.
+
+Décocher la végétation ou les bâtiments rend la donnée d'origine.
+
+![Avant et après, sur un quartier inventé](docs/detection-avant-apres.jpg)
+
+Sur ce quartier inventé (`vegetation_tests`), hors des bois, 98 % des arbres sont retrouvés et plus de 99 % des arbres plantés sont vrais. Sur une variante plus difficile (arbres contre un mur, au bord
+d'une tuile, houppiers mêlés, zone sans LiDAR), 91 % sont retrouvés et 99 % sont vrais ; sur la photo seule, 89 % et 88 %. De vraies données
+donneront moins : photos et LiDAR de dates différentes, arbres sans feuilles, houppiers mêlés.
+
+**Hauteurs.** Là où le modèle de hauteur LiDAR HD de l'IGN existe, chaque arbre prend sa hauteur mesurée, une coupe ou une clairière reste vide, et les
+arbres isolés, en ville ou au bord d'un chemin, apparaissent à leur place. Ailleurs, la hauteur est une taille courante de l'essence.
+
+**Mouvement.** Les troncs plient sous des rafales qui traversent la forêt, les branches se balancent, les feuilles frémissent. La force se règle dans le
+panneau d'outils, section *Végétation* ; la direction est celle de la section *Eau*. À 0, l'image n'est plus recalculée en continu.
+
+La barre d'état nomme l'essence de l'arbre visé.
+
+**À savoir**
+
+- Sans mesure LiDAR, la position de chaque arbre dans un bois est tirée au sort, toujours la même : ce n'est pas un relevé.
+- Sur la photo seule, une haie basse ou un massif sombre peut passer pour un arbre, et une hauteur n'est qu'une estimation. Sans photo fine, seule la carte est utilisée.
+- Une tuile de 800 m demande environ 4 Mo de hauteurs et deux photos de 1024 pixels, gardées dans le cache disque.
+- Régions, étages d'altitude et proportions sont des règles simplifiées (`src/core/Flora.cpp`), à faire valider par un forestier pour un usage technique.
+- Les saisons ne sont pas représentées : le feuillage des arbres est celui de l'été.
+- Au loin, seule une partie des arbres est dessinée ; au-delà de 110 000 dans la vue, la densité baisse d'elle-même.
+- Relief de surface : si le sol nu ou la détection manquent, il garde ses arbres et les volumes y sont masqués.
+- Formes et feuillages sont calculés au démarrage : aucun modèle ni aucune image à installer.
+
+### Herbe et champs
+
+![Avant et après, sur des parcelles inventées](docs/champs-avant-apres.jpg)
+
+*Images calculées par le moteur sur des parcelles d'essai. Autres cultures : `docs/cultures.jpg`.*
+
+De près, l'herbe et les cultures sont dessinées en volume et bougent au vent. La tuile est découpée en parcelles (`src/data/Fields.cpp`), puis chaque parcelle reçoit
+une culture, selon l'indice le plus sûr :
+
+1. **Parcelle déclarée** : registre parcellaire graphique (France) ou BRP (Pays-Bas).
+2. **Estimation** (`src/core/Crops.cpp`) : la couleur de la parcelle élimine l'impossible, la région choisit ensuite. Jaune vif : colza ; violet en Provence : lavande ; vert
+   sombre dans le Midwest : maïs ou soja ; au Japon : riz.
+
+La teinte vient de la photo. Une terre nue reste nue, une moisson faite devient un chaume, une culture n'est en fleur que si la photo le montre. La barre d'état donne la
+culture de la parcelle visée, avec « déclarée » ou « estimée ». La distance d'affichage se règle dans le panneau d'outils ; au-delà, la photo suffit.
+
+- **Une culture estimée est une hypothèse, pas un relevé.** Les règles viennent de connaissances générales, à faire valider par un agronome pour un usage technique.
+- Les correspondances des codes de cultures (français et néerlandais) ont été écrites de mémoire : à vérifier avec les nomenclatures de l'édition utilisée.
+- La photo et la déclaration peuvent dater d'années différentes.
+- Sans photo fine, la culture n'est tirée que d'après la région, et sa teinte peut différer de l'image du sol.
+
+### Photos de rue
+
+À moins de 900 m, GlobeFusion cherche des photos libres autour du point visé sur **Panoramax** (https://panoramax.fr), sans clé, et s'en sert pour
+améliorer les bâtiments :
+
+- **Taille** : le bord du toit se découpe sur le ciel. Son angle et la distance du mur donnent la hauteur.
+- **Forme** : un profil en triangle sur un mur étroit donne un toit à deux pans, avec la hauteur du faîte.
+- **Texture** : la photo la mieux placée est redressée et posée sur le mur.
+
+![Avant et après, sur une rue inventée](docs/photos-de-rue-avant-apres.jpg)
+
+Fiabilité :
+
+- La position et l'orientation de chaque photo sont recalées en comparant le contour des toits aux coins des bâtiments de la carte. Une photo qui ne
+  s'accorde pas nettement ne donne pas de façade et pèse moins dans la hauteur.
+- La hauteur retenue est une moyenne pondérée par les incertitudes, hauteur de la carte comprise. Ce qui est trop éloigné est écarté.
+- Le calcul a été vérifié sur des rues inventées (`street_tests`) : l'erreur moyenne y passe de 10 à 16 m à moins de 0,5 m pour une hauteur
+  inconnue. **Sur de vraies photos, elle sera plus forte** : arbres, pentes, voitures et objectifs déformants ne sont pas simulés. Ne pas s'en servir
+  comme mesure.
+
+Vie privée et licences : les coordonnées d'un carré d'environ 200 m sont envoyées au service. Panoramax floute visages et plaques avant de publier.
+Seules les licences ouvertes sont acceptées (Etalab, CC BY, CC BY-SA, CC0) ; chaque auteur utilisé est cité en bas de la fenêtre. Pour CC BY-SA, une
+image dérivée doit être partagée sous la même licence. La recherche se coupe dans Outils, Qualité d'image.
 
 ### Correspondance avec `worldwind.layers.xml`
 
-`data/worldwind.json`, chargé par défaut, reprend la liste de NASA WorldWind Java. Visibles au départ : les deux
-couches que WorldWind charge à l'ouverture (Blue Marble et Landsat).
+`data/worldwind.json`, chargé par défaut, reprend la liste de NASA WorldWind Java. Visibles au départ : Blue
+Marble (NASA GIBS), Sentinel-2 et le relief Terrain Tiles. Les couches servies par les serveurs WorldWind de la NASA
+restent disponibles mais décochées : leur arrêt a été annoncé en 2019 et leur disponibilité n'est pas garantie.
 
 | WorldWind | GlobeFusion |
 |---|---|
 | Stars, SkyGradient | étoiles et atmosphère calculées par les shaders |
-| BMNGOneImage, BMNGWMSLayer2 | Blue Marble mai 2004, serveur WMS de WorldWind |
+| BMNGOneImage, BMNGWMSLayer2 | Blue Marble de NASA GIBS ; version d'origine sur le serveur WMS de WorldWind |
 | LandsatI3WMSLayer2 | i-cubed Landsat, serveur WMS de WorldWind |
 | USGSNAIPPlusLayer | USGS Imagery Only, service officiel actuel |
 | BingImagery | remplacé par Sentinel-2 : Bing demande une clé et un contrat Microsoft |
@@ -83,6 +273,70 @@ couches que WorldWind charge à l'ouverture (Blue Marble et Landsat).
 | OpenStreetMap | serveur officiel d'OpenStreetMap, dont la politique d'usage s'applique |
 | EarthAtNightLayer | NASA GIBS City Lights 2012, visible du côté sombre |
 | NASAWFSPlaceNameLayer, WorldMap, Scalebar, Compass | non repris : noms de lieux, mini-carte, échelle et boussole |
+
+### Téléchargements
+
+Le bas de la fenêtre montre les tuiles en cours et en attente, le débit, l'avancement et les sources injoignables ; leur
+cause apparaît dans l'infobulle et dans la liste des couches. Six requêtes au plus par serveur : un serveur en panne ne
+bloque pas les autres. L'accès HTTPS demande le module « tls » de Qt, copié par windeployqt.
+
+### Google Earth
+
+Non intégré. L'imagerie satellite et la 3D de Google ne sont accessibles que par l'API Map Tiles, avec une clé, et Google
+les refuse aux comptes de facturation de l'Espace économique européen (depuis le 8 juillet 2025). Le cache hors ligne est
+aussi interdit. Alternative libre pour la France : « Photos aériennes IGN ».
+
+### Nombre de couches
+
+Jusqu'à 100 images, toutes affichables ensemble. Les tuiles sont rangées dans 24 textures en tableau au plus, soit environ
+1,1 Go de mémoire graphique au maximum. Au-delà de 12 couches affichées, celles qui sont cachées par une image opaque ne
+sont pas téléchargées, et la finesse baisse si le reste ne tient pas dans le cache.
+
+### Recherche d'un lieu
+
+Le champ en haut de la fenêtre accepte un nom, une adresse, des coordonnées GPS (degrés décimaux ou degrés, minutes,
+secondes) ou un lien Google Maps qui en contient. Les noms sont envoyés à Nominatim, le service d'OpenStreetMap : une requête
+par seconde au plus, sans recherche pendant la frappe. Ne pas y saisir d'information confidentielle.
+
+Les résultats de Google ne peuvent pas être affichés ici : ses conditions l'interdisent hors d'une carte Google. Le bouton
+« Google Maps » ouvre donc la recherche dans le navigateur ; les coordonnées copiées se collent dans le champ.
+
+### Eau
+
+La couche « Mers et océans » (`"type": "water"`) est dessinée à l'altitude 0, partout où le relief local est négatif.
+Comme les autres couches, elle a une case, un rang et une transparence dans le panneau Données. Les vagues, le vent,
+l'écume et la limpidité se règlent dans le panneau Outils, section Eau.
+
+- Houle : spectre de Pierson-Moskowitz et transformée de Fourier sur le GPU, trois motifs de 256 × 256, chaque image.
+- Reflets du ciel et du Soleil selon la rugosité, absorption selon la profondeur, écume selon le vent.
+- « Même rendu à tout zoom » : au-dessus de 1200 m d'altitude, les vagues grandissent avec l'altitude pour garder la même
+  taille à l'écran. Leur taille n'est alors plus réelle. Décocher la case rend la taille réelle, invisible de loin.
+- La surface reste géométriquement plane : les vagues sont calculées par pixel et n'ondulent pas l'horizon.
+- Les terres situées sous le niveau de la mer (polders, mer Morte) sont donc aussi recouvertes.
+
+### Configuration enregistrée
+
+À la fermeture, `GlobeFusion.ini` est écrit à côté de l'exécutable : ordre, cases et transparence des couches, relief,
+réglages du rendu, de la lumière et de l'eau, vue, fichiers locaux ajoutés, catalogue, fenêtre et panneaux. Il est relu au
+démarrage et l'emporte sur `worldwind.xml`. Si ce dossier est protégé en écriture, le fichier va dans le dossier de
+configuration de l'utilisateur. `--reset` l'efface ; `--offline` et `--catalog` ignorent l'état enregistré des couches.
+Le fichier contient des chemins locaux : à vérifier avant de le partager.
+
+### Réglages lus dans `worldwind.xml`
+
+`data/worldwind.xml` est lu au démarrage (ou `--worldwind fichier`).
+
+| Propriété | Effet |
+|---|---|
+| InitialLatitude, InitialLongitude, InitialAltitude | vue de départ ; sans longitude, elle vient du fuseau horaire |
+| VerticalExaggeration | exagération du relief |
+| URLReadTimeout | délai d'attente du réseau, 20 s au moins |
+| OfflineMode | cache disque seul |
+| UrlProxyHost, UrlProxyPort | serveur mandataire HTTP |
+| LayerList | informatif : les couches viennent de `worldwind.json` |
+| EarthElevationModelConfigFile | informatif : `EarthElevationModelAsBil16.xml` est obsolète, son remplaçant est utilisé |
+
+Les noms de classes Java et les tailles de cache ou de files d'attente sont ignorés.
 
 Champs utiles du catalogue : `visible`, `bounds` (ouest, sud, est, nord en degrés), `blackIsTransparent`, et `{bbox}` dans
 une adresse WMS en EPSG:3857 (WMS 1.3.0, axes est puis nord).
@@ -105,15 +359,21 @@ L'enregistrement s'arrête s'il reste moins de 500 Mo sur le disque.
 | Dossier | Rôle | Dépend de |
 |---|---|---|
 | `src/core` | WGS84, tuiles Mercator, caméra, quadtree, Soleil | Qt Core |
-| `src/data` | fichiers locaux : lecture, projections, mosaïques multi-résolution | Qt Core, GDAL (facultatif) |
+| `src/data` | fichiers locaux : lecture, projections, mosaïques multi-résolution ; tuiles vectorielles de bâtiments et de végétation, plantation ; analyse des photos de rue | Qt Core, GDAL (facultatif) |
 | `src/compute` | fusion des reliefs, pentes, vue du ciel, en C et en CUDA | Qt Core, CUDA (facultatif) |
 | `src/capture` | écriture des fichiers AVI | Qt Core |
-| `src/render` | moteur OpenGL 4.6 | Qt Core, OpenGL |
+| `src/render` | moteur : `Vk` (socle Vulkan), `Upscaler` (DLSS), `GlobeRenderer` (rendu) | Qt Core, Vulkan, Streamline (facultatif) |
 | `src/app` | fenêtre, réseau, décodage, réglages | Qt 6 |
-| `shaders` | fusion, éclairage, océan, atmosphère | |
+| `shaders` | fusion, éclairage, houle, eau, atmosphère | |
 
 Chaîne de traitement : téléchargement (Qt) -> décodage (pool de threads) -> relief (CUDA ou C)
--> textures GPU -> fusion par pixel dans `terrain.frag` -> atmosphère et tonemapping dans `composite.frag`.
+-> textures GPU -> fusion par pixel dans `terrain.frag` -> atmosphère, tonemapping et trajets dans `composite.frag`
+-> DLSS ou `temporal.frag`, sinon lissage dans `smooth.frag` -> netteté dans `sharpen.frag` -> écran.
+
+`common.glsl`, `terrain_draw.glsl` et `building_draw.glsl` décrivent les données envoyées aux shaders, dans le même ordre que les structures de
+`GlobeRenderer.h` : modifier les deux ensemble.
+
+Chaque shader commence par un en-tête qui dit son rôle, ses entrées, sa sortie et son principe.
 
 `relief_kernel.h` est compilé à la fois par le C et par CUDA : une seule formule à maintenir,
 et `core_tests` compare les deux résultats.
@@ -141,12 +401,31 @@ WMTS REST en EPSG:3857 (Web Mercator).
 
 | Champ | Valeurs |
 |---|---|
-| `type` | `imagery` (12 au plus) ou `elevation` (1) |
-| `url` | avec `{z}`, `{x}`, `{y}` |
-| `encoding` | relief : `terrarium` ou `terrain-rgb` |
+| `type` | `imagery` (100 au plus), `elevation` (20 au plus, un seul affiché), `detail` (relief fin), `buildings`, `vegetation` ou `water` |
+| `url` | avec `{z}`, `{x}`, `{y}`, ou `{bbox}` (WMS), ou `{west}`, `{south}`, `{east}`, `{north}` (WCS), en mètres EPSG:3857 |
+| `encoding` | relief : `terrarium`, `terrain-rgb` ou `bil16` (altitudes brutes, serveurs WorldWind) |
 | `blend` | `normal`, `multiply`, `screen`, `night` |
 | `minLevel`, `maxLevel` | niveaux de zoom servis |
+| `photo` | image du sol, candidate au choix automatique de la meilleure résolution |
+| `resolution` | taille réelle d'un pixel (m), si le serveur agrandit ses images aux derniers niveaux |
 | `heightMin`, `heightMax` | n'afficher la couche que dans cette tranche d'altitude (m) |
+| `whiteIsTransparent` | rend transparent le blanc pur relié au bord des tuiles (remplissage hors zone) |
+| `surface` | `detail` : vrai si le relief contient les bâtiments et la végétation |
+| `vectorLayer`, `natureField`, `detailField`, `buildingLayer` | `vegetation` : couche des zones, attributs principal et secondaire, couche des bâtiments à contourner |
+| `heightFormat` | format de toutes les hauteurs de la couche : `raw32` (défaut, flottants 32 bits sans en-tête), `tiff` ou `gsi-png` (Japon) |
+| `canopyUrl` | `vegetation`, facultatif : hauteurs mesurées, 1024 × 1024 en `raw32`, taille libre en `tiff` |
+| `canopyGroundUrl` | `vegetation`, facultatif : altitudes du sol, si `canopyUrl` donne celles de la surface |
+| `cropsUrl` | `vegetation`, facultatif : parcelles agricoles en GeoJSON (EPSG:3857), avec `code_cultu` et `code_group`, ou `gewas` |
+| `colorZoom` | `vegetation` : 1 à 3 si `colorUrl` sert des tuiles `{z}/{x}/{y}` ; celles de ce nombre de niveaux plus fin sont assemblées |
+| `lidarSurface` | `buildings` : vrai si `lidarUrl` donne l'altitude de la surface ; `groundUrl` en est retranché |
+| `infraredUrl`, `colorUrl` | `vegetation`, facultatif : photos infrarouge (proche infrarouge, rouge, vert) et en couleurs, avec `{bbox}` |
+| `lidarUrl`, `groundUrl` | `buildings`, facultatif : hauteurs au-dessus du sol (1024 × 1024) et altitudes du sol (256 × 256), avec `{bbox}` ; `groundUrl` sert aussi aux `detail` de surface |
+| `standsUrl` | `vegetation`, facultatif : peuplements en GeoJSON (EPSG:3857), avec un attribut `essence` ou `tfv` |
+| `tileJson` | `buildings`, `vegetation` : document qui donne l'adresse des tuiles, à la place de `url` |
+| `tileLevel` | `buildings`, `vegetation` : niveau des tuiles à télécharger, de 13 à 15 |
+| `vectorLayer`, `heightField`, `minHeightField`, `floorsField`, `hiddenField` | `buildings` : couche et attributs de la tuile vectorielle (MVT) |
+
+Une couche `detail` répond par tuiles de 256 × 256, au format `heightFormat`.
 
 ## Données locales
 
@@ -183,13 +462,27 @@ premier affichage relit tout le fichier. `gf_rasterinfo fichier.tif` indique ce 
 - Ombres portées : trois cascades autour du point visé, effacées progressivement au-delà de 800 km de distance.
 - La diffusion multiple de l'atmosphère est approchée.
 - La capture n'enregistre pas de son.
+- Bâtiments : débords de toit, lucarnes de moins de 5 m² et cheminées ne sont pas modélisés ; façade seulement avec une photo de rue ; un grand bâtiment coupé entre deux tuiles peut montrer un léger décalage.
+- Photo sur les toits : la prise de vue n'est pas toujours verticale, donc l'image d'un bâtiment élevé peut être décalée de
+  quelques mètres et montrer un bout de rue ou de façade.
+- Bâtiments : ils apparaissent et disparaissent par carrés, sans fondu.
+- Végétation : les rangs d'une vigne ou d'un verger coupés par le bord d'une tuile peuvent se décaler ; l'écorce et le feuillage sont dessinés, pas photographiés.
 
 ## Licences
 
 Code : MIT (à confirmer par le porteur du projet). Les données gardent leur propre licence ; les
 attributions affichées en bas de la fenêtre sont obligatoires :
 
+- Relief WorldWind (SRTM30, ASTER GDEM v2, USGS NED) : service WMS de la NASA, conditions à vérifier avant diffusion
 - Terrain Tiles : https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 - NASA GIBS : https://www.earthdata.nasa.gov/gibs
+- NVIDIA Streamline et DLSS, non fournis avec GlobeFusion : licences propres à NVIDIA, à lire avant toute diffusion
+- Photos de rue : Panoramax, licence et auteur propres à chaque photo
+- IGN (BD ORTHO, BD TOPO, LiDAR HD) : Licence Ouverte Etalab 2.0
+- Pays-Bas : AHN et BRP (CC0), photos PDOK, conditions à vérifier avant diffusion
+- Suisse : © swisstopo ; Autriche : basemap.at, CC BY 4.0 ; Espagne : PNOA, CC BY 4.0 scne.es
+- États-Unis : USGS 3DEP, USDA NAIP ; Japon : GSI, mention de la source obligatoire, conditions à vérifier avant diffusion
+- Végétation et cultures : BD TOPO, BD Forêt, RPG et MNH LiDAR HD de l'IGN (Licence Ouverte Etalab 2.0) ; ailleurs OpenFreeMap, © OpenMapTiles, © les contributeurs d'OpenStreetMap (ODbL)
+- Bâtiments du monde : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap (ODbL)
 - Sentinel-2 cloudless 2016, EOX : CC BY 4.0. Les millésimes 2018 et suivants sont en CC BY-NC-SA,
   donc sans usage commercial.

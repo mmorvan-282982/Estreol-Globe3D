@@ -51,6 +51,8 @@ public:
      * @return faux si le fichier n'est pas géré
      */
     bool open(const RasterOptions& o, QString& error);
+    /** @brief Donne le contenu du fichier au lieu de son chemin, à appeler avant open(). */
+    void setData(const QByteArray& data) { m_data = data; }
     /**
      * @brief Lit une fenêtre d'un niveau de résolution.
      *
@@ -138,6 +140,7 @@ private:
     static float sample(const quint8* p, quint32 bits, quint32 format);
 
     QFile m_file;
+    QByteArray m_data;   ///< Contenu, si le fichier vient du réseau
     QMutex m_fileLock, m_cacheLock;
     quint64 m_size = 0;
     bool m_big = false, m_bigTiff = false;
@@ -159,6 +162,7 @@ private:
 bool TiffFile::bytes(quint64 off, quint64 n, QByteArray& out) {
     if (off > m_size || n > m_size - off) return false;
     if (!n) { out.clear(); return true; }
+    if (!m_data.isEmpty()) { out = m_data.mid(qsizetype(off), qsizetype(n)); return true; }
     QMutexLocker g(&m_fileLock);
     if (!m_file.seek(qint64(off))) return false;
     out = m_file.read(qint64(n));
@@ -281,8 +285,8 @@ bool TiffFile::toIfd(const Tags& t, Ifd& d, QString& error) {
  */
 bool TiffFile::open(const RasterOptions& o, QString& error) {
     m_file.setFileName(path);
-    if (!m_file.open(QIODevice::ReadOnly)) { error = QStringLiteral("fichier illisible"); return false; }
-    m_size = quint64(m_file.size());
+    if (m_data.isEmpty() && !m_file.open(QIODevice::ReadOnly)) { error = QStringLiteral("fichier illisible"); return false; }
+    m_size = quint64(m_data.isEmpty() ? m_file.size() : m_data.size());
     QByteArray h;
     if (!bytes(0, 8, h) || !(h.startsWith("II") || h.startsWith("MM"))) { error = QStringLiteral("ce n'est pas un fichier TIFF"); return false; }
     m_big = h[0] == 'M';
@@ -320,6 +324,14 @@ bool TiffFile::open(const RasterOptions& o, QString& error) {
     colors = d.photometric == 3 || d.spp >= 3 ? 3 : 1;
     alpha = d.photometric != 3 && d.alpha && (d.spp == 2 || d.spp == 4);
 
+    const auto readNodata = [&] {
+        if (nodataText.isEmpty()) return;
+        // Le texte TIFF se termine par un zéro ; la lecture ne dépend pas de la langue du système.
+        const qsizetype zero = nodataText.indexOf('\0');
+        nodata = (zero < 0 ? nodataText : nodataText.left(zero)).toDouble(&hasNodata);
+    };
+    if (!m_data.isEmpty()) { readNodata(); return true; }
+
     // Géoréférencement.
     const auto &scale = main[33550], &tie = main[33922], &mat = main[34264], &keys = main[34735];
     if (mat.size() >= 16) { const double g[6] = {mat[3], mat[0], mat[1], mat[7], mat[4], mat[5]}; std::copy(g, g + 6, geo); }
@@ -341,11 +353,7 @@ bool TiffFile::open(const RasterOptions& o, QString& error) {
     if (!epsg || epsg == 32767) { error = QStringLiteral("système de coordonnées absent du fichier"); return false; }
     if (!Projection::fromEpsg(epsg, m_proj)) { error = QStringLiteral("EPSG:%1 non géré par le lecteur intégré").arg(epsg); return false; }
     if (o.hasNodata) { hasNodata = true; nodata = o.nodata; }
-    else if (!nodataText.isEmpty()) {
-        // Le texte TIFF se termine par un zéro ; la lecture ne dépend pas de la langue du système.
-        const qsizetype zero = nodataText.indexOf('\0');
-        nodata = (zero < 0 ? nodataText : nodataText.left(zero)).toDouble(&hasNodata);
-    }
+    else readNodata();
     return true;
 }
 
@@ -515,6 +523,14 @@ QSharedPointer<RasterFile> openTiff(const QString& path, const RasterOptions& o,
     auto f = QSharedPointer<TiffFile>::create();
     f->path = path;
     if (!f->open(o, error)) return nullptr;
+    return f;
+}
+
+QSharedPointer<RasterFile> openTiffData(const QByteArray& bytes, QString& error) {
+    if (bytes.size() < 8) { error = QStringLiteral("ce n'est pas un fichier TIFF"); return nullptr; }
+    auto f = QSharedPointer<TiffFile>::create();
+    f->setData(bytes);
+    if (!f->open({}, error)) return nullptr;
     return f;
 }
 
