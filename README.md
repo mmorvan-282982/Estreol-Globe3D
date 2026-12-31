@@ -154,6 +154,7 @@ sous leur nom. Les distances sont des ordres de grandeur, pour une vue de 900 pi
 - Sans LiDAR ni photo de rue, ou si des arbres cachent le toit, un bâtiment reste un volume simple à toit plat. L'aspect des murs est décrit dans « Façades ».
   Une hauteur absente est estimée d'après les étages (3 m chacun), sinon fixée à 5 m.
 - OpenStreetMap ne sert que là où l'IGN n'a aucun bâtiment, par carré d'environ 800 m.
+- À courte portée, le carreau visé peut aussi être interrogé auprès d'Overpass : si un repère nommé y est trouvé, ses `building:part` OSM géoréférencés et munis d'une hauteur ou d'un nombre d'étages explicites affinent le volume. Sans ces données, le maillage de base reste affiché ; aucune hauteur spécifique ni forme de toit n'est inférée. Les plans et scans ouverts sans géoréférencement et format 3D vérifiables ne sont pas importés.
 - Relief de surface : les bâtiments de la carte y sont remplacés par leurs volumes, voir « Végétation ».
 - Le relief fin est fondu dans le relief mondial en ligne. Là où le LiDAR HD n'est pas disponible, le relief mondial reste.
 
@@ -456,6 +457,7 @@ WMTS REST en EPSG:3857 (Web Mercator).
 | `tileJson` | `buildings`, `vegetation` : document qui donne l'adresse des tuiles, à la place de `url` |
 | `tileLevel` | `buildings`, `vegetation` : niveau des tuiles à télécharger, de 13 à 15 |
 | `vectorLayer`, `heightField`, `minHeightField`, `floorsField`, `hiddenField` | `buildings` : couche et attributs de la tuile vectorielle (MVT) |
+| `landmarkSearch` | `buildings` : vrai pour chercher ponctuellement sur Overpass des parties OSM détaillées autour du point visé (internet requis) |
 
 Une couche `detail` répond par tuiles de 256 × 256, au format `heightFormat`.
 

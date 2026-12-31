@@ -27,6 +27,7 @@ struct LayerSource {
     gf::LayerDesc desc;
     QString url;            ///< Avec {z} {x} {y}, {bbox} (WMS), ou {west} {south} {east} {north}
     QString tileJson;       ///< Bâtiments : document qui donne l'adresse des tuiles, si elle change à chaque édition
+    bool landmarkSearch = false;   ///< Bâtiments : enrichissement OSM ponctuel autour du point visé
     gf::BuildingSchema schema;   ///< Bâtiments : noms des attributs
     gf::VegetationSchema plants;   ///< Végétation : noms des attributs
     QString canopyUrl;   ///< Végétation : hauteurs mesurées, facultatif ; adresse avec {bbox}, valeurs au format @c heightFormat

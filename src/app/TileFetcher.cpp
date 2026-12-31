@@ -16,6 +16,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
+#include <QUrlQuery>
 #include <algorithm>
 
 /**
@@ -89,7 +90,8 @@ void TileFetcher::setSources(const QList<LayerSource>& sources) {
  *
  * @param wanted tuiles manquantes, par ordre de priorité
  */
-void TileFetcher::update(const QList<gf::TileKey>& wanted) {
+void TileFetcher::update(const QList<gf::TileKey>& wanted, const gf::Camera& camera) {
+    m_camera = camera;
     for (const gf::TileKey& key : wanted) {
         if (m_queue.full()) break;
         if (key.source < 0 || key.source >= m_sources.size()) continue;
@@ -660,7 +662,30 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
     const LayerSource source = m_sources.at(key.source);
     const auto url = [&key](const QString& pattern) { return pattern.isEmpty() ? QString() : tileUrl(pattern, key.id); };
     const bool raw = source.heightFormat == gf::HeightFormat::Raw32;
-    gather({url(source.url), url(source.lidarUrl), url(source.groundUrl)}, key.source, {0, raw ? 1024 : 0, raw ? 256 : 0}, [this, key, source, generation = m_generation](const Answers& a) {
+    QString landmarkQuery;
+    const int zoom = key.id.z;
+    if (source.landmarkSearch && !m_offline && m_camera.range <= 3500.0 &&
+        key.id.x == int(gf::lonToTile(m_camera.lon, zoom)) && key.id.y == int(gf::latToTile(m_camera.lat, zoom))) {
+        const double west = gf::tileLon(key.id.x, zoom) / gf::kDeg;
+        const double east = gf::tileLon(key.id.x + 1, zoom) / gf::kDeg;
+        const double north = gf::tileLat(key.id.y, zoom) / gf::kDeg;
+        const double south = gf::tileLat(key.id.y + 1, zoom) / gf::kDeg;
+        const QString bbox = QStringLiteral("(%1,%2,%3,%4)").arg(south, 0, 'f', 7).arg(west, 0, 'f', 7).arg(north, 0, 'f', 7).arg(east, 0, 'f', 7);
+        const QString query = QStringLiteral("[out:json][timeout:12];("
+            "way[\"building:part\"]%1;"
+            "nwr[\"name\"][\"building\"~\"^(cathedral|church|temple|mosque|synagogue|castle|palace)$\"]%1;"
+            "nwr[\"name\"][\"historic\"~\"^(monument|castle|cathedral)$\"]%1;"
+            "nwr[\"name\"][\"tourism\"~\"^(museum|attraction)$\"]%1;"
+            "nwr[\"name\"][\"amenity\"=\"place_of_worship\"]%1;"
+            ");out geom;").arg(bbox);
+        QUrl endpoint(QStringLiteral("https://overpass-api.de/api/interpreter"));
+        QUrlQuery parameters;
+        parameters.addQueryItem(QStringLiteral("data"), query);
+        endpoint.setQuery(parameters);
+        landmarkQuery = endpoint.toString(QUrl::FullyEncoded);
+    }
+    gather({url(source.url), url(source.lidarUrl), url(source.groundUrl), landmarkQuery}, key.source,
+           {0, raw ? 1024 : 0, raw ? 256 : 0, 0}, [this, key, source, generation = m_generation](const Answers& a) {
         m_queue.release(key);
         if (a.failed) { fail(key, a.absent); return; }
         m_pool.start([this, key, source, a, generation] {
@@ -677,6 +702,14 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
                 const int side = int(qSqrt(double(ground.size() / 4)) + 0.5);
                 if (gf::decodeRaw32(ground, side, survey.ground.heights, survey.ground.known, any) && any) survey.ground.size = side;
                 gf::raiseRoofs(*mesh, survey);
+            }
+            if (p.ok && !a.parts.at(3).isEmpty()) {
+                gf::BuildingMesh detailed;
+                if (gf::decodeOsmLandmarkParts(a.parts.at(3), key.id, detailed) && !detailed.outlines.isEmpty()) {
+                    gf::BuildingMesh merged;
+                    gf::mergeLandmarkBuildings(*mesh, detailed, merged);
+                    *mesh = std::move(merged);
+                }
             }
             if (p.ok) p.buildings = mesh;
             deliver(std::move(p), generation);

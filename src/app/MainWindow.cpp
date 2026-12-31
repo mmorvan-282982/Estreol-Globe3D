@@ -33,6 +33,7 @@
 #include <QSslSocket>
 #include <QStatusBar>
 #include <QTimer>
+#include <QFile>
 #include <QToolBar>
 #include <QUrl>
 #include <QVBoxLayout>

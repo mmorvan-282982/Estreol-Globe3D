@@ -194,10 +194,11 @@ void DataPanel::rebuild() {
     const QList<LayerSource>& sources = m_globe->sources();
     const QList<int>& order = m_globe->order();
     for (qsizetype i = order.size(); i-- > 0;) {
+        const int layer = order.at(i);
         auto* item = new QListWidgetItem;
-        item->setData(Qt::UserRole, order.at(i));
+        item->setData(Qt::UserRole, layer);
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable | Qt::ItemIsDragEnabled);
-        item->setCheckState(sources.at(order.at(i)).desc.visible ? Qt::Checked : Qt::Unchecked);
+        item->setCheckState(sources.at(layer).desc.visible ? Qt::Checked : Qt::Unchecked);
         describe(item);
         m_list->addItem(item);
     }

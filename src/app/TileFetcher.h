@@ -5,6 +5,7 @@
 #pragma once
 #include "FetchQueue.h"
 #include "LayerCatalog.h"
+#include "core/Camera.h"
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QThreadPool>
@@ -52,7 +53,7 @@ public:
      *
      * @param wanted tuiles manquantes, par ordre de priorité
      */
-    void update(const QList<gf::TileKey>& wanted);
+    void update(const QList<gf::TileKey>& wanted, const gf::Camera& camera);
     /** @brief Avancement des téléchargements. */
     struct Progress {
         int active = 0;    ///< Tuiles en cours
@@ -229,6 +230,7 @@ private:
     QList<LayerSource> m_sources;   ///< Sources actives
     int m_timeout = 10000;   ///< Délai sans réponse avant abandon (ms)
     bool m_offline = false;   ///< Vrai pour n'utiliser que le cache disque
+    gf::Camera m_camera;   ///< Vue utilisée pour limiter la recherche de détails OSM
     FetchQueue m_queue;   ///< Tuiles en cours, places par serveur et pannes
     QStringList m_hosts;   ///< Serveur de chaque source, vide si elle n'est pas en ligne
     QHash<int, QString> m_errors;   ///< Dernière erreur de chaque source

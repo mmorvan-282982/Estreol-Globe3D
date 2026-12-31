@@ -135,6 +135,7 @@ These layers are useful only nearby: they are neither downloaded nor displayed b
 - **Actual roofs** (France): IGN LiDAR HD provides each roof shape. Noisy point clouds are smoothed into clean roof planes; planes are found, aligned with walls, then split along ridges and setbacks. Gables extend to the roof, domes and vaults get curved surfaces, and chimneys and branches are discarded (`src/data/LidarRoof.cpp`).
 - Without LiDAR or a street photo, or when trees hide a roof, a building remains a simple flat-roofed volume. Wall appearance is described under “Facades”. Missing height is estimated from floors (3 m each), or defaults to 5 m.
 - OpenStreetMap is used only where IGN has no building data, in tiles of roughly 800 m.
+- At close range, the tile under the camera target can also be queried through Overpass. If it contains a named landmark, georeferenced OSM `building:part` outlines with explicit heights or floor counts refine its volume. Otherwise the base mesh remains; no specific height or roof shape is inferred. Open plans and scans without verified georeferencing and a usable 3D format are not imported.
 - In the surface model, mapped buildings are replaced by their volumes; see “Vegetation”.
 - Fine terrain is blended into online global terrain. Where LiDAR HD is unavailable, global terrain remains.
 
@@ -384,6 +385,7 @@ Edit `data/worldwind.json` or open another catalog from the File menu. XYZ or WM
 | `tileJson` | `buildings`, `vegetation`: document providing tile URLs instead of `url` |
 | `tileLevel` | `buildings`, `vegetation`: downloaded tile level, 13–15 |
 | `vectorLayer`, `heightField`, `minHeightField`, `floorsField`, `hiddenField` | `buildings`: vector tile (MVT) layer and attributes |
+| `landmarkSearch` | `buildings`: enable a one-off Overpass search for detailed OSM parts near the camera target (requires internet) |
 
 A `detail` layer serves 256 × 256 tiles using `heightFormat`.
 

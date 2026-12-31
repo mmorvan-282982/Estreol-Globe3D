@@ -10,6 +10,9 @@
 #include "render/FacadeModels.h"
 #include "render/GlobeRenderer.h"
 #include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <limits>
 #include <utility>
 using namespace gf;
@@ -151,6 +154,56 @@ static double roofAt(const RoofShape& roof, double x, double y) {
         }
     }
     return -1;
+}
+
+/** @brief Les données OSM ne raffinent que les parties mesurées d'un repère nommé. */
+static void osmLandmarks() {
+    const TileId id{15, 16598, 11272};
+    QJsonArray elements;
+    QJsonObject landmark;
+    landmark.insert(QStringLiteral("type"), QStringLiteral("node"));
+    landmark.insert(QStringLiteral("tags"), QJsonObject{{QStringLiteral("name"), QStringLiteral("Église de test")},
+                                                         {QStringLiteral("building"), QStringLiteral("church")}});
+    elements.append(landmark);
+    const auto way = [&](int west, int north, int side, QJsonObject tags) {
+        QJsonArray geometry;
+        const QList<RingPoint> ring = square(west, north, side);
+        for (const RingPoint& p : ring) {
+            geometry.append(QJsonObject{{QStringLiteral("lon"), tileLon(id.x + p.x / 4096.0, id.z) / kDeg},
+                                        {QStringLiteral("lat"), tileLat(id.y + p.y / 4096.0, id.z) / kDeg}});
+        }
+        elements.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("way")},
+                                    {QStringLiteral("tags"), tags},
+                                    {QStringLiteral("geometry"), geometry}});
+    };
+    way(1000, 1000, 1000, {{QStringLiteral("building:part"), QStringLiteral("yes")},
+                           {QStringLiteral("height"), QStringLiteral("18 m")},
+                           {QStringLiteral("min_height"), QStringLiteral("6")},
+                           {QStringLiteral("building:material"), QStringLiteral("stone")}});
+    way(2200, 1000, 300, {{QStringLiteral("building:part"), QStringLiteral("yes")}});
+    BuildingMesh detailed;
+    CHECK(decodeOsmLandmarkParts(QJsonDocument(QJsonObject{{QStringLiteral("elements"), elements}}).toJson(), id, detailed));
+    CHECK(detailed.outlines.size() == 1 && detailed.outlines[0].top == 18 && detailed.outlines[0].bottom == 6 &&
+          detailed.outlines[0].traits.wall == WallMaterial::Stone && !detailed.vertices.isEmpty());
+
+    QJsonObject noLandmark{{QStringLiteral("elements"), QJsonArray{QJsonObject{{QStringLiteral("type"), QStringLiteral("node")},
+        {QStringLiteral("tags"), QJsonObject{{QStringLiteral("name"), QStringLiteral("Ordinary building")}}}}}}};
+    BuildingMesh ordinary;
+    CHECK(decodeOsmLandmarkParts(QJsonDocument(noLandmark).toJson(), id, ordinary) && ordinary.outlines.isEmpty());
+
+    BuildingSchema schema;
+    schema.layer = "b";
+    schema.height = "height";
+    VectorTileWriter writer;
+    writer.polygon({square(900, 900, 1200)}, {{"height", 12}});
+    BuildingMesh base, merged;
+    CHECK(decodeBuildings(writer.tile("b"), id, schema, base));
+    mergeLandmarkBuildings(base, detailed, merged);
+    CHECK(merged.outlines.size() == 2);
+    BuildingMesh groundParts = detailed;
+    groundParts.outlines[0].bottom = 0;
+    mergeLandmarkBuildings(base, groundParts, merged);
+    CHECK(merged.outlines.size() == 1 && merged.outlines[0].bottom == 0);
 }
 
 /** @brief Teste la reconstruction des toits, sur des bâtiments dont la forme est connue. */
@@ -339,6 +392,7 @@ int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     const QStringList args = QCoreApplication::arguments();
     decoding();
+    osmLandmarks();
     roofs();
     facades();
     if (args.size() < 2) return 2;

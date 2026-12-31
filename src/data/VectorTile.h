@@ -113,6 +113,16 @@ struct BuildingMesh {
 bool decodeBuildings(const QByteArray& bytes, const TileId& id, const BuildingSchema& schema, BuildingMesh& out);
 
 /**
+ * @brief Construit les volumes de parties de bâtiments OSM détaillées, uniquement si le carreau contient un repère nommé.
+ *
+ * Les contours sans hauteur ni nombre d'étages explicites sont ignorés ; les bâtiments de base restent alors inchangés.
+ */
+bool decodeOsmLandmarkParts(const QByteArray& bytes, const TileId& id, BuildingMesh& out);
+
+/** @brief Remplace les volumes de base recouverts par des parties OSM détaillées puis reconstruit le maillage. */
+void mergeLandmarkBuildings(const BuildingMesh& base, const BuildingMesh& detailed, BuildingMesh& out);
+
+/**
  * @brief Refait les volumes d'une tuile avec des hauteurs, toits et photos améliorés.
  *
  * @param in tuile déjà décodée

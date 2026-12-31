@@ -264,6 +264,7 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
             s.schema.roofs = name(QStringLiteral("roofField"));
             s.schema.year = name(QStringLiteral("yearField"));
             s.schema.color = name(QStringLiteral("colorField"));
+            s.landmarkSearch = o.value(QStringLiteral("landmarkSearch")).toBool(false);
         }
         const QJsonArray bounds = o.value(QStringLiteral("bounds")).toArray();   // ouest, sud, est, nord, en degrés
         if (bounds.size() == 4) {

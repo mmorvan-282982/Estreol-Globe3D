@@ -68,6 +68,7 @@
       "minHeightField": "render_min_height",
       "hiddenField": "hide_3d",
       "colorField": "colour",
+      "landmarkSearch": true,
       "attribution": "Bâtiments : OpenFreeMap, © OpenMapTiles, données © les contributeurs d'OpenStreetMap"
     },
     {

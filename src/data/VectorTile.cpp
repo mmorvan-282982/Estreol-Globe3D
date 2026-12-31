@@ -5,10 +5,14 @@
 #include "VectorTile.h"
 #include "Mvt.h"
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSet>
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <utility>
 
 namespace gf {
@@ -249,7 +253,8 @@ struct Builder {
      */
     void add(const BuildingOutline& shape, const BuildingFix* fix) {
         const QList<QList<RingPoint>>& rings = shape.rings;
-        const double top = fix ? fix->top : shape.top, bottom = shape.bottom;
+        double top = fix ? fix->top : shape.top;
+        const double bottom = shape.bottom;
         const QList<RingPoint>& outer = rings.first();
         double x0 = outer[0].x, x1 = x0, y0 = outer[0].y, y1 = y0;
         for (const RingPoint& p : outer) { x0 = qMin(x0, p.x); x1 = qMax(x1, p.x); y0 = qMin(y0, p.y); y1 = qMax(y1, p.y); }
@@ -558,6 +563,144 @@ bool decodeBuildings(const QByteArray& bytes, const TileId& id, const BuildingSc
         out.first.append(int(out.vertices.size()));
     }
     return true;
+}
+
+bool decodeOsmLandmarkParts(const QByteArray& bytes, const TileId& id, BuildingMesh& out) {
+    out = {};
+    if (id.z > kBuildingCell || id.z < kBuildingCell - 4) return false;
+    QJsonParseError error;
+    const QJsonDocument document = QJsonDocument::fromJson(bytes, &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject()) return false;
+    const QJsonArray elements = document.object().value(QStringLiteral("elements")).toArray();
+    const auto tagsOf = [](const QJsonObject& element) { return element.value(QStringLiteral("tags")).toObject(); };
+    const auto isLandmark = [](const QJsonObject& tags) {
+        if (tags.value(QStringLiteral("name")).toString().trimmed().isEmpty()) return false;
+        const QString building = tags.value(QStringLiteral("building")).toString().toLower();
+        const QString historic = tags.value(QStringLiteral("historic")).toString().toLower();
+        const QString tourism = tags.value(QStringLiteral("tourism")).toString().toLower();
+        const QString amenity = tags.value(QStringLiteral("amenity")).toString().toLower();
+        return building == QLatin1String("cathedral") || building == QLatin1String("church") || building == QLatin1String("temple") ||
+               building == QLatin1String("mosque") || building == QLatin1String("synagogue") || building == QLatin1String("castle") ||
+               building == QLatin1String("palace") || historic == QLatin1String("monument") || historic == QLatin1String("castle") ||
+               historic == QLatin1String("cathedral") || tourism == QLatin1String("museum") || tourism == QLatin1String("attraction") ||
+               amenity == QLatin1String("place_of_worship");
+    };
+    bool landmark = false, hasParts = false;
+    for (const QJsonValue& value : elements) {
+        const QJsonObject element = value.toObject();
+        const QJsonObject tags = tagsOf(element);
+        landmark = landmark || isLandmark(tags);
+        hasParts = hasParts || !tags.value(QStringLiteral("building:part")).toString().isEmpty();
+    }
+    const double lat = tileLat(id.y + 0.5, id.z), lon = tileLon(id.x + 0.5, id.z);
+    out.center = toEcef({lat, lon, 0});
+    out.up = geodeticUp(lat, lon);
+    out.id = id;
+    out.extent = 4096;
+    if (!landmark) return true;
+
+    QList<BuildingOutline> shapes;
+    const auto numeric = [](const QJsonValue& value) {
+        QString text = value.toString().trimmed();
+        text.remove(QLatin1String("m"), Qt::CaseInsensitive);
+        bool ok = false;
+        double result = text.toDouble(&ok);
+        if (!ok) result = value.toDouble();
+        return ok || value.isDouble() ? result : 0.0;
+    };
+    for (const QJsonValue& value : elements) {
+        const QJsonObject element = value.toObject();
+        if (element.value(QStringLiteral("type")).toString() != QLatin1String("way")) continue;
+        const QJsonObject tags = tagsOf(element);
+        const QString part = tags.value(QStringLiteral("building:part")).toString().toLower();
+        if (hasParts ? part.isEmpty() || part == QLatin1String("roof") : tags.value(QStringLiteral("name")).toString().isEmpty()) continue;
+        const QJsonArray geometry = element.value(QStringLiteral("geometry")).toArray();
+        QList<RingPoint> ring;
+        for (const QJsonValue& pointValue : geometry) {
+            const QJsonObject point = pointValue.toObject();
+            const double x = lonToTile(point.value(QStringLiteral("lon")).toDouble() * kDeg, id.z);
+            const double y = latToTile(point.value(QStringLiteral("lat")).toDouble() * kDeg, id.z);
+            ring.append({(x - id.x) * out.extent, (y - id.y) * out.extent});
+        }
+        if (ring.size() > 1 && qFuzzyCompare(ring.first().x + 1, ring.last().x + 1) && qFuzzyCompare(ring.first().y + 1, ring.last().y + 1)) ring.removeLast();
+        if (ring.size() < 3) continue;
+
+        BuildingOutline shape;
+        shape.rings.append(ring);
+        const double height = numeric(tags.value(QStringLiteral("height")));
+        const double floors = numeric(tags.value(QStringLiteral("building:levels")));
+        if (height <= 0 && floors <= 0) continue;
+        shape.top = qBound(1.0, height > 0 ? height : floors * kFloorHeight, 1000.0);
+        shape.bottom = qBound(0.0, numeric(tags.value(QStringLiteral("min_height"))), shape.top - 0.1);
+        shape.uncertainty = height > 0 ? 1.0 : 2.0;
+        shape.traits.floors = qint16(qBound(0, qRound(floors), 200));
+        const QString building = tags.value(QStringLiteral("building")).toString().toLower();
+        const QString material = tags.value(QStringLiteral("building:material")).toString().toLower();
+        const QString roof = tags.value(QStringLiteral("roof:material")).toString().toLower();
+        if (building == QLatin1String("cathedral") || building == QLatin1String("church") || building == QLatin1String("temple") ||
+            building == QLatin1String("mosque") || building == QLatin1String("synagogue")) shape.traits.use = BuildingUse::Religious;
+        else if (building == QLatin1String("castle") || building == QLatin1String("palace") || tags.value(QStringLiteral("historic")).toString().size()) shape.traits.use = BuildingUse::Monument;
+        if (material == QLatin1String("stone") || material == QLatin1String("limestone")) shape.traits.wall = WallMaterial::Stone;
+        else if (material == QLatin1String("brick")) shape.traits.wall = WallMaterial::Brick;
+        else if (material == QLatin1String("wood") || material == QLatin1String("timber")) shape.traits.wall = WallMaterial::Wood;
+        else if (material == QLatin1String("concrete")) shape.traits.wall = WallMaterial::Concrete;
+        if (roof == QLatin1String("slate")) shape.traits.roof = RoofMaterial::Slate;
+        else if (roof == QLatin1String("tile") || roof == QLatin1String("tiles")) shape.traits.roof = RoofMaterial::Tile;
+        else if (roof == QLatin1String("metal") || roof == QLatin1String("copper") || roof == QLatin1String("zinc")) shape.traits.roof = RoofMaterial::Zinc;
+        else if (roof == QLatin1String("concrete")) shape.traits.roof = RoofMaterial::Concrete;
+        shapes.append(shape);
+    }
+    const int side = 1 << (kBuildingCell - id.z);
+    QList<Cell> cells(qsizetype(side) * side);
+    Builder builder{id, out.extent, out, cells};
+    for (const BuildingOutline& shape : std::as_const(shapes)) builder.noteSides(shape);
+    for (const BuildingOutline& shape : std::as_const(shapes)) builder.add(shape, nullptr);
+    out.first.append(0);
+    for (const Cell& cell : std::as_const(cells)) {
+        out.vertices.append(cell);
+        out.first.append(int(out.vertices.size()));
+    }
+    return true;
+}
+
+void mergeLandmarkBuildings(const BuildingMesh& base, const BuildingMesh& detailed, BuildingMesh& out) {
+    BuildingMesh combined;
+    combined.center = base.center;
+    combined.up = base.up;
+    combined.id = base.id;
+    combined.extent = base.extent;
+    combined.facades = base.facades;
+    const auto contains = [](const QList<RingPoint>& ring, const RingPoint& point) {
+        bool inside = false;
+        for (qsizetype i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+            const RingPoint& a = ring[i];
+            const RingPoint& b = ring[j];
+            if (((a.y > point.y) != (b.y > point.y)) &&
+                point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+        }
+        return inside;
+    };
+    for (const BuildingOutline& shape : base.outlines) {
+        bool replaced = false;
+        if (!shape.rings.isEmpty() && !shape.rings.first().isEmpty()) {
+            const QList<RingPoint>& ring = shape.rings.first();
+            const double baseArea = qAbs(area2(ring)) / 2;
+            double groundPartsArea = 0;
+            for (const BuildingOutline& part : detailed.outlines) {
+                if (part.bottom > 0.1 || part.rings.isEmpty() || part.rings.first().isEmpty()) continue;
+                const QList<RingPoint>& partRing = part.rings.first();
+                RingPoint center;
+                for (const RingPoint& point : partRing) { center.x += point.x; center.y += point.y; }
+                center.x /= partRing.size();
+                center.y /= partRing.size();
+                if (contains(ring, center)) groundPartsArea += qAbs(area2(partRing)) / 2;
+            }
+            replaced = baseArea > 0 && groundPartsArea >= baseArea * 0.6;
+        }
+        if (!replaced) combined.outlines.append(shape);
+    }
+    combined.outlines.append(detailed.outlines);
+    rebuildBuildings(combined, {}, base.facades, out);
 }
 
 /**

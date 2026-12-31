@@ -10,6 +10,7 @@
 #include <QMouseEvent>
 #include <QNetworkProxy>
 #include <QPlatformSurfaceEvent>
+#include <QSet>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <utility>
@@ -457,7 +458,7 @@ void GlobeWidget::paint() {
         emit errorOccurred(tr("La carte graphique ne répond plus. Relance Estreol Globe 3D ; si l'erreur revient, mets à jour son pilote."));
         return;
     }
-    m_fetcher->update(m_renderer.wanted());
+    m_fetcher->update(m_renderer.wanted(), m_camera);
     m_street->update(m_camera);
     captureFrame();
     ++m_frames;
