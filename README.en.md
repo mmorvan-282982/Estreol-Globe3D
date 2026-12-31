@@ -10,10 +10,10 @@ A 3D globe built with C++17, Qt 6 and Vulkan 1.3, combining terrain and imagery 
 
 ### Monuments in view
 
-| St. Peter's Basilica, Rome | Forbidden City, Beijing |
+| Colosseum, Rome | Forbidden City, Beijing |
 | --- | --- |
-| ![St. Peter's Basilica rendered by Estreol Globe 3D](docs/monuments-basiliques.jpg) | ![Forbidden City, Beijing](docs/cite-interdite.jpg) |
-| Real view near the basilica, followed by a detailed rendering of the facade. | Historical aerial view of the Forbidden City from Coal Hill. [Wikimedia Commons photo](https://commons.wikimedia.org/wiki/File:The_Forbidden_City_-_View_from_Coal_Hill.jpg). |
+| ![Colosseum, Rome](docs/colisee.jpg) | ![Forbidden City, Beijing](docs/cite-interdite.jpg) |
+| Real view of the Colosseum. [Wikimedia Commons photo](https://commons.wikimedia.org/wiki/File:Colosseo_2020.jpg). | Historical aerial view of the Forbidden City from Coal Hill. [Wikimedia Commons photo](https://commons.wikimedia.org/wiki/File:The_Forbidden_City_-_View_from_Coal_Hill.jpg). |
 
 ## Build on Windows
 
