@@ -33,8 +33,8 @@ int main(int argc, char** argv) {
     QCoreApplication::setOrganizationName(QStringLiteral("Estreol"));
     QCoreApplication::setApplicationName(QStringLiteral("Estreol Globe 3D"));
     QCoreApplication::setApplicationVersion(QStringLiteral(GF_VERSION));
-    QApplication::setStyle(QStringLiteral("Fusion"));   // même apparence partout, lisible sur les panneaux sombres
     QApplication app(argc, argv);
+    QApplication::setStyle(QStringLiteral("Fusion"));   // même apparence partout, lisible sur les panneaux sombres
 
     QCommandLineParser parser;
     parser.addHelpOption();

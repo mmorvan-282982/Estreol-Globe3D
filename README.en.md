@@ -241,7 +241,7 @@ Reliability:
 - Height is a weighted average based on uncertainty, including mapped height. Excessively distant evidence is discarded.
 - The method was checked on invented streets (`street_tests`): average error falls from 10–16 m to under 0.5 m for an unknown height. **Errors will be larger on real photos**: trees, slopes, cars and distorted lenses are not simulated. Do not use this as a measurement.
 
-Privacy and licensing: coordinates for an area of about 200 m are sent to the service. Panoramax blurs faces and license plates before publishing. Only open licenses are accepted (Etalab, CC BY, CC BY-SA, CC0, public domain); every used author is credited at the bottom of the window. CC BY-SA requires derived images to use the same license. Street-photo lookup can be disabled in Tools → Image quality.
+Privacy and licensing: coordinates for an area of about 200 m are sent to the service. Panoramax blurs faces and license plates before publishing. Only open licenses are accepted (Etalab, CC BY, CC BY-SA, CC0, public domain); every used author is credited in the expanded Journal. CC BY-SA requires derived images to use the same license. Street-photo lookup can be disabled in Tools → Image quality.
 
 ### Mapping from `worldwind.layers.xml`
 
@@ -262,7 +262,7 @@ Privacy and licensing: coordinates for an area of about 200 m are sent to the se
 
 ### Downloads
 
-The bottom of the window shows tiles in progress and queued, transfer rate, progress and unreachable sources. The cause appears in the tooltip and layer list. At most six requests run per server; one failed server does not block others. HTTPS requires Qt's “tls” plugin, deployed by `windeployqt`.
+The translucent Journal, collapsed by default at the bottom of the view, shows transfer progress. Expanding it shows download details, errors and attributions for visible sources; its opacity is adjusted with the Journal slider. At most six requests run per server; one failed server does not block others. HTTPS requires Qt's “tls” plugin, deployed by `windeployqt`.
 
 ### Google Earth
 
@@ -428,7 +428,7 @@ For large orthophotos, build overviews (`gdaladdo -r average file.tif 2 4 8 16`)
 
 ## Licenses
 
-Code: MIT (to be confirmed by the project owner). Data retain their own licenses; credits shown at the bottom of the window are required:
+Code: MIT (to be confirmed by the project owner). Data retain their own licenses; required credits are listed in the expanded Journal:
 
 - WorldWind terrain (SRTM30, ASTER GDEM v2, USGS NED): NASA WMS service; check terms before distribution
 - Terrain Tiles: https://github.com/tilezen/joerd/blob/master/docs/attribution.md

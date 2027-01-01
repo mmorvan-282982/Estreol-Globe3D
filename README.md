@@ -349,7 +349,7 @@ Fiabilité :
   comme mesure.
 
 Vie privée et licences : les coordonnées d'un carré d'environ 200 m sont envoyées au service. Panoramax floute visages et plaques avant de publier.
-Seules les licences ouvertes sont acceptées (Etalab, CC BY, CC BY-SA, CC0, domaine public) ; chaque auteur utilisé est cité en bas de la fenêtre. Pour CC BY-SA, une
+Seules les licences ouvertes sont acceptées (Etalab, CC BY, CC BY-SA, CC0, domaine public) ; chaque auteur utilisé est cité dans le journal déplié. Pour CC BY-SA, une
 image dérivée doit être partagée sous la même licence. La recherche se coupe dans Outils, Qualité d'image.
 
 ### Correspondance avec `worldwind.layers.xml`
@@ -374,8 +374,9 @@ restent disponibles mais décochées : leur arrêt a été annoncé en 2019 et l
 ### Téléchargements
 
 Le journal translucide, replié par défaut en bas de la vue, montre le résumé et l'avancement. Le déplier affiche le détail
-des téléchargements et les causes des erreurs ; son opacité se règle dans le panneau. Six requêtes au plus par serveur :
-un serveur en panne ne bloque pas les autres. L'accès HTTPS demande le module « tls » de Qt, copié par windeployqt.
+des téléchargements, les causes des erreurs et les attributions des sources visibles ; son opacité se règle avec le curseur
+du journal. Six requêtes au plus par serveur : un serveur en panne ne bloque pas les autres. L'accès HTTPS demande le module
+« tls » de Qt, copié par windeployqt.
 
 ### Google Earth
 
@@ -571,7 +572,7 @@ premier affichage relit tout le fichier. `gf_rasterinfo fichier.tif` indique ce 
 ## Licences
 
 Code : MIT (à confirmer par le porteur du projet). Les données gardent leur propre licence ; les
-attributions affichées en bas de la fenêtre sont obligatoires :
+attributions obligatoires figurent dans les détails du journal déplié :
 
 - Relief WorldWind (SRTM30, ASTER GDEM v2, USGS NED) : service WMS de la NASA, conditions à vérifier avant diffusion
 - Terrain Tiles : https://github.com/tilezen/joerd/blob/master/docs/attribution.md

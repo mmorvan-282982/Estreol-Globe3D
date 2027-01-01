@@ -16,11 +16,9 @@
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
-#include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
-#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -37,7 +35,7 @@
 /**
  * @brief Construit la fenêtre et charge un catalogue.
  *
- * @details Crée la vue, les panneaux latéraux et les attributions en bas. Ajoute ensuite les
+ * @details Crée la vue et les panneaux. Ajoute ensuite les
  * menus, relie les signaux de la vue à la barre d'état et aux messages d'erreur, pose le panneau d'outils sur la
  * vue, puis charge le catalogue.
  *
@@ -53,16 +51,6 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     setCentralWidget(m_globe);
     m_globe->applyConfig(config);   // avant les panneaux, qui lisent les réglages
     restoreSettings();   // la dernière session l'emporte sur worldwind.xml
-
-    // Les licences des données imposent d'afficher les attributions.
-    m_attribution = new QLabel;
-    m_attribution->setWordWrap(true);
-    m_attribution->setMargin(4);
-    auto* credits = new QDockWidget(tr("Sources des données"), this);
-    credits->setFeatures(QDockWidget::NoDockWidgetFeatures);
-    credits->setObjectName(QStringLiteral("sources"));
-    credits->setWidget(m_attribution);
-    addDockWidget(Qt::BottomDockWidgetArea, credits);
 
     QMenu* file = menuBar()->addMenu(tr("&Fichier"));
     file->addAction(tr("Revenir au catalogue d'origine"), this, [this, catalogPath] { openCatalog(catalogPath); });
@@ -493,12 +481,12 @@ void MainWindow::addLocal(gf::LayerType type) {
 /**
  * @brief Affiche les mentions des sources visibles.
  *
- * @details Demande la liste au panneau des données et la réunit dans le bandeau du bas. Appelée à chaque changement de
- * visibilité, car les licences l'imposent pour toute donnée affichée.
+ * @details Demande la liste au panneau des données et la réunit dans le journal dépliable, car les licences l'imposent
+ * pour toute donnée affichée.
  */
 void MainWindow::updateCredits() {
     QStringList credits = m_data->credits();
     credits << m_globe->streetCredits();
     if (m_searched) credits << tr("Recherche de lieux : Nominatim, © les contributeurs d'OpenStreetMap");
-    m_attribution->setText(credits.join(QStringLiteral("  |  ")));
+    m_logPanel->setCredits(credits.join(QStringLiteral("  |  ")));
 }

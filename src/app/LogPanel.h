@@ -20,6 +20,8 @@ public:
     explicit LogPanel(GlobeWidget* globe);
     /** @brief Met à jour le résumé et les détails des téléchargements. */
     void setDownloadStatus(const QString& summary, int progress, const QString& details);
+    /** @brief Met à jour les attributions, visibles dans les détails dépliés. */
+    void setCredits(const QString& credits);
 
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -28,6 +30,7 @@ protected:
 private:
     void setExpanded(bool on);
     void arrange();
+    void refreshDetails();
 
     GlobeWidget* m_globe = nullptr;
     QPushButton* m_fold = nullptr;
@@ -37,6 +40,8 @@ private:
     QScrollArea* m_scroll = nullptr;
     QWidget* m_opacityRow = nullptr;
     QSlider* m_opacity = nullptr;
+    QString m_downloadDetails;
+    QString m_credits;
     int m_alpha = 165;
     bool m_expanded = false;
 };

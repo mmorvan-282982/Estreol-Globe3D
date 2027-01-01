@@ -11,7 +11,6 @@ class LogPanel;
 class PlaceSearch;
 class ToolPanel;
 class QCloseEvent;
-class QLabel;
 class QLineEdit;
 struct Place;
 
@@ -89,5 +88,4 @@ private:
     LogPanel* m_logPanel = nullptr;   ///< Résumé dépliant des téléchargements
     qint64 m_lastReceived = 0;   ///< Volume reçu à la dernière mise à jour (octets)
     double m_rate = 0;   ///< Débit lissé (octets par seconde)
-    QLabel* m_attribution = nullptr;   ///< Attributions des données
 };

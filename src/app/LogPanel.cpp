@@ -86,6 +86,21 @@ void LogPanel::setDownloadStatus(const QString& summary, int progress, const QSt
     m_summary->setText(summary);
     m_summary->setToolTip(summary);
     m_progress->setValue(progress);
+    m_downloadDetails = details;
+    refreshDetails();
+}
+
+void LogPanel::setCredits(const QString& credits) {
+    m_credits = credits;
+    refreshDetails();
+}
+
+void LogPanel::refreshDetails() {
+    QString details = m_downloadDetails;
+    if (!m_credits.isEmpty()) {
+        if (!details.isEmpty()) details += QStringLiteral("\n\n");
+        details += tr("Sources des données :\n") + m_credits;
+    }
     m_details->setText(details);
     m_details->setToolTip(details);
 }
