@@ -298,7 +298,7 @@ void GlobeWidget::applyConfig(const gf::WorldWindConfig& config) {
     const double zone = double(QDateTime::currentDateTime().offsetFromUtc()) / 3600.0 * 15.0;
     flyTo(qBound(-89.0, config.latitude, 89.0), config.hasLongitude ? config.longitude : qBound(-180.0, zone, 180.0), config.altitude);
     m_renderer.settings.exaggeration = float(config.exaggeration);
-    m_fetcher->setNetwork(qMax(20000, config.readTimeout), config.offline);   // les serveurs d'images sont parfois lents
+    m_fetcher->setNetwork(qMax(45000, config.readTimeout), config.offline);   // les serveurs d'images sont parfois lents
     m_street->setOffline(config.offline);
     if (!config.proxyHost.isEmpty() && config.proxyPort > 0)
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, config.proxyHost, quint16(config.proxyPort)));
@@ -603,6 +603,31 @@ QString GlobeWidget::baseLayerText() const {
     const double m = s.baseResolution;
     const QString size = m < 1 ? tr("%1 cm").arg(m * 100, 0, 'f', 0) : tr("%1 m").arg(m, 0, 'f', m < 10 ? 1 : 0);
     return tr("%1, %2 par pixel").arg(m_sources.at(s.baseLayer).desc.name, size);
+}
+
+/**
+ * @details Compare la photo montrée à celles que le catalogue propose ici, de la plus fine à la plus grossière, et donne la cause de la première qui manque :
+ * couche décochée, erreur du serveur, ou téléchargement en cours.
+ */
+QString GlobeWidget::photoAdvice() const {
+    const gf::RenderStats& s = m_renderer.stats;
+    const double shown = s.baseLayer >= 0 ? s.baseResolution : 1e9;
+    const double pixel = 2 * m_camera.range * qTan(m_camera.fovY * 0.5) / qMax(1, height());   // taille d'un pixel de l'écran au sol (m)
+    if (shown <= 2.5 * pixel) return {};
+    if (m_fetcher->isOffline()) return tr("absente du cache, et le mode hors ligne interdit de la télécharger");
+    const int kDeep = qBound(0, s.deepestLevel, 19);   // de loin, seules les photos mondiales comptent
+    const gf::TileId here{kDeep, int(gf::lonToTile(m_camera.lon, kDeep)), int(gf::latToTile(m_camera.lat, kDeep))};
+    int finest = -1;
+    for (int i = 0; i < int(m_sources.size()); ++i) {
+        const gf::LayerDesc& d = m_sources.at(i).desc;
+        if (d.type != gf::LayerType::Imagery || !d.photo || d.servedLevel(here) < 0 || d.groundResolution(here) > 0.7 * shown) continue;
+        if (finest < 0 || d.groundResolution(here) < m_sources.at(finest).desc.groundResolution(here)) finest = i;
+    }
+    if (finest < 0) return tr("aucune photo plus fine dans le catalogue pour ce lieu");
+    const LayerSource& best = m_sources.at(finest);
+    const QString cause = lastError(finest);
+    if (!best.desc.active()) return tr("« %1 » est décochée").arg(best.desc.name);
+    return cause.isEmpty() ? tr("« %1 » en cours de chargement").arg(best.desc.name) : tr("« %1 » ne répond pas : %2").arg(best.desc.name, cause);
 }
 
 /**

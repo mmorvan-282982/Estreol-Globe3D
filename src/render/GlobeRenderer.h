@@ -18,6 +18,7 @@
 #include <QHash>
 #include <QMutex>
 #include <QSet>
+#include <cstddef>
 #include <functional>
 
 namespace gf {
@@ -155,6 +156,40 @@ struct RenderSettings {
     float sharpness = 0.4f;      ///< Force de l'accentuation, de 0 à 1
     /** @brief Taille maximale d'un texel à l'écran (pixels) ; plus grand = moins de tuiles. */
     float texelError = 1.4f;
+    int imageCache = 2048;       ///< Mémoire graphique accordée aux images (Mo) ; la changer recharge les images
+};
+
+/**
+ * @brief Partage de la mémoire des images en réserves de même poids.
+ *
+ * @details Le nombre de réserves est limité par les shaders : au-delà, ce sont les réserves elles-mêmes qui grandissent.
+ */
+struct ImageBudget {
+    static constexpr int kPools = 32;   ///< Nombre maximal de réserves, repris dans les shaders
+    static constexpr qint64 kUnit = qint64(128) * 65536 * 4 * 4 / 3;   ///< Plus petite réserve : 128 photos de 256 points et leurs niveaux réduits (octets)
+    int pools = kPools;   ///< Réserves permises
+    int scale = 1;   ///< Taille d'une réserve, en nombre de kUnit : 1, 2 ou 4
+    int photos = 14;   ///< Réserves que les grandes cartes (eau, routes, sous-bois) doivent laisser aux photos
+    int textures = 1400;   ///< Tuiles gardées au plus, toutes sources confondues
+    /**
+     * @brief Calcule le partage.
+     * @param bytes mémoire accordée (octets)
+     * @return le partage
+     */
+    static ImageBudget of(qint64 bytes) {
+        ImageBudget b;
+        while (b.scale < 4 && kPools * kUnit * b.scale < bytes) b.scale *= 2;
+        b.pools = int(qBound(qint64(8), bytes / (kUnit * b.scale), qint64(kPools)));
+        b.photos = b.pools * 14 / kPools;
+        b.textures = int(qBound(qint64(1400), 1400 * bytes / (kPools * kUnit), qint64(6000)));
+        return b;
+    }
+};
+/** @brief Occupation du cache des images. */
+struct ImageCacheUse {
+    qint64 used = 0;   ///< Places occupées (octets)
+    qint64 limit = 0;   ///< Limite appliquée (octets), parfois plus basse que le réglage
+    qint64 card = 0;   ///< Mémoire de la carte graphique (octets), 0 si elle est inconnue
 };
 
 /** @brief Compteurs de la dernière image. */
@@ -216,6 +251,11 @@ public:
      * @param layers couches, de la plus basse à la plus haute
      */
     void setLayers(QList<LayerDesc> layers);      ///< Vide le cache
+    /**
+     * @brief Occupation du cache des images.
+     * @return les tailles à afficher
+     */
+    ImageCacheUse imageCache() const;
     /**
      * @brief Change l'ordre de dessin des couches d'imagerie, sans vider le cache.
      *
@@ -501,10 +541,14 @@ private:
         float reliefShading, skyOcclusion, hypsometry, slopeOverlay, contours, contourInterval, elevationMin, elevationMax;
         qint32 elevationPalette;
         float waterOpacity, waveHeight;
-        float foam, clarity, waveBlend, shadowSoftness, waveScale[2], time, windAngle, foamThreshold, foamKeep;
+        float foam, clarity, waveBlend, shadowSoftness, padding, waveScale[2], time, windAngle, foamThreshold, foamKeep;
         qint32 columns, shadowCount, atmosphere, stars, contactShadows, roofPhoto, facades, temporal, history, wallTextures;
         float indirect, haze, mirror, glow, wetness, ground, nightLights, spare;
     };
+    // Règle std140 : un vec2 commence à un multiple de 8 octets, un vec3 ou un vec4 à un multiple de 16. Un champ ajouté sans en tenir compte décale tous
+    // les suivants : le shader lirait alors le vent à la place de l'heure, et l'eau serait figée, sans aucun message.
+    static_assert(offsetof(FrameData, sunDir) % 16 == 0 && offsetof(FrameData, camKm) % 16 == 0 && offsetof(FrameData, tan) % 8 == 0, "FrameData : voir common.glsl");
+    static_assert(offsetof(FrameData, waveScale) == 528 && offsetof(FrameData, time) == 536 && offsetof(FrameData, spare) == 620 && sizeof(FrameData) == 624, "FrameData : voir common.glsl");
     /** @brief Données d'une tuile de terrain, celles de terrain_draw.glsl ; les images suivent. */
     struct TerrainDraw {
         float offset[3], skirt, heightUv[4];
@@ -729,7 +773,13 @@ private:
         int capacity = 0;   ///< Nombre de places
         QList<int> free;   ///< Places libres
     };
-    static constexpr int kPools = 24;   ///< Nombre maximal de réserves, repris dans terrain.frag
+    /** @brief Applique la taille du cache des images ; les images sont rechargées si elle a changé. */
+    void applyImageCache();
+    /** @brief Mémoire à accorder aux images (octets) : le réglage, sans dépasser 60 % de la carte. */
+    qint64 imageCacheLimit() const;
+    static constexpr int kPools = ImageBudget::kPools;
+    ImageBudget m_budget;   ///< Partage en vigueur
+    qint64 m_budgetBytes = 0;   ///< Limite dont vient ce partage, 0 avant la première image
     Pool m_pools[kPools];   ///< Tuiles d'images en cache
     /**
      * @brief Réserve une place pour une image.

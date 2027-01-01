@@ -129,6 +129,11 @@ public:
      */
     QString lastError(int layer) const { return m_fetcher->lastError(layer); }
     /**
+     * @brief Explique pourquoi une photo plus fine n'est pas affichée au point visé.
+     * @return la raison, ou un texte vide si la photo montrée suffit à cette distance
+     */
+    QString photoAdvice() const;
+    /**
      * @brief Choisit le relief affiché.
      *
      * @param layer indice d'une couche de relief, ou -1 pour un globe lisse
@@ -184,6 +189,17 @@ public:
      * @return une référence modifiable ; appeler update() ensuite
      */
     gf::RenderSettings& settings() { return m_renderer.settings; }
+    /** @brief Chargeur de tuiles, pour régler son cache disque. */
+    TileFetcher& fetcher() { return *m_fetcher; }
+    /** @brief Occupation du cache des images, en mémoire graphique. */
+    gf::ImageCacheUse imageCache() const { return m_renderer.imageCache(); }
+    /** @brief Taille choisie pour le cache disque (Go). */
+    int diskCache() const { return m_diskCache; }
+    /**
+     * @brief Change la taille du cache disque.
+     * @param gigabytes taille maximale (Go)
+     */
+    void setDiskCache(int gigabytes) { m_diskCache = gigabytes; m_fetcher->setDiskCache(qint64(gigabytes) << 30); }
     /**
      * @brief Moteur de calcul du relief.
      *
@@ -336,6 +352,7 @@ private:
     gf::GlobeRenderer m_renderer;   ///< Moteur de rendu
     gf::ReliefProcessor m_relief;   ///< Calcul du relief
     QScopedPointer<TileFetcher> m_fetcher;   ///< Détruit avant le moteur
+    int m_diskCache = 10;   ///< Taille du cache disque (Go)
     QScopedPointer<StreetPhotos> m_street;   ///< Photos de rue publiques, détruit avant le moteur
     /**
      * @brief Altitude du sol telle qu'elle est affichée.

@@ -222,5 +222,5 @@ void main() {
     color = pow(aces(color * uExposure), vec3(1.0 / 2.2));
     // Tramage : supprime les bandes dans les dégradés du ciel.
     if (uTemporal == 0) color += (hash(vec3(gl_FragCoord.xy, 1.0)) - 0.5) / 255.0;
-    oColor = vec4(color, 1.0);
+    oColor = vec4(color, texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r > 0.0 ? texelFetch(uColor, ivec2(gl_FragCoord.xy), 0).a : 1.0);   // alpha : voir terrain.frag
 }

@@ -22,7 +22,7 @@
 /**
  * @brief Construit le chargeur.
  *
- * @details Installe un cache disque de 2 Go pour les téléchargements et fixe la taille du pool de threads, en
+ * @details Installe un cache disque pour les téléchargements, dont setDiskCache() fixe la taille, et fixe celle du pool de threads, en
  * laissant deux cœurs au rendu et à l'interface.
  *
  * @param relief moteur de calcul du relief ; doit survivre à cet objet
@@ -31,12 +31,18 @@
  */
 TileFetcher::TileFetcher(gf::ReliefProcessor& relief, std::function<void(gf::TilePayload&&)> sink, QObject* parent)
     : QObject(parent), m_relief(relief), m_sink(std::move(sink)) {
-    auto* cache = new QNetworkDiskCache(&m_net);
-    cache->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/tiles"));
-    cache->setMaximumCacheSize(qint64(2) << 30);
-    m_net.setCache(cache);
+    m_disk = new QNetworkDiskCache(&m_net);
+    m_disk->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/tiles"));
+    m_net.setCache(m_disk);
     m_pool.setMaxThreadCount(qMax(2, QThread::idealThreadCount() - 2));
 }
+
+void TileFetcher::setDiskCache(qint64 bytes) {
+    if (bytes != m_disk->maximumCacheSize()) m_disk->setMaximumCacheSize(bytes);
+}
+qint64 TileFetcher::diskCacheUsed() const { return qMax(qint64(0), m_disk->cacheSize()); }
+QString TileFetcher::diskCachePath() const { return m_disk->cacheDirectory(); }
+void TileFetcher::clearDiskCache() { m_disk->clear(); }
 
 /**
  * @brief Attend la fin des threads de décodage.
@@ -890,11 +896,24 @@ void TileFetcher::deliver(gf::TilePayload&& payload, int generation) {
     m_sink(std::move(payload));
     QMetaObject::invokeMethod(this, [this, key, generation, ok, failed] {
         if (generation == m_generation) {
-            if (failed) m_errors[key.source] = QStringLiteral("%1 : réponse illisible").arg(m_hosts.at(key.source));
+            if (failed) {
+                m_errors[key.source] = QStringLiteral("%1 : réponse illisible").arg(m_hosts.at(key.source));
+                forget(key);
+            }
             finish(key, ok ? FetchQueue::Outcome::Received : failed ? FetchQueue::Outcome::Failed : FetchQueue::Outcome::Absent);
         }
         emit tileReady();
     }, Qt::QueuedConnection);
+}
+
+/**
+ * @details Le cache disque est lu avant le réseau. Une réponse abîmée, par exemple écrite au moment d'un arrêt brutal, y serait relue à chaque essai et à chaque
+ * lancement : la tuile ne reviendrait jamais.
+ */
+void TileFetcher::forget(const gf::TileKey& key) {
+    if (m_offline || key.source < 0 || key.source >= m_sources.size()) return;
+    const LayerSource& s = m_sources.at(key.source);
+    if (!s.url.isEmpty()) m_disk->remove(QUrl(tileUrl(s.url, key.id.ancestor(qMin(key.id.z, s.desc.maxLevel)))));
 }
 
 /**

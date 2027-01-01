@@ -336,6 +336,15 @@
       "visible": false
     },
     {
+      "name": "Sentinel-2, secours pour la vue globale",
+      "type": "imagery",
+      "photo": true,
+      "resolution": 2400,
+      "maxLevel": 6,
+      "url": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg",
+      "attribution": "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017), CC BY 4.0"
+    },
+    {
       "name": "Sentinel-2 2016 (remplace Bing Imagery)",
       "type": "imagery",
       "photo": true,

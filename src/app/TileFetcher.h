@@ -15,6 +15,8 @@
 #include <functional>
 #include <utility>
 
+class QNetworkDiskCache;
+
 class QNetworkReply;
 
 /** @brief Fournit au moteur les tuiles qu'il demande. */
@@ -48,6 +50,27 @@ public:
      * @param offline vrai pour n'utiliser que le cache disque
      */
     void setNetwork(int timeout, bool offline) { m_timeout = timeout; m_offline = offline; }
+    /**
+     * @brief Fixe la taille du cache disque.
+     *
+     * @details La réduire sous la taille occupée efface aussitôt les fichiers les plus anciens.
+     *
+     * @param bytes taille maximale (octets)
+     */
+    void setDiskCache(qint64 bytes);
+    /** @brief Vrai si aucun serveur n'est interrogé : seul le cache disque répond. */
+    bool isOffline() const { return m_offline; }
+    /** @brief Occupation du cache disque (octets). */
+    qint64 diskCacheUsed() const;
+    /** @brief Dossier du cache disque. */
+    QString diskCachePath() const;
+    /** @brief Efface tout le cache disque. */
+    void clearDiskCache();
+    /**
+     * @brief Ôte du cache disque la réponse d'une tuile, pour qu'elle soit téléchargée de nouveau.
+     * @param key tuile illisible
+     */
+    void forget(const gf::TileKey& key);
     /**
      * @brief Lance les premières tuiles de la liste, dans la limite des téléchargements simultanés.
      *
@@ -226,6 +249,7 @@ private:
     gf::ReliefProcessor& m_relief;   ///< Calcul du relief
     std::function<void(gf::TilePayload&&)> m_sink;   ///< Destination des tuiles
     QNetworkAccessManager m_net;   ///< Accès réseau et cache disque
+    QNetworkDiskCache* m_disk = nullptr;   ///< Cache disque, qui appartient à m_net
     QThreadPool m_pool;   ///< Threads de décodage
     QList<LayerSource> m_sources;   ///< Sources actives
     int m_timeout = 10000;   ///< Délai sans réponse avant abandon (ms)

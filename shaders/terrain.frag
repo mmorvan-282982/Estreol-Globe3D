@@ -11,12 +11,12 @@
 layout(location = 0) in vec3 vRel;                           // position relative à la caméra (m)
 layout(location = 1) in vec3 vUp;                            // verticale du lieu
 layout(location = 2) in vec2 vUv;                            // place dans la tuile, de 0 à 1
-layout(location = 0) out vec4 oColor;
+layout(location = 0) out vec4 oColor;                        // luminance ; alpha : 1, moins la part d'eau qui coule (voir temporal.frag)
 layout(location = 1) out vec4 oMatter;                       // couleur propre (racine carrée) et part réfléchie
 layout(location = 2) out vec2 oNormal;                       // orientation, voir screen.glsl
 
 #include "terrain_draw.glsl"
-BIND(0, 3) uniform sampler2DArray uPool[24];        // tuiles d'images, rangées par taille
+BIND(0, 3) uniform sampler2DArray uPool[32];        // tuiles d'images, rangées par taille
 
 BIND(0, 1) uniform sampler2D uTransmittance;       // lumière du Soleil restante après l'atmosphère, précalculée
 
@@ -79,11 +79,16 @@ void main() {
 
     // 1. Fusion des couches d'imagerie.
     vec3 albedo = vec3(0.03, 0.06, 0.12);
+    if (uHasElevation == 1 && h > 0.0) {   // terre dont aucune photo n'est arrivée : couleur approchée, d'après l'altitude et la latitude, et non un bleu de mer
+        float cold = abs(up.z) + h / 9000.0;
+        albedo = mix(mix(vec3(0.085, 0.115, 0.045), vec3(0.21, 0.17, 0.11), smoothstep(200.0, 2600.0, h)), vec3(0.62, 0.65, 0.68), smoothstep(0.93, 1.02, cold));
+    }
     vec3 night = vec3(0.0);
     // Toutes les fusions s'écrivent c = c * m + b : ce qui se trouve au-dessus de l'eau est cumulé à part.
     vec3 overM = vec3(1.0), overB = vec3(0.0), topM = vec3(1.0), topB = vec3(0.0);   // au-dessus de la mer ; au-dessus des eaux intérieures
     vec4 fresh = vec4(0.0);             // courant, pont, distance à la rive
     float freshRange = 0.0, freshShare = 0.0;
+    int freshMap = 0;                   // place de cette carte parmi les couches
     vec3 bare = albedo;                 // sol sous les eaux intérieures
     vec2 roadPlace = uWaveOrigin[7].xy + vUv * uWaveOrigin[7].z;
     float roadPixel = max(length(dFdx(roadPlace)), length(dFdy(roadPlace))) * RIPPLE_PATCH * max(length(up.xy), 0.05);
@@ -92,7 +97,7 @@ void main() {
         vec4 info = uLayers[i].info;
         float w = info.x * c.a;
         int mode = int(info.y + 0.5);
-        if (mode == 5) { fresh = c; freshRange = info.z; freshShare = info.x; continue; }   // fleuves et lacs : une carte, pas une image
+        if (mode == 5) { fresh = c; freshRange = info.z; freshShare = info.x; freshMap = i; continue; }   // fleuves et lacs : une carte, pas une image
         if (mode == 6) {                                              // routes et chemins
             c = roadSurface(int(uLayers[i].tile.x), vec3(vUv * uLayers[i].uv.xy + uLayers[i].uv.zw, uLayers[i].tile.y), i < uWaterSlot ? albedo : overB, info.z, roadPlace, roadPixel);
             w = info.x * c.a;
@@ -176,9 +181,11 @@ void main() {
         face = normalize(mix(face, gFace, water));
     }
 
+    float flowing = 0.0;
     if (inland > 0.0) {
-        float fall = max(0.0, -dot(derived.xy, flow) / max(length(flow), 0.05));   // pente du lit dans le sens du courant
-        vec3 lake = shadeInland(bare, max(shore, 0.0), flow, fall, up, east, north, view, sun, sky, mu);
+        Stream stream = readStream(freshMap, flow, max(shore, 0.0), h);   // sens, vitesse et chutes, déduits du gradient d'altitude
+        vec3 lake = shadeInland(bare, max(shore, 0.0), stream, h, up, east, north, view, sun, sky, mu);
+        flowing = inland * smoothstep(0.03, 0.3, stream.speed);
         color = mix(color, lake * topM + topB * (sun * max(mu, 0.0) + sky) / PI, inland);
         own *= 1.0 - inland;
         mirror = mix(mirror, gMirror, inland);
@@ -193,5 +200,5 @@ void main() {
     vec3 glow = max(night - vec3(0.03), 0.0);
     color += glow * vec3(1.0, 0.82, 0.58) * dark * 0.07;
 
-    oColor = vec4(color, 1.0);
+    oColor = vec4(color, 1.0 - flowing);
 }

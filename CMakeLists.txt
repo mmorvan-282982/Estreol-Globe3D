@@ -87,7 +87,17 @@ foreach(shader ${GF_SHADERS})
     DEPENDS "${shader}" ${GF_SHADER_PARTS} VERBATIM)
   list(APPEND GF_SPIRV_FILES "${GF_SPIRV}/${name}.spv")
 endforeach()
-add_custom_target(gf_shaders ALL DEPENDS ${GF_SPIRV_FILES})
+# Le programme lit les shaders dans ce dossier. La copie est faite ici, et non après l'édition de liens : sinon, modifier un shader sans toucher au
+# C++ laisserait l'ancien en place. GF_SPIRV passe en dernier : un .spv oublié dans les sources donnerait une Terre toute bleue.
+set(GF_SHADER_RUNTIME "${CMAKE_BINARY_DIR}/shaders")
+add_custom_target(gf_shaders ALL
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/shaders" "${GF_SHADER_RUNTIME}"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${GF_SPIRV}" "${GF_SHADER_RUNTIME}"
+  DEPENDS ${GF_SPIRV_FILES} VERBATIM)
+file(GLOB GF_STRAY_SPIRV "${CMAKE_SOURCE_DIR}/shaders/*.spv")
+if(GF_STRAY_SPIRV)
+  message(WARNING "Shaders compilés périmés dans les sources, à supprimer : ${GF_STRAY_SPIRV}")
+endif()
 
 if(GF_ENABLE_GDAL)
   find_package(GDAL 3.0 QUIET)
@@ -138,6 +148,7 @@ if(GF_BUILD_APP)
     src/app/ColumnLayout.h src/app/OverlayPanel.h src/app/OverlayPanel.cpp src/app/DataPanel.h src/app/DataPanel.cpp
     src/app/ToolPanel.h src/app/ToolPanel.cpp
     src/app/TerrainPanels.h src/app/TerrainPanels.cpp
+    src/app/SettingsPanel.h src/app/SettingsPanel.cpp
     src/app/LogPanel.h src/app/LogPanel.cpp
     src/app/MainWindow.h src/app/MainWindow.cpp)
   file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/shaders")
@@ -148,8 +159,7 @@ if(GF_BUILD_APP)
   add_dependencies(EstreolGlobe3D gf_shaders)
   # Shaders et couches lus à côté de l'exécutable.
   add_custom_command(TARGET EstreolGlobe3D POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/shaders" "$<TARGET_FILE_DIR:EstreolGlobe3D>/shaders"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${GF_SPIRV}" "$<TARGET_FILE_DIR:EstreolGlobe3D>/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${GF_SHADER_RUNTIME}" "$<TARGET_FILE_DIR:EstreolGlobe3D>/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data" "$<TARGET_FILE_DIR:EstreolGlobe3D>/data")
   # Bibliothèques signées de NVIDIA. sl.dlss_nr et son modèle ne sont copiés que s'ils sont dans le SDK : ils ne sont pas publics.
   if(GF_STREAMLINE_DIR)

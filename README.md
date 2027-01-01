@@ -413,6 +413,32 @@ l'écume et la limpidité se règlent dans le panneau *Eau*.
 - La surface reste géométriquement plane : les vagues sont calculées par pixel et n'ondulent pas l'horizon.
 - Les terres situées sous le niveau de la mer (polders, mer Morte) sont donc aussi recouvertes.
 
+### Fleuves, rivières et chutes
+
+La carte donne le tracé du cours d'eau ; son écoulement vient du **gradient d'altitude**, calculé pour chaque pixel dans `shaders/river.glsl` :
+
+- Vitesse : formule de Manning-Strickler sur la pente mesurée le long de 80 m, plus lente près des rives. Une rivière plate garde la vitesse courante de sa classe.
+- Rapides : écume étirée par le courant et ondes stationnaires, là où la ligne d'eau descend de plus de 1 à 6 %.
+- Chutes : dès une pente de 16 à 48 %, l'eau suit la ligne de plus grande pente et accélère selon la chute libre. Une paroi sèche au bord de l'eau n'est pas une chute.
+- Au pied d'une chute, l'écume dépend de la hauteur tombée et s'efface vers l'aval.
+
+`FrameData` (C++) et `common.glsl` doivent garder les mêmes positions : `GlobeRenderer.h` le vérifie à la compilation. De loin, les images viennent de deux
+serveurs, Sentinel-2 (EOX) et Blue Marble (NASA). Si aucun ne répond, la terre prend une couleur approchée, d'après l'altitude et la latitude.
+
+Les images, les cartes d'eau, de routes et de sous-bois partagent jusqu'à 32 réserves de textures, dont près de la moitié est gardée pour les photos. Au loin, l'eau vient d'une
+carte plus grossière et les routes de la seule photo.
+
+Limites : la finesse dépend du relief chargé ; un relief lissé adoucit la chute. L'écume du bassin peut s'interrompre au bord d'une tuile de relief.
+Il n'y a pas de nuage d'embruns en volume. Ce n'est pas une simulation hydraulique.
+
+### Cache
+
+Le panneau *Paramètres*, en bas de la colonne de gauche, règle deux caches. Les choix sont enregistrés.
+
+- **Disque** (10 Go par défaut) : images et relief déjà téléchargés. Plus grand, les lieux déjà vus reviennent sans réseau. Le réduire efface les plus anciens.
+- **Mémoire graphique** (2 Go par défaut) : images prêtes à l'affichage. Plus grande, moins d'images floues à l'horizon et moins de rechargements. Elle ne
+  dépasse jamais 60 % de celle de la carte ; le relief, les bâtiments et le rendu s'y ajoutent.
+
 ### Configuration enregistrée
 
 À la fermeture, `EstreolGlobe3D.ini` est écrit à côté de l'exécutable : ordre, cases et transparence des couches, relief,

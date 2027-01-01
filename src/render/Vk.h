@@ -176,6 +176,16 @@ public:
      * @return vrai si toutes sont offertes
      */
     bool supports(VkFormat format, VkFormatFeatureFlags wanted) const;
+    /**
+     * @brief Mémoire propre à la carte graphique.
+     * @return la taille du plus grand tas local (octets), 0 si elle est inconnue
+     */
+    VkDeviceSize localMemory() const {
+        VkDeviceSize most = 0;
+        for (quint32 i = 0; i < m_types.memoryHeapCount; ++i)
+            if (m_types.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) most = qMax(most, m_types.memoryHeaps[i].size);
+        return most;
+    }
 
     PFN_vkGetInstanceProcAddr GetInstanceProcAddr = nullptr;   ///< Lecture des fonctions de l'instance
     PFN_vkGetDeviceProcAddr GetDeviceProcAddr = nullptr;   ///< Lecture des fonctions de la carte

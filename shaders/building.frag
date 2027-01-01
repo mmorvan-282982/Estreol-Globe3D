@@ -27,7 +27,7 @@ layout(location = 2) out vec2 oNormal;
 
 #include "building_draw.glsl"
 BIND(0, 1) uniform sampler2D uTransmittance;       // lumière du Soleil restante après l'atmosphère, précalculée
-BIND(0, 3) uniform sampler2DArray uPool[24];       // tuiles d'images, rangées par taille : les mêmes que pour le terrain
+BIND(0, 3) uniform sampler2DArray uPool[32];       // tuiles d'images, rangées par taille : les mêmes que pour le terrain
 BIND(0, 7) uniform sampler2DArray uFacadeTex; // photos de façades, prises depuis la rue
 BIND(0, 8) uniform sampler2DArray uWallColor;  // travées peintes : couleur, relief
 BIND(0, 9) uniform sampler2DArray uWallShape;  // pentes, vitrage, part teintée
@@ -57,7 +57,7 @@ vec4 roofPhoto() {
     int pool = int(p.tile & 255u) - 1;
     vec4 c = vec4(0.0);
     // Un shader ne peut pas choisir librement une texture pour chaque pixel : la boucle les propose une à une.
-    for (int i = 0; i < 24; ++i)
+    for (int i = 0; i < 32; ++i)
         if (i == pool) c = textureGrad(uPool[i], at, gx * scale, gy * scale);
     return vec4(c.rgb, c.a * float((p.key >> 8) & 255u) / 255.0);
 }

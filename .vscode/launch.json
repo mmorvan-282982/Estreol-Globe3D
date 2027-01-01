@@ -2,11 +2,34 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "Estreol Globe 3D (CUDA)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}\\out\\build\\debug\\EstreolGlobe3D.exe",
+      "args": [],
+      "stopAtEntry": false,
+      "cwd": "${workspaceFolder}\\out\\build\\debug",
+      "preLaunchTask": "CMake: Build Debug",
+      "environment": [
+        {
+          "name": "CUDA_PATH",
+          "value": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5"
+        },
+        {
+          "name": "PATH",
+          "value": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5\\bin;${env:PATH}"
+        }
+      ],
+      "console": "integratedTerminal"
+    },
+    {
       "name": "Estreol Globe 3D (CUDA, offline)",
       "type": "cppvsdbg",
       "request": "launch",
       "program": "${workspaceFolder}\\out\\build\\debug\\EstreolGlobe3D.exe",
-      "args": ["--offline"],
+      "args": [
+        "--offline"
+      ],
       "stopAtEntry": false,
       "cwd": "${workspaceFolder}\\out\\build\\debug",
       "preLaunchTask": "CMake: Build Debug",

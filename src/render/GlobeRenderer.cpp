@@ -17,7 +17,6 @@ namespace gf {
 namespace {
 
 constexpr int kGrid = 64;                 ///< Mailles par côté de tuile
-constexpr qsizetype kMaxTextures = 1400;     ///< Tuiles en cache GPU, toutes sources confondues
 /** @brief Maillages en cache GPU. */
 constexpr qsizetype kMaxMeshes = 1600;
 /** @brief Dimensions de la texture de transmittance. */
@@ -742,13 +741,46 @@ void GlobeRenderer::freeTexture(Texture& t) {
     t.bytes = 0;
 }
 
+qint64 GlobeRenderer::imageCacheLimit() const {
+    const qint64 wanted = qint64(settings.imageCache) << 20, card = m_vk ? qint64(m_vk->localMemory()) : 0;
+    return card > 0 ? qMin(wanted, card * 6 / 10) : wanted;
+}
+
+ImageCacheUse GlobeRenderer::imageCache() const {
+    ImageCacheUse u;
+    for (const Pool& p : m_pools)
+        if (p.tex.handle) u.used += qint64(p.capacity - p.free.size()) * p.width * p.height * 4 * 4 / 3;
+    u.limit = imageCacheLimit();
+    u.card = m_vk ? qint64(m_vk->localMemory()) : 0;
+    return u;
+}
+
+/**
+ * @details Appelée en début d'image, quand plus rien n'est en cours d'écriture. Les réserves changent de taille : les images sont rendues, puis reviennent du cache
+ * disque. Le relief et les bâtiments restent en place. L'ancienne mémoire n'est libérée qu'une fois la carte graphique passée à autre chose.
+ */
+void GlobeRenderer::applyImageCache() {
+    const qint64 bytes = imageCacheLimit();
+    if (bytes == m_budgetBytes) return;
+    m_budgetBytes = bytes;
+    m_budget = ImageBudget::of(bytes);
+    for (auto it = m_textures.begin(); it != m_textures.end();)
+        if (it->pool >= 0) { freeTexture(it.value()); it = m_textures.erase(it); } else ++it;
+    for (Pool& p : m_pools) { m_vk->release(p.tex); p = {}; }
+    m_plots.clear();
+    m_covers.clear();
+    m_forestKey.clear();
+    m_crowded = false;
+}
+
 /**
  * @brief Réserve une place pour une image.
  *
  * @details Changer de liaisons pour chacune des 100 couches possibles serait lent. Les images sont
  * donc rangées par taille dans quelques textures en tableau : une couche n'est plus qu'un numéro de réserve et de place.
  * Cherche une place libre dans une réserve de la bonne taille. À défaut, crée une réserve, au besoin à la place d'une
- * réserve vide d'une autre taille.
+ * réserve vide d'une autre taille. Les grandes cartes d'eau, de routes et de sous-bois n'ont droit qu'à une part des réserves : elles sont bien plus
+ * lourdes qu'une photo, et sans cette limite un paysage vu jusqu'à l'horizon ne laissait plus de place aux photos les plus fines.
  *
  * @param w largeur (pixels)
  * @param h hauteur (pixels)
@@ -756,13 +788,17 @@ void GlobeRenderer::freeTexture(Texture& t) {
  * @return l'indice de la réserve, ou -1 si tout est plein
  */
 int GlobeRenderer::takeSlice(int w, int h, int& slice) {
-    int spare = -1;
-    for (int i = 0; i < kPools; ++i) {
+    const auto bulky = [](int side) { return side > 256; };
+    int spare = -1, heavy = 0;
+    for (const Pool& p : m_pools) heavy += p.tex.handle && bulky(qMax(p.width, p.height));
+    const bool limited = bulky(qMax(w, h)) && heavy >= m_budget.pools - m_budget.photos;
+    for (int i = 0; i < m_budget.pools; ++i) {
         Pool& p = m_pools[i];
         if (p.tex.handle && p.width == w && p.height == h && !p.free.isEmpty()) {
             slice = p.free.takeLast();
             return i;
         }
+        if (limited && !(p.tex.handle && bulky(qMax(p.width, p.height)))) continue;   // ne peut que remplacer une autre grande réserve, vide
         if (!p.tex.handle) { if (spare < 0 || m_pools[spare].tex.handle) spare = i; }
         else if (spare < 0 && p.free.size() == p.capacity) spare = i;
     }
@@ -773,7 +809,8 @@ int GlobeRenderer::takeSlice(int w, int h, int& slice) {
     p.width = w;
     p.height = h;
     while ((qMax(w, h) >> p.levels) > 0) ++p.levels;
-    p.capacity = int(qBound(qint64(4), qint64(128) * 65536 / (qint64(w) * h), qint64(512)));   // environ 45 Mo
+    const qint64 most = qMin(qint64(512), qint64(m_vk->properties.limits.maxImageArrayLayers));
+    p.capacity = int(qBound(qint64(4), qint64(128) * m_budget.scale * 65536 / (qint64(w) * h), most));   // environ 45 Mo, ou un multiple
     p.tex = m_vk->createImage({VK_FORMAT_R8G8B8A8_SRGB, w, h, p.levels, p.capacity, kFilled, true});
     if (!p.tex.handle) { p = {}; return -1; }   // mémoire graphique pleine
     turn(m_flight->upload, p.tex, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
@@ -890,7 +927,7 @@ void GlobeRenderer::upload(TilePayload& p) {
         ++m_reliefEpoch;
     } else {
         t.pool = takeSlice(p.width, p.height, t.slice);
-        if (t.pool < 0) { m_crowded = true; retry(); return; }   // plus de place : evict() en fera
+        if (t.pool < 0) { m_crowded = true; retry(); if (qMax(p.width, p.height) <= 256) t.retryAt = m_time + 1.0; return; }   // plus de place : evict() en fera, et la photo revient aussitôt
         fillImage(m_pools[t.pool].tex, t.slice, p.rgba.constData(), VkDeviceSize(p.width) * VkDeviceSize(p.height) * 4);
         t.opaque = true;
         for (qsizetype i = 3; i < p.rgba.size() && t.opaque; i += 4) t.opaque = uchar(p.rgba.constData()[i]) == 255;
@@ -1066,7 +1103,7 @@ void GlobeRenderer::evict() {
         for (auto it = m_textures.begin(); it != m_textures.end();)
             if (it->pool >= 0 && it->lastUse + 2 < m_frame) { freeTexture(it.value()); it = m_textures.erase(it); } else ++it;
     }
-    purge(m_textures, kMaxTextures, [this](Texture& t) { freeTexture(t); });
+    purge(m_textures, m_budget.textures, [this](Texture& t) { freeTexture(t); });
     purge(m_meshes, kMaxMeshes, [this](Mesh& m) { m_vk->release(m.vbo); });
     // Les bâtiments d'une ville dense pèsent bien plus qu'une image : ils ont leur propre limite.
     qsizetype bytes = 0;
@@ -2672,6 +2709,7 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
     ++m_frame;
     m_time = timeSec;
     beginFlight();
+    applyImageCache();
     processUploads(24);
 
     // Taille de calcul : plus petite que la fenêtre si l'image est agrandie ensuite.
@@ -2776,7 +2814,13 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
     // Eaux intérieures et routes : au niveau de la tuile, sans dépasser celui de la source.
     for (int s = 0; s < int(m_layers.size()); ++s)
         if ((m_layers[s].type == LayerType::Rivers || m_layers[s].type == LayerType::Roads) && m_layers[s].active())
-            for (const auto& t : tiles) ask(s, t.id, 0);
+            for (const auto& t : tiles) {
+                // Une carte du dernier niveau a 1024 points de côté, quatre fois plus que la photo de la tuile. De loin, celle du niveau d'avant suffit à l'eau,
+                // et la photo montre déjà les routes : seules les tuiles proches demandent la carte fine.
+                const bool distant = t.id.z <= m_layers[s].maxLevel;
+                if (distant && m_layers[s].type == LayerType::Roads) continue;
+                ask(s, t.id, distant ? 1 : 0);
+            }
     if (relief != m_lastRelief) { m_lastRelief = relief; ++m_reliefEpoch; }
     collectBlocks(tiles, sp.cam.position);
     settleBlocks();

@@ -8,6 +8,7 @@
 #include "DataPanel.h"
 #include "LogPanel.h"
 #include "PlaceSearch.h"
+#include "SettingsPanel.h"
 #include "TerrainPanels.h"
 #include "ToolPanel.h"
 #include <QAction>
@@ -87,8 +88,9 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     auto* reliefPanel = new ReliefPanel(m_globe, m_capturePanel);
     auto* elevationPanel = new ElevationPanel(m_globe, reliefPanel);
     auto* analysisPanel = new TerrainAnalysisPanel(m_globe, elevationPanel);
+    auto* settingsPanel = new SettingsPanel(m_globe, analysisPanel);
     m_panels = {m_data, m_lightPanel, shadingPanel, qualityPanel, waterPanel, vegetationPanel, m_capturePanel,
-                reliefPanel, elevationPanel, analysisPanel};
+                reliefPanel, elevationPanel, analysisPanel, settingsPanel};
     QAction* fold = view->addAction(tr("Panneau de lumière"), this, [this] { m_lightPanel->setExpanded(!m_lightPanel->isExpanded()); });
     fold->setShortcut(QKeySequence(Qt::Key_P));
     fold->setShortcutContext(Qt::ApplicationShortcut);
@@ -138,6 +140,10 @@ void MainWindow::restoreSettings() {
     if (read(QStringLiteral("rendu/palette_altitude"), palette, 0, 3)) m_globe->settings().elevationPalette = int(palette);
     double mode = double(int(m_globe->settings().upscale));
     if (read(QStringLiteral("rendu/taille"), mode, 0, 5)) m_globe->settings().upscale = gf::Upscale(int(mode));
+    double images = double(m_globe->settings().imageCache), disk = double(m_globe->diskCache());
+    if (read(QStringLiteral("cache/images_mo"), images, 512, 8192)) m_globe->settings().imageCache = int(images);
+    read(QStringLiteral("cache/disque_go"), disk, 1, 1000);
+    m_globe->setDiskCache(int(disk));   // toujours appelé : c'est lui qui fixe la taille au lancement
     m_globe->setStreetPhotos(m_globe->settings().facadePhotos);
     LightSettings& light = m_globe->light();
     read(QStringLiteral("lumiere/azimut"), light.azimuth, 0, 360);
@@ -233,6 +239,8 @@ void MainWindow::saveConfig() {
         [&](const char* key, bool& value) { file.setValue(QStringLiteral("rendu/") + QLatin1String(key), value); });
     file.setValue(QStringLiteral("rendu/palette_altitude"), m_globe->settings().elevationPalette);
     file.setValue(QStringLiteral("rendu/taille"), int(m_globe->settings().upscale));
+    file.setValue(QStringLiteral("cache/images_mo"), m_globe->settings().imageCache);
+    file.setValue(QStringLiteral("cache/disque_go"), m_globe->diskCache());
     const LightSettings& light = m_globe->light();
     file.setValue(QStringLiteral("lumiere/azimut"), light.azimuth);
     file.setValue(QStringLiteral("lumiere/hauteur"), light.elevation);
@@ -405,6 +413,10 @@ void MainWindow::updateDownloads() {
     QString text = p.active + p.waiting > 0
         ? tr("Téléchargement : %1 actif(s), %2 en attente, %3 Mo/s").arg(p.active).arg(p.waiting).arg(m_rate / 1048576.0, 0, 'f', 1)
         : tr("Téléchargement terminé, %1 Mo reçus").arg(megabytes, 0, 'f', 1);
+    const QString advice = m_globe->photoAdvice();
+    if (!advice.isEmpty()) text = tr("Photo : %1").arg(advice) + QStringLiteral("  |  ") + text;
+    const bool offline = m_globe->fetcher().isOffline();
+    if (offline) text = tr("MODE HORS LIGNE (--offline) : aucun téléchargement  |  ") + text;
     QStringList causes;
     const QList<LayerSource>& sources = m_globe->sources();
     for (int i = 0; i < int(sources.size()); ++i) {
@@ -415,6 +427,8 @@ void MainWindow::updateDownloads() {
         tr("%1 actif(s), %2 en attente").arg(p.active).arg(p.waiting),
         tr("%1 Mo reçus depuis le lancement").arg(megabytes, 0, 'f', 1),
         tr("%1 source(s) injoignable(s)").arg(p.down)};
+    if (offline) details.prepend(tr("Le programme a été lancé hors ligne (option --offline, ou OfflineMode dans worldwind.xml). Relance-le sans cette option pour télécharger."));
+    else if (p.received == 0 && causes.size() >= 3) details.prepend(tr("Aucune donnée reçue depuis le lancement : vérifie la connexion, le pare-feu et le serveur mandataire de ce programme."));
     if (causes.isEmpty()) details << (p.down == 0 ? tr("Aucune erreur de téléchargement signalée.") : tr("Détail des erreurs indisponible pour le moment."));
     else {
         details << tr("Sources en erreur :");

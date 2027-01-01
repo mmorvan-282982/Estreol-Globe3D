@@ -65,5 +65,7 @@ void main() {
     // 4. Mélange : moyenne exacte des premières images, puis part fixe. Un pixel loin de tout point calculé pèse moins.
     float count = min(past.a * 32.0 + 1.0, 32.0);
     float share = max(1.0 / count, 0.04) * clamp(best * 1.5, 0.05, 1.0);
+    // L'eau qui coule n'a pas de trajet connu : son sol, lui, est immobile. Un long cumul la figerait, donc l'image du moment y pèse davantage.
+    share = max(share, 0.35 * (1.0 - texelFetch(uImage, clamp(base, ivec2(0), last), 0).a));
     oColor = vec4(mix(kept, now, count < 1.5 ? 1.0 : share), count / 32.0);
 }

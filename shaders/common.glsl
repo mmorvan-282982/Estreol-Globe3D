@@ -42,6 +42,7 @@ BLOCK(0, 0, std140) uniform Frame {
     float uFoam, uClarity;              // quantité d'écume, limpidité (m)
     float uWaveBlend;                   // part de la seconde taille de houle
     float uShadowSoftness;              // rayon du flou des ombres, en pixels de la carte
+    float uPadding;                     // un vec2 commence à un multiple de 8 octets ; même champ dans FrameData
     vec2 uWaveScale;                    // deux tailles de houle, l'une double de l'autre
     float uTime, uWindAngle;            // houle : s, puis rad (sens de propagation, depuis l'est vers le nord)
     float uFoamThreshold, uFoamKeep;    // resserrement où l'écume naît ; part qui reste d'une image à l'autre
