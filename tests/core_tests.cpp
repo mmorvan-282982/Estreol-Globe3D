@@ -7,7 +7,6 @@
 #include "Synthetic.h"
 #include "Check.h"
 #include "app/AppConfig.h"
-#include "app/ColumnLayout.h"
 #include "app/Coordinates.h"
 #include "app/FetchQueue.h"
 #include "data/WorldWindConfig.h"
@@ -227,13 +226,6 @@ int main() {
         WorldWindConfig d;
         CHECK(!load("<WorldWindConfiguration><Property", d) && !load("<autre/>", d) && d.latitude == 38);
     }
-
-    // Colonne de panneaux : place suffisante, partage, petit panneau préservé, panneau replié, vue minuscule.
-    CHECK(shareHeight(1000, {400, 300}) == QList<int>({400, 300}));
-    CHECK(shareHeight(800, {600, 900}) == QList<int>({400, 400}));
-    CHECK(shareHeight(800, {900, 300}) == QList<int>({500, 300}));
-    CHECK(shareHeight(800, {48, 900}) == QList<int>({48, 752}));
-    CHECK(shareHeight(-5, {48, 48}) == QList<int>({0, 0}));
 
     // Rayon / ellipsoïde.
     double t = 0;

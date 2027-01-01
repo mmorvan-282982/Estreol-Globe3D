@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(EstreolGlobe3D VERSION 0.20.0 LANGUAGES C CXX)
+project(EstreolGlobe3D VERSION 0.21.0 LANGUAGES C CXX)
 
 option(GF_ENABLE_CUDA "Calcul du relief sur GPU NVIDIA si CUDA est installé" ON)
 option(GF_ENABLE_GDAL "Lire d'autres formats et projections si GDAL est installé" ON)
@@ -135,31 +135,50 @@ if(GF_ENABLE_CUDA)
 endif()
 
 if(GF_BUILD_APP)
-  find_package(Qt6 6.5 REQUIRED COMPONENTS Gui Widgets Network LinguistTools)
+  find_package(Qt6 6.5 REQUIRED COMPONENTS Gui Network Qml Quick QuickControls2 LinguistTools)
   qt_standard_project_setup()
-  qt_add_executable(EstreolGlobe3D WIN32
+  set(GF_APP_SOURCES
     src/app/main.cpp
+    src/app/Backend.h src/app/Backend.cpp src/app/LayerModel.h src/app/LayerModel.cpp src/app/Controls.h src/app/Controls.cpp
+    src/app/GlobeView.h src/app/GlobeView.cpp
     src/app/LayerCatalog.h src/app/LayerCatalog.cpp
     src/app/AppConfig.h src/app/AppConfig.cpp src/app/LayerState.cpp
     src/app/Coordinates.h src/app/PlaceSearch.h src/app/PlaceSearch.cpp
     src/app/FetchQueue.h src/app/TileFetcher.h src/app/TileFetcher.cpp
-    src/app/GlobeWidget.h src/app/GlobeWidget.cpp src/app/StreetPhotos.h src/app/StreetPhotos.cpp
-    src/app/Controls.h src/app/VideoRecorder.h src/app/VideoRecorder.cpp
-    src/app/ColumnLayout.h src/app/OverlayPanel.h src/app/OverlayPanel.cpp src/app/DataPanel.h src/app/DataPanel.cpp
-    src/app/ToolPanel.h src/app/ToolPanel.cpp
-    src/app/TerrainPanels.h src/app/TerrainPanels.cpp
-    src/app/SettingsPanel.h src/app/SettingsPanel.cpp
-    src/app/Language.h src/app/Language.cpp
-    src/app/LogPanel.h src/app/LogPanel.cpp
-    src/app/MainWindow.h src/app/MainWindow.cpp)
+    src/app/StreetPhotos.h src/app/StreetPhotos.cpp
+    src/app/VideoRecorder.h src/app/VideoRecorder.cpp
+    src/app/Language.h src/app/Language.cpp)
+  qt_add_executable(EstreolGlobe3D WIN32 ${GF_APP_SOURCES})
+  # Interface QML, intégrée à l'exécutable sous :/qt/qml/Estreol. Les fichiers y sont rangés à plat, sans le dossier src/qml.
+  set(GF_QML
+    Main Theme TopBar NavRail PanelHost LogBar AskWindow
+    DataPanel PlacesPanel LightPanel ShadingPanel QualityPanel WaterPanel VegetationPanel ReliefPanel CapturePanel SettingsPanel
+    Card Note Icon Hint PushButton Toggle ValueSlider Choice TextBox Meter LayerList LightDial)
+  list(TRANSFORM GF_QML REPLACE "(.+)" "src/qml/\\1.qml")
+  foreach(file ${GF_QML})
+    get_filename_component(name "${file}" NAME)
+    set_source_files_properties("${file}" PROPERTIES QT_RESOURCE_ALIAS "${name}")
+  endforeach()
+  set_source_files_properties(src/qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+  qt_add_qml_module(EstreolGlobe3D URI Estreol VERSION 1.0 RESOURCE_PREFIX "/qt/qml" QML_FILES ${GF_QML})
+  # Ancienne interface Qt Widgets : ces fichiers ne sont plus compilés.
+  file(GLOB GF_OLD_UI src/app/MainWindow.* src/app/GlobeWidget.* src/app/OverlayPanel.* src/app/ColumnLayout.h src/app/DataPanel.* src/app/ToolPanel.*
+       src/app/TerrainPanels.* src/app/SettingsPanel.* src/app/LogPanel.*)
+  if(GF_OLD_UI)
+    message(STATUS "Anciens fichiers d'interface, à supprimer : ${GF_OLD_UI}")
+  endif()
   file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/shaders")
   file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/shaders/version.txt" CONTENT "${PROJECT_VERSION}\n")
   # Copie intégrée du catalogue, utilisée si le dossier data manque ou est illisible.
   qt_add_resources(EstreolGlobe3D defaults PREFIX "/" FILES data/worldwind.json)
-  target_link_libraries(EstreolGlobe3D PRIVATE gf_engine Qt6::Gui Qt6::Widgets Qt6::Network)
-  qt_add_translations(EstreolGlobe3D
-    TS_FILES translations/estreol_en.ts translations/estreol_es.ts
-    RESOURCE_PREFIX "/i18n")
+  # Traductions. Les sources sont en français ; lrelease compile les deux .ts et les intègre sous :/i18n. La cible update_translations les met à jour après un
+  # changement de texte ; catalog_names.h n'est lu que par elle, pour les noms venus des fichiers de données.
+  get_target_property(GF_ENGINE_SOURCES gf_engine SOURCES)
+  set(GF_TRANSLATED ${GF_APP_SOURCES} ${GF_QML} ${GF_ENGINE_SOURCES} src/data/GdalRaster.cpp)
+  list(REMOVE_DUPLICATES GF_TRANSLATED)
+  qt_add_translations(EstreolGlobe3D TS_FILES translations/estreol_en.ts translations/estreol_es.ts RESOURCE_PREFIX "/i18n"
+    SOURCES ${GF_TRANSLATED} translations/catalog_names.h)
+  target_link_libraries(EstreolGlobe3D PRIVATE gf_engine Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2)
   add_dependencies(EstreolGlobe3D gf_shaders)
   # Shaders et couches lus à côté de l'exécutable.
   add_custom_command(TARGET EstreolGlobe3D POST_BUILD
@@ -179,7 +198,7 @@ if(GF_BUILD_APP)
   endif()
   if(WIN32 AND TARGET Qt6::windeployqt)
     add_custom_command(TARGET EstreolGlobe3D POST_BUILD
-      COMMAND Qt6::windeployqt "$<TARGET_FILE:EstreolGlobe3D>")
+      COMMAND Qt6::windeployqt --qmldir "${CMAKE_SOURCE_DIR}/src/qml" "$<TARGET_FILE:EstreolGlobe3D>")
   endif()
 endif()
 

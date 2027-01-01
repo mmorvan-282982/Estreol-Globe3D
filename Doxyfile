@@ -1,14 +1,17 @@
 # Documentation du code : lancer « doxygen » à la racine, puis ouvrir docs/doxygen/html/index.html
 PROJECT_NAME           = "Estreol Globe 3D"
 PROJECT_BRIEF          = "Globe 3D : relief et imagerie en temps réel"
-PROJECT_NUMBER = 0.15.0
+PROJECT_NUMBER         = 0.21.0
 OUTPUT_DIRECTORY       = docs/doxygen
 OUTPUT_LANGUAGE        = French
 INPUT                  = README.md src tests
+EXCLUDE_PATTERNS       = */src/app/GraphicsBackend.*
 USE_MDFILE_AS_MAINPAGE = README.md
 RECURSIVE              = YES
-FILE_PATTERNS          = *.h *.cpp *.c *.cu *.md
-EXTENSION_MAPPING      = cu=C++
+FILE_PATTERNS          = *.h *.cpp *.c *.cu *.qml *.md
+EXTENSION_MAPPING      = cu=C++ qml=C++
+# Doxygen ne lit pas le QML : ce filtre le présente comme des classes C++. Il demande Python 3 dans le PATH.
+FILTER_PATTERNS        = *.qml="python tools/qml_doxygen.py"
 STRIP_FROM_INC_PATH    = src
 EXTRACT_PRIVATE        = YES
 EXTRACT_STATIC         = YES
@@ -19,7 +22,7 @@ WARN_IF_UNDOCUMENTED   = YES
 WARN_NO_PARAMDOC       = YES
 MACRO_EXPANSION        = YES
 EXPAND_ONLY_PREDEF     = YES
-PREDEFINED             = GF_WITH_CUDA GF_WITH_GDAL GF_GLAPI= Q_OBJECT= "Q_DISABLE_COPY(x)=" __global__= "GF_HD=static inline"
+PREDEFINED             = GF_WITH_CUDA GF_WITH_GDAL GF_GLAPI= Q_OBJECT= "Q_DISABLE_COPY(x)=" __global__= Q_INVOKABLE= "GF_HD=static inline"
 SOURCE_BROWSER         = YES
 GENERATE_LATEX         = NO
 GENERATE_TREEVIEW      = YES

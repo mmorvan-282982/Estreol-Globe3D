@@ -13,7 +13,7 @@ A 3D globe built with C++17, Qt 6 and Vulkan 1.3, combining terrain and imagery 
 Requirements:
 
 - Visual Studio 2022 with the Desktop development with C++ workload (including CMake and Ninja)
-- Qt 6.5 or later, 64-bit MSVC 2022 kit (LGPLv3 or commercial license)
+- Qt 6.5 or later, 64-bit MSVC 2022 kit (LGPLv3 or commercial license), including Qt Quick and Qt Linguist (`lrelease`)
 - Vulkan SDK 1.3 or later (https://vulkan.lunarg.com): headers and the `glslc` shader compiler
 - CUDA Toolkit 12.8 or later for RTX 50 GPUs (optional)
 
@@ -43,16 +43,17 @@ build\EstreolGlobe3D.exe
 | Wheel, + and - | Move forward or backward along the viewing direction |
 | Ctrl+F | Search for a place |
 | N / Space | North up / top-down view |
-| P / D | Collapse or expand the Lighting / Data panel |
+| P / D | Open or close the Light / Data panel |
+| Ctrl+Q | Quit |
 | F9 | Start or stop video capture |
 | F5 | Recompile (if `glslc` is on PATH) and reload shaders from `shaders/` next to the executable |
 
 ## Settings panels
 
-Each category has its own semi-transparent panel on the left of the view. Click a title to expand or collapse it; only one
-panel can be open at a time. The selected panel and each panel's opacity are remembered.
+The left bar opens one panel at a time next to the view; click its icon again, or the cross, to close it and give the space back to the view. Click a section title to
+collapse it. The open panel is remembered.
 
-- **Lighting**: drag the Sun around the dial (angle sets direction, distance from the center sets elevation), or use the sliders. Lighting is defined above the target. “Rotate with camera” measures direction from the top of the screen; “Real Sun” uses the current UTC date and time.
+- **Lighting**: drag the Sun around the dial (angle sets direction, distance from the center sets elevation), or use the sliders. Lighting is defined above the target. “Rotate with camera” measures direction from the top of the screen; “Real Sun” follows an adjustable UTC date and time.
 - **Shading**: cast shadows (strength and softness), slopes, cavities and exposure.
 - **Image quality**: one checkbox per effect, plus sharpening strength. All are enabled by default and remembered.
   - *Antialiasing*: reduces jagged edges.
@@ -62,15 +63,15 @@ panel can be open at a time. The selected panel and each panel's opacity are rem
   - *Street photos on buildings*: see “Street photos”.
   - *Sharpening*: enhances existing detail across the image.
 - **Vegetation**: wind strength, proportion of trees drawn, and grass and crop draw distances.
-- **Graphics engine**: render scale and DLSS; see below.
+- **Graphics engine**, in the *Quality* panel: render scale and DLSS; see below.
 - **Video capture**: output folder, format and frame rate. The folder and options are remembered.
 
 ## Graphics engine: Vulkan
 
 Native Vulkan 1.3 rendering, with no translation layer; OpenGL is no longer used. A recent NVIDIA, AMD or Intel driver is required. Without Vulkan 1.3, a message is shown and the 3D view remains blank.
 
-- The view is a native window embedded in the Qt window. The translucent panels are small windows placed over it.
-- On Linux, the app is designed for X11 (`QT_QPA_PLATFORM=xcb`); Wayland prevents these panels from being positioned over the view.
+- The view is a native window placed inside the QML window. It covers anything QML would draw beneath it, so the interface is laid out around it and messages are real windows.
+- On Linux, the app is designed for X11 (`QT_QPA_PLATFORM=xcb`).
 - Set `GF_VULKAN_CONTROLE=1` to enable the Khronos validation layer supplied with the SDK. Messages go to stderr.
 
 ### Render scale
@@ -87,7 +88,7 @@ Upscaling uses DLSS when available; otherwise `temporal.frag` works on any GPU.
 
 1. Download the NVIDIA Streamline SDK (https://github.com/NVIDIA-RTX/Streamline, released versions) and accept its license.
 2. Build with `-DGF_STREAMLINE_DIR=<folder>`. Libraries are copied to `streamline/` next to the executable.
-3. The Image quality panel, under “Graphics engine”, shows the actual status. Without the SDK, the application works without DLSS.
+3. The Quality panel, under “Graphics engine”, shows the actual status. Without the SDK, the application works without DLSS.
 
 **DLSS 5 / DLSS-NR neural rendering.** Streamline neural rendering is optional and requires an SDK distribution that provides `sl_dlss_nr.h`, the `sl.dlss_nr` plugin and its runtime components. Build with `-DGF_STREAMLINE_DIR=<folder>`; if the header or plugin is missing, DLSS Super Resolution remains available and the DLSS-NR checkbox stays disabled. The renderer supplies color, depth and motion vectors, then applies neural rendering after upscaling to window resolution.
 
@@ -95,7 +96,7 @@ Neural rendering can alter or invent lighting and detail. Do not use it to inter
 
 ## Data panel
 
-Styled like the Tools panel and positioned just above it on the left side of the view. Collapsing either panel gives the other its space; long content scrolls.
+Opens from the first icon in the left bar. Click a layer name for its details, transparency and order.
 
 - **Automatic best resolution** (enabled by default): at each location, the finest ground image among checked layers takes precedence regardless of list order. Other images are downloaded only to fill gaps, when the preferred layer is unavailable there, or while it is still loading. Maps, water and lights remain above imagery in their chosen order. The status bar reports the image shown at the target and its actual resolution. When disabled, only list order matters.
 - **Checkbox**: show or hide a layer. Hidden layers are not downloaded.
@@ -288,6 +289,13 @@ The “Seas and oceans” layer (`"type": "water"`) is drawn at elevation 0 wher
 - The surface remains geometrically flat: waves are computed per pixel and do not ripple the horizon.
 - Land below sea level (polders, the Dead Sea) is also covered.
 
+### Language
+
+The interface is available in English (default), French and Spanish. Choose it in the *Settings* panel; the change is immediate and saved as `interface/langue`.
+
+Source strings are in French; translations are in `translations/estreol_en.ts` and `estreol_es.ts` (Qt Linguist). After changing a string, run
+`cmake --build <folder> --target update_translations`, complete the new entries in Qt Linguist, then rebuild.
+
 ### Saved configuration
 
 On exit, `EstreolGlobe3D.ini` is written next to the executable. It stores layer order, checkboxes and opacity, terrain, rendering, lighting and water settings, view, added local files, catalog, window and panels. It is read at startup and takes precedence over `worldwind.xml`. If that folder is read-only, the file goes to the user's configuration folder. Existing `GlobeFusion.ini` files are migrated automatically. `--reset` deletes it; `--catalog` ignores saved layer state. The file contains local paths; check it before sharing.
@@ -330,7 +338,8 @@ Recording follows the clock: when rendering slows down, a frame lasts longer ins
 | `src/compute` | Terrain blending, slopes, sky view, in C and CUDA | Qt Core, CUDA (optional) |
 | `src/capture` | AVI file writing | Qt Core |
 | `src/render` | Engine: `Vk` (Vulkan base), `Upscaler` (DLSS), `GlobeRenderer` (rendering) | Qt Core, Vulkan, Streamline (optional) |
-| `src/app` | Window, networking, decoding and settings | Qt 6 |
+| `src/app` | 3D view, networking, decoding and settings; `Backend` exposes them to the interface | Qt Gui, Network, Qml |
+| `src/qml` | Interface: window, panels and controls | Qt Quick, `Backend` |
 | `shaders` | Blending, lighting, swell, water and atmosphere | |
 
 Processing pipeline: download (Qt) → decode (thread pool) → terrain (CUDA or C) → GPU textures → per-pixel blending in `terrain.frag` → atmosphere, tone mapping and motion vectors in `composite.frag` → DLSS or `temporal.frag`, otherwise smoothing in `smooth.frag` → sharpening in `sharpen.frag` → display.
@@ -355,9 +364,12 @@ C++ uses Qt for containers, strings, files, threads, locks and shared pointers. 
 
 All C, C++ and CUDA files use Doxygen comments. Run `doxygen` from the root, then open `docs/doxygen/html/index.html`. The header describes each function's purpose; the block above its definition also explains how it works (`@details`).
 
+The QML interface is documented the same way: one block per file, property, signal and function. Doxygen does not read QML, so the
+`tools/qml_doxygen.py` filter presents it as C++ classes. It needs Python 3 on PATH, with no extra module.
+
 ## Add a data source
 
-Edit `data/worldwind.json` or open another catalog from the File menu. XYZ or WMTS REST tiles in EPSG:3857 (Web Mercator).
+Edit `data/worldwind.json` or open another catalog from the Data panel. XYZ or WMTS REST tiles in EPSG:3857 (Web Mercator).
 
 | Field | Values |
 |---|---|

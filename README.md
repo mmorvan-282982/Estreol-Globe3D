@@ -13,7 +13,7 @@ Globe terrestre 3D en C++17, Qt 6 et Vulkan 1.3, qui recombine relief et imageri
 Prérequis :
 
 - Visual Studio 2022, charge de travail « Développement Desktop en C++ » (CMake et Ninja inclus)
-- Qt 6.5 ou plus récent, kit MSVC 2022 64 bits (licence LGPLv3 ou commerciale)
+- Qt 6.5 ou plus récent, kit MSVC 2022 64 bits (licence LGPLv3 ou commerciale), avec Qt Quick et Qt Linguist (`lrelease`), livrés avec ce kit
 - SDK Vulkan 1.3 ou plus récent (https://vulkan.lunarg.com) : en-têtes et compilateur de shaders `glslc`
 - CUDA Toolkit 12.8 ou plus récent pour une RTX 50 (facultatif)
 
@@ -46,18 +46,19 @@ build\EstreolGlobe3D.exe
 | Molette, + et - | avancer ou reculer dans la direction du regard |
 | Ctrl+F | rechercher un lieu |
 | N / Espace | nord en haut / vue verticale |
-| P / D | replier ou déplier le panneau Lumière / Données |
+| P / D | ouvrir ou fermer le panneau Lumière / Données |
+| Ctrl+Q | quitter |
 | F9 | démarrer ou arrêter la capture vidéo |
 | F5 | recompiler (si `glslc` est dans le PATH) et recharger les shaders de `shaders/` à côté de l'exécutable |
 
 ## Panneaux de réglages
 
-Chaque catégorie a son panneau semi-transparent à gauche de la vue. Cliquer sur un titre l'ouvre ou le replie ; un seul panneau
-peut être ouvert à la fois. Le dernier choix est mémorisé, ainsi que l'opacité de chaque panneau.
+La barre de gauche ouvre un panneau à la fois, à côté de la vue ; recliquer sur son icône, ou sur la croix, le ferme et rend la place à la vue. Chaque section se
+replie en cliquant sur son titre. Le panneau ouvert est mémorisé.
 
 - **Lumière** : glisser le soleil sur le cadran (l'angle donne l'orientation, la distance au centre l'inclinaison),
   ou utiliser les curseurs. La lumière est définie au-dessus du point visé. « Tourne avec la caméra » compte
-  l'orientation depuis le haut de l'écran ; « Soleil réel » revient à la date et à l'heure UTC.
+  l'orientation depuis le haut de l'écran ; « Soleil réel » suit une date et une heure UTC réglables.
 - **Ombrage** : ombres portées (intensité, flou), pentes, creux, exposition.
 - **Qualité d'image** : une case par effet, plus la force de la netteté. Tous sont cochés au départ et mémorisés.
   - *Lissage des contours* : supprime l'effet d'escalier.
@@ -67,7 +68,7 @@ peut être ouvert à la fois. Le dernier choix est mémorisé, ainsi que l'opaci
   - *Photos de rue sur les bâtiments* : voir « Photos de rue ».
   - *Netteté* : renforce le détail déjà présent, sur toute l'image.
 - **Végétation** : force du vent, part des arbres dessinés, distance d'affichage de l'herbe et des champs.
-- **Moteur graphique** : taille de rendu et DLSS, voir ci-dessous.
+- **Moteur graphique**, dans le panneau *Qualité* : taille de rendu et DLSS, voir ci-dessous.
 - **Capture vidéo** : dossier, format, cadence. Le dossier et les choix sont mémorisés.
 
 ## Moteur graphique : Vulkan
@@ -75,8 +76,9 @@ peut être ouvert à la fois. Le dernier choix est mémorisé, ainsi que l'opaci
 Moteur Vulkan 1.3 natif : aucune couche de traduction, OpenGL n'est plus utilisé. Il faut un pilote récent, NVIDIA, AMD ou Intel. Sans
 Vulkan 1.3, un message l'indique et la vue 3D reste vide.
 
-- La vue est une fenêtre native incluse dans la fenêtre Qt. Les panneaux semi-transparents sont donc de petites fenêtres posées dessus.
-- Sous Linux, l'application est prévue pour X11 (`QT_QPA_PLATFORM=xcb`) : Wayland interdit de placer ces panneaux.
+- La vue est une fenêtre native placée dans la fenêtre QML. Elle recouvre ce que QML dessinerait dessous : l'interface est donc rangée autour, et les messages sont de vraies
+  fenêtres.
+- Sous Linux, l'application est prévue pour X11 (`QT_QPA_PLATFORM=xcb`).
 - `GF_VULKAN_CONTROLE=1` (variable d'environnement) active la couche de contrôle de Khronos, fournie par le SDK. Les messages vont sur stderr.
 
 ### Taille de rendu
@@ -93,7 +95,7 @@ L'agrandissement est fait par DLSS s'il est disponible, sinon par `temporal.frag
 
 1. Télécharger le SDK NVIDIA Streamline (https://github.com/NVIDIA-RTX/Streamline, versions publiées) et en accepter la licence.
 2. Construire avec `-DGF_STREAMLINE_DIR=<dossier>`. Les bibliothèques sont copiées dans `streamline/`, à côté de l'exécutable.
-3. L'état réel s'affiche dans le panneau « Qualité d'image », section « Moteur graphique ». Sans ce dossier, le programme marche sans DLSS.
+3. L'état réel s'affiche dans le panneau « Qualité », section « Moteur graphique ». Sans ce dossier, le programme marche sans DLSS.
 
 **DLSS 5 / DLSS-NR, rendu neuronal.** Le rendu neuronal Streamline est optionnel et nécessite un SDK qui fournit `sl_dlss_nr.h`, le plugin
 `sl.dlss_nr` et ses composants d'exécution. Construisez avec `-DGF_STREAMLINE_DIR=<dossier>` ; si cet en-tête ou le plugin manque, DLSS
@@ -119,7 +121,7 @@ ouvert les replie tous. Un contenu trop haut défile.
 Les reliefs ont leur propre liste à cocher, un seul à la fois ; si son serveur ne répond pas, un autre le remplace. Les étoiles et l'atmosphère
 n'ont qu'une case à cocher. Les choix de rendu et de couches sont conservés dans la configuration ; le catalogue sert de valeur de départ.
 
-Les panneaux *Relief*, *Élévation* et *Analyse du relief* remplacent l'ancien panneau de réglages à droite et se trouvent dans la colonne de gauche.
+Exagération, teintes d'altitude, pentes et courbes de niveau sont réunies dans le panneau *Relief*.
 La palette d'altitude (relief classique, Viridis, niveaux de gris ou Inferno) s'applique avec l'intensité des teintes ; minimum et maximum règlent
 son contraste. *Caler sur la vue actuelle* estime la plage à partir des reliefs déjà chargés sous l'image.
 
@@ -432,9 +434,18 @@ carte plus grossière et les routes de la seule photo.
 Limites : la finesse dépend du relief chargé ; un relief lissé adoucit la chute. L'écume du bassin peut s'interrompre au bord d'une tuile de relief.
 Il n'y a pas de nuage d'embruns en volume. Ce n'est pas une simulation hydraulique.
 
+### Langue
+
+L'interface existe en anglais (par défaut), français et espagnol. Le choix se fait dans le panneau *Paramètres* ; il est enregistré sous `interface/langue` et
+s'applique aussitôt, sans redémarrer.
+
+Les textes du code sont en français ; les traductions sont dans `translations/estreol_en.ts` et `estreol_es.ts` (Qt Linguist). Après un changement de texte :
+`cmake --build <dossier> --target update_translations`, compléter les entrées nouvelles dans Qt Linguist, puis recompiler. Les noms venus des fichiers de données
+sont relevés dans `translations/catalog_names.h`. Pour une autre langue, ajouter un fichier `.ts` dans `CMakeLists.txt` et une ligne dans `src/app/Language.cpp`.
+
 ### Cache
 
-Le panneau *Paramètres*, en bas de la colonne de gauche, règle deux caches. Les choix sont enregistrés.
+Le panneau *Paramètres* règle deux caches. Les choix sont enregistrés.
 
 - **Disque** (10 Go par défaut) : images et relief déjà téléchargés. Plus grand, les lieux déjà vus reviennent sans réseau. Le réduire efface les plus anciens.
 - **Mémoire graphique** (2 Go par défaut) : images prêtes à l'affichage. Plus grande, moins d'images floues à l'horizon et moins de rechargements. Elle ne
@@ -489,7 +500,8 @@ L'enregistrement s'arrête s'il reste moins de 500 Mo sur le disque.
 | `src/compute` | fusion des reliefs, pentes, vue du ciel, en C et en CUDA | Qt Core, CUDA (facultatif) |
 | `src/capture` | écriture des fichiers AVI | Qt Core |
 | `src/render` | moteur : `Vk` (socle Vulkan), `Upscaler` (DLSS), `GlobeRenderer` (rendu) | Qt Core, Vulkan, Streamline (facultatif) |
-| `src/app` | fenêtre, réseau, décodage, réglages | Qt 6 |
+| `src/app` | vue 3D, réseau, décodage, réglages ; `Backend` les présente à l'interface | Qt Gui, Network, Qml |
+| `src/qml` | interface : fenêtre, panneaux et contrôles | Qt Quick, `Backend` |
 | `shaders` | fusion, éclairage, houle, eau, atmosphère | |
 
 Chaîne de traitement : téléchargement (Qt) -> décodage (pool de threads) -> relief (CUDA ou C)
@@ -520,9 +532,12 @@ Tous les fichiers C, C++ et CUDA sont commentés au format Doxygen. Lancer `doxy
 `docs/doxygen/html/index.html`. L'en-tête décrit l'usage de chaque fonction ;
 le bloc placé au-dessus de sa définition explique en plus son fonctionnement (`@details`).
 
+L'interface QML est commentée de la même façon : un bloc pour chaque fichier, propriété, signal et fonction. Doxygen ne lit pas le QML ; le filtre
+`tools/qml_doxygen.py` le lui présente comme des classes C++. Il demande Python 3 dans le PATH, sans autre module.
+
 ## Ajouter une source
 
-Modifier `data/worldwind.json`, ou ouvrir un autre catalogue depuis le menu Fichier. Tuiles XYZ ou
+Modifier `data/worldwind.json`, ou ouvrir un autre catalogue depuis le panneau Données. Tuiles XYZ ou
 WMTS REST en EPSG:3857 (Web Mercator).
 
 | Champ | Valeurs |
@@ -557,7 +572,7 @@ Une couche `detail` répond par tuiles de 256 × 256, au format `heightFormat`.
 
 ## Données locales
 
-Menu Fichier, « Ajouter une imagerie locale » ou « Ajouter un relief local » (plusieurs fichiers à la
+Panneau *Données*, « Ajouter une image » ou « Ajouter un relief » (plusieurs fichiers à la
 fois), ou durablement dans un catalogue : voir `data/exemple-local.json`.
 
 - **Multi-résolution** : les fichiers de même résolution forment une mosaïque sans couture ; les
