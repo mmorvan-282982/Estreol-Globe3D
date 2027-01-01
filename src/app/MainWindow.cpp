@@ -78,15 +78,21 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     connect(m_globe, &GlobeWidget::errorOccurred, this, [this](const QString& m) { QMessageBox::warning(this, tr("Rendu"), m); });
     connect(m_globe, &GlobeWidget::creditsChanged, this, &MainWindow::updateCredits);
     m_data = new DataPanel(m_globe);
-    auto* tools = new ToolPanel(m_globe, m_data);
-    auto* reliefPanel = new ReliefPanel(m_globe, tools);
+    m_lightPanel = new ToolPanel(m_globe, m_data, ToolPanel::Category::Light);
+    auto* shadingPanel = new ToolPanel(m_globe, m_lightPanel, ToolPanel::Category::Shading);
+    auto* qualityPanel = new ToolPanel(m_globe, shadingPanel, ToolPanel::Category::Quality);
+    auto* waterPanel = new ToolPanel(m_globe, qualityPanel, ToolPanel::Category::Water);
+    auto* vegetationPanel = new ToolPanel(m_globe, waterPanel, ToolPanel::Category::Vegetation);
+    m_capturePanel = new ToolPanel(m_globe, vegetationPanel, ToolPanel::Category::Capture);
+    auto* reliefPanel = new ReliefPanel(m_globe, m_capturePanel);
     auto* elevationPanel = new ElevationPanel(m_globe, reliefPanel);
-    new TerrainAnalysisPanel(m_globe, elevationPanel);
-    elevationPanel->setExpanded(true);
-    QAction* fold = view->addAction(tr("Panneau d'outils"), this, [tools] { tools->setExpanded(!tools->isExpanded()); });
+    auto* analysisPanel = new TerrainAnalysisPanel(m_globe, elevationPanel);
+    m_panels = {m_data, m_lightPanel, shadingPanel, qualityPanel, waterPanel, vegetationPanel, m_capturePanel,
+                reliefPanel, elevationPanel, analysisPanel};
+    QAction* fold = view->addAction(tr("Panneau de lumière"), this, [this] { m_lightPanel->setExpanded(!m_lightPanel->isExpanded()); });
     fold->setShortcut(QKeySequence(Qt::Key_P));
     fold->setShortcutContext(Qt::ApplicationShortcut);
-    QAction* record = view->addAction(tr("Démarrer ou arrêter la capture vidéo"), tools, &ToolPanel::toggleRecording);
+    QAction* record = view->addAction(tr("Démarrer ou arrêter la capture vidéo"), m_capturePanel, &ToolPanel::toggleRecording);
     record->setShortcut(QKeySequence(Qt::Key_F9));
     record->setShortcutContext(Qt::ApplicationShortcut);
     connect(m_data, &DataPanel::addRequested, this, &MainWindow::addLocal);
@@ -94,8 +100,6 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     QAction* data = view->addAction(tr("Panneau des données"), this, [this] { m_data->setExpanded(!m_data->isExpanded()); });
     data->setShortcut(QKeySequence(Qt::Key_D));
     data->setShortcutContext(Qt::ApplicationShortcut);
-    m_tools = tools;
-    tools->setExpanded(false);   // garde le panneau d'outils compact au démarrage ; touche P pour l'ouvrir
     buildSearch();
     buildDownloads();
     openCatalog(catalogPath);
@@ -200,8 +204,18 @@ void MainWindow::restoreLayers() {
     }
     restoreGeometry(file.value(QStringLiteral("fenetre/taille")).toByteArray());
     restoreState(file.value(QStringLiteral("fenetre/disposition")).toByteArray());
-    m_data->setExpanded(file.value(QStringLiteral("fenetre/donnees_deplie"), true).toBool());
-    m_tools->setExpanded(file.value(QStringLiteral("fenetre/outils_deplie"), false).toBool());
+    const QString selectedPanel = file.value(QStringLiteral("fenetre/panneau_ouvert")).toString();
+    bool restoredPanel = false;
+    for (OverlayPanel* panel : m_panels) {
+        if (panel->settingsKey() != selectedPanel || selectedPanel.isEmpty()) continue;
+        panel->setExpanded(true);
+        restoredPanel = true;
+        break;
+    }
+    if (!restoredPanel) {
+        m_data->setExpanded(file.value(QStringLiteral("fenetre/donnees_deplie"), true).toBool());
+        m_lightPanel->setExpanded(file.value(QStringLiteral("fenetre/outils_deplie"), false).toBool());
+    }
     if (!warnings.isEmpty()) QMessageBox::warning(this, tr("Données ignorées"), warnings.mid(0, 10).join(QStringLiteral("\n")));
 }
 
@@ -257,8 +271,12 @@ void MainWindow::saveConfig() {
 
     file.setValue(QStringLiteral("fenetre/taille"), saveGeometry());
     file.setValue(QStringLiteral("fenetre/disposition"), saveState());
+    QString selectedPanel;
+    for (OverlayPanel* panel : m_panels)
+        if (panel->isExpanded()) { selectedPanel = panel->settingsKey(); break; }
+    file.setValue(QStringLiteral("fenetre/panneau_ouvert"), selectedPanel);
     file.setValue(QStringLiteral("fenetre/donnees_deplie"), m_data->isExpanded());
-    file.setValue(QStringLiteral("fenetre/outils_deplie"), m_tools->isExpanded());
+    file.setValue(QStringLiteral("fenetre/outils_deplie"), m_lightPanel->isExpanded());
     file.sync();
     if (file.status() != QSettings::NoError)
         QMessageBox::warning(this, tr("Configuration"), tr("Impossible d'enregistrer la configuration dans %1").arg(QDir::toNativeSeparators(configPath())));

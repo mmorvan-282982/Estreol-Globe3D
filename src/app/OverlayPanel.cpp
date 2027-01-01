@@ -38,6 +38,7 @@ OverlayPanel::OverlayPanel(GlobeWidget* globe, OverlayPanel* above, const QStrin
         "QWidget { color: #eef2f7; background: transparent; }"
         "QLabel#titre { font-weight: 600; font-size: 13px; }"
         "QPushButton, QLineEdit, QComboBox, QDateTimeEdit, QDoubleSpinBox { background: rgba(255,255,255,28); border: 1px solid rgba(255,255,255,50); border-radius: 4px; padding: 4px 6px; }"
+        "QPushButton#panelTitle { padding: 4px 6px 8px 6px; }"
         "QPushButton:hover { background: rgba(255,255,255,48); }"
         "QPushButton:disabled, QLineEdit:disabled, QComboBox:disabled, QDoubleSpinBox:disabled { color: rgba(238,242,247,110); }"
         "QPushButton#rec:checked { background: rgba(200,40,40,200); }"
@@ -59,6 +60,7 @@ OverlayPanel::OverlayPanel(GlobeWidget* globe, OverlayPanel* above, const QStrin
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(10, 8, 6, 10);
     m_fold = new QPushButton;
+    m_fold->setObjectName(QStringLiteral("panelTitle"));
     m_fold->setToolTip(tr("Replier ou déplier"));
     connect(m_fold, &QPushButton::clicked, this, [this] { setExpanded(!m_expanded); });
     outer->addWidget(m_fold);
@@ -107,20 +109,20 @@ void OverlayPanel::setSections(const QList<QWidget*>& sections) {
  * @param on vrai pour le déplier
  */
 void OverlayPanel::setExpanded(bool on) {
-    if (on) {
-        OverlayPanel* top = this;
-        while (top->m_above) top = top->m_above;
-        for (OverlayPanel* panel = top; panel; panel = panel->m_below) {
-            if (panel == this || !panel->m_expanded) continue;
-            panel->m_expanded = false;
-            panel->m_scroll->setVisible(false);
-            panel->m_fold->setText(QStringLiteral("▸  %1").arg(panel->m_title));
-        }
-    }
+    OverlayPanel* top = this;
+    while (top->m_above) top = top->m_above;
+    for (OverlayPanel* panel = top; panel; panel = panel->m_below)
+        panel->setExpandedState(on && panel == this);
+    arrange();
+    if (on) raise();
+    else if (m_below) m_below->raise();
+    else if (m_above) m_above->raise();
+}
+
+void OverlayPanel::setExpandedState(bool on) {
     m_expanded = on;
     m_scroll->setVisible(on);
     m_fold->setText(QStringLiteral("%1  %2").arg(on ? QStringLiteral("▾") : QStringLiteral("▸"), m_title));
-    arrange();
 }
 
 /**
@@ -131,7 +133,7 @@ void OverlayPanel::setExpanded(bool on) {
  * @return la hauteur (pixels), réduite au bouton de titre si le panneau est replié
  */
 int OverlayPanel::wantedHeight() const {
-    constexpr int kTitle = 48, kMargins = 20;
+    constexpr int kTitle = 40, kMargins = 18;
     const QWidget* content = m_scroll->widget();
     return m_expanded && content ? kTitle + kMargins + content->sizeHint().height() : kTitle;
 }
@@ -153,6 +155,7 @@ void OverlayPanel::arrange() {
     int y = kMargin, i = 0;
     for (OverlayPanel* p = top; p; p = p->m_below) {
         const int h = heights.at(i++);
+        p->setFixedHeight(h);
         p->setGeometry(QRect(m_globe->mapToGlobal(QPoint(kMargin, y)), QSize(kWidth, h)));
         y += h + kGap;
     }

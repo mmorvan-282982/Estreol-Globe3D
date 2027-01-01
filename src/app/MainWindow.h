@@ -5,9 +5,11 @@
 #pragma once
 #include "GlobeWidget.h"
 #include <QMainWindow>
+#include <QList>
 
 class DataPanel;
 class LogPanel;
+class OverlayPanel;
 class PlaceSearch;
 class ToolPanel;
 class QCloseEvent;
@@ -78,7 +80,9 @@ private:
     void updateCredits();
     GlobeWidget* m_globe = nullptr;   ///< Vue 3D
     DataPanel* m_data = nullptr;   ///< Panneau des données
-    ToolPanel* m_tools = nullptr;   ///< Panneau d'outils
+    ToolPanel* m_lightPanel = nullptr;   ///< Panneau de lumière
+    ToolPanel* m_capturePanel = nullptr;   ///< Panneau de capture vidéo
+    QList<OverlayPanel*> m_panels;   ///< Panneaux repliables, dans l'ordre de la colonne
     QString m_defaultCatalog;   ///< Catalogue par défaut
     QString m_catalog;   ///< Catalogue affiché
     QList<LocalFiles> m_locals;   ///< Fichiers ajoutés depuis l'ouverture du catalogue

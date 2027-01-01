@@ -133,27 +133,72 @@ void LightDial::paintEvent(QPaintEvent*) {
 // --- Panneau ---------------------------------------------------------------------------
 
 /**
- * @brief Construit le panneau au-dessus de la vue.
+ * @brief Construit un panneau de réglages au-dessus de la vue.
  *
- * @details Assemble les sections dans le panneau de base, sous le panneau indiqué. Suit ensuite la fin des enregistrements
- * et rafraîchit la durée affichée deux fois par seconde.
+ * @details Assemble les contrôles de la catégorie indiquée et ne branche que les signaux nécessaires à celle-ci.
  *
  * @param globe vue pilotée, qui devient le parent
  * @param above panneau situé juste au-dessus, ou nullptr
+ * @param category catégorie des réglages affichés
  */
-ToolPanel::ToolPanel(GlobeWidget* globe, OverlayPanel* above) : OverlayPanel(globe, above, tr("Outils"), QStringLiteral("panneau/opacite")) {
-    setSections({buildLight(), buildShading(), buildQuality(), buildWater(), buildVegetation(), buildVegetationLod(), buildCapture(), buildBackend()});
-    connect(globe, &GlobeWidget::lightMoved, this, &ToolPanel::showLight);
-    connect(&globe->recorder(), &VideoRecorder::finished, this, [this](const QString& path, const QString& error) {
-        updateCapture();
-        m_captureText->setText(error.isEmpty() ? tr("Enregistré : %1").arg(QDir::toNativeSeparators(path)) : tr("Échec : %1").arg(error));
-    });
-    auto* tick = new QTimer(this);
-    connect(tick, &QTimer::timeout, this, [this] { if (m_globe->recorder().isBusy()) updateCapture(); });
-    tick->start(500);
-    connect(globe, &GlobeWidget::initialized, this, &ToolPanel::showDevice);
-    showLight(m_globe->light().azimuth, m_globe->light().elevation);
-    updateCapture();
+ToolPanel::ToolPanel(GlobeWidget* globe, OverlayPanel* above, Category category)
+    : OverlayPanel(globe, above, panelTitle(category), panelKey(category)) {
+    switch (category) {
+        case Category::Light:
+            setSections({buildLight()});
+            connect(globe, &GlobeWidget::lightMoved, this, &ToolPanel::showLight);
+            showLight(m_globe->light().azimuth, m_globe->light().elevation);
+            break;
+        case Category::Shading:
+            setSections({buildShading()});
+            break;
+        case Category::Quality:
+            setSections({buildQuality(), buildBackend()});
+            connect(globe, &GlobeWidget::initialized, this, &ToolPanel::showDevice);
+            break;
+        case Category::Water:
+            setSections({buildWater()});
+            break;
+        case Category::Vegetation:
+            setSections({buildVegetation(), buildVegetationLod()});
+            break;
+        case Category::Capture: {
+            setSections({buildCapture()});
+            connect(&globe->recorder(), &VideoRecorder::finished, this, [this](const QString& path, const QString& error) {
+                updateCapture();
+                m_captureText->setText(error.isEmpty() ? tr("Enregistré : %1").arg(QDir::toNativeSeparators(path)) : tr("Échec : %1").arg(error));
+            });
+            auto* tick = new QTimer(this);
+            connect(tick, &QTimer::timeout, this, [this] { if (m_globe->recorder().isBusy()) updateCapture(); });
+            tick->start(500);
+            updateCapture();
+            break;
+        }
+    }
+}
+
+QString ToolPanel::panelTitle(Category category) {
+    switch (category) {
+        case Category::Light: return tr("Lumière");
+        case Category::Shading: return tr("Ombrage");
+        case Category::Quality: return tr("Qualité d'image");
+        case Category::Water: return tr("Eau");
+        case Category::Vegetation: return tr("Végétation");
+        case Category::Capture: return tr("Capture vidéo");
+    }
+    return {};
+}
+
+QString ToolPanel::panelKey(Category category) {
+    switch (category) {
+        case Category::Light: return QStringLiteral("panneau/opacite");
+        case Category::Shading: return QStringLiteral("ombrage/opacite");
+        case Category::Quality: return QStringLiteral("qualite/opacite");
+        case Category::Water: return QStringLiteral("eau/opacite");
+        case Category::Vegetation: return QStringLiteral("vegetation/opacite");
+        case Category::Capture: return QStringLiteral("capture/opacite");
+    }
+    return {};
 }
 
 /**
@@ -182,7 +227,6 @@ QWidget* ToolPanel::buildLight() {
     auto* box = new QWidget;
     auto* v = new QVBoxLayout(box);
     v->setContentsMargins(0, 0, 0, 0);
-    v->addWidget(title(tr("Lumière")));
     m_dial = new LightDial;
     connect(m_dial, &LightDial::anglesChanged, this, &ToolPanel::setLight);
     v->addWidget(m_dial, 0, Qt::AlignHCenter);
@@ -251,7 +295,6 @@ QWidget* ToolPanel::buildShading() {
         connect(c, &QCheckBox::toggled, this, [this, &target](bool on) { target = on; m_globe->update(); });
         return c;
     };
-    f->addRow(title(tr("Ombrage")));
     f->addRow(check(tr("Ombres portées"), s.shadows));
     f->addRow(tr("Intensité"), realSlider(0, 1, double(s.shadowStrength), bind(s.shadowStrength)));
     f->addRow(tr("Flou"), realSlider(0.5, 6, double(s.shadowSoftness), bind(s.shadowSoftness)));
@@ -294,7 +337,6 @@ QWidget* ToolPanel::buildQuality() {
         connect(c, &QCheckBox::toggled, this, [this, &target](bool on) { target = on; m_globe->update(); });
         return c;
     };
-    f->addRow(title(tr("Qualité d'image")));
     f->addRow(check(tr("Lissage des contours"), tr("Supprime l'effet d'escalier sur les toits, les murs et les crêtes"), s.smoothEdges));
     f->addRow(check(tr("Ombres de contact"), tr("Assombrit le pied des murs, les cours et les rues étroites, en vue proche"), s.contactShadows));
     f->addRow(check(tr("Photo aérienne sur les toits"), tr("Remplace la teinte arbitraire des toits par la photo affichée au sol, si elle est assez détaillée"), s.roofPhotos));
@@ -333,7 +375,6 @@ QWidget* ToolPanel::buildWater() {
     auto* f = new QFormLayout(box);
     f->setContentsMargins(0, 0, 0, 0);
     gf::RenderSettings& s = m_globe->settings();
-    f->addRow(title(tr("Eau")));
     auto* state = new QLabel;
     const auto describe = [state](float metres) {
         static const struct { float limit; const char* name; } kSea[] = {
@@ -380,7 +421,6 @@ QWidget* ToolPanel::buildVegetation() {
     auto* f = new QFormLayout(box);
     f->setContentsMargins(0, 0, 0, 0);
     gf::RenderSettings& s = m_globe->settings();
-    f->addRow(title(tr("Végétation")));
     const auto bind = [this](float& target) { return [this, &target](float v) { target = v; m_globe->update(); }; };
     auto* force = realSlider(0, 1, double(s.windStrength), bind(s.windStrength));
     force->setToolTip(tr("Force du vent dans les arbres. À 0, ils sont immobiles et l'image n'est plus recalculée en continu."));
@@ -468,7 +508,6 @@ QWidget* ToolPanel::buildCapture() {
     auto* v = new QVBoxLayout(box);
     v->setContentsMargins(0, 0, 0, 0);
     QSettings settings(configPath(), QSettings::IniFormat);
-    v->addWidget(title(tr("Capture vidéo")));
 
     m_directory = new QLineEdit(QDir::toNativeSeparators(settings.value(QStringLiteral("capture/dossier"), VideoRecorder::defaultDirectory()).toString()));
     m_directory->setToolTip(tr("Dossier d'enregistrement"));

@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Panneau d'outils : lumière, ombrage et capture vidéo.
+ * @brief Panneau repliable d'une catégorie de réglages.
  */
 #pragma once
 #include "OverlayPanel.h"
@@ -83,13 +83,15 @@ private:
 class ToolPanel : public OverlayPanel {
     Q_OBJECT
 public:
+    enum class Category { Light, Shading, Quality, Water, Vegetation, Capture };
     /**
-     * @brief Construit le panneau au-dessus de la vue.
+     * @brief Construit un panneau de réglages au-dessus de la vue.
      *
      * @param globe vue pilotée, qui devient le parent
      * @param above panneau situé juste au-dessus, ou nullptr
+     * @param category catégorie des réglages affichés
      */
-    ToolPanel(GlobeWidget* globe, OverlayPanel* above);
+    ToolPanel(GlobeWidget* globe, OverlayPanel* above, Category category);
 
 public slots:
     /**
@@ -102,6 +104,8 @@ public slots:
     void toggleRecording();
 
 private:
+    static QString panelTitle(Category category);
+    static QString panelKey(Category category);
     /**
      * @brief Construit la section « Lumière ».
      *

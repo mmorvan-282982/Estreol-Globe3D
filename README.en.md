@@ -44,13 +44,14 @@ build\EstreolGlobe3D.exe
 | Wheel, + and - | Move forward or backward along the viewing direction |
 | Ctrl+F | Search for a place |
 | N / Space | North up / top-down view |
-| P / D | Collapse or expand the tools / data panel |
+| P / D | Collapse or expand the Lighting / Data panel |
 | F9 | Start or stop video capture |
 | F5 | Recompile (if `glslc` is on PATH) and reload shaders from `shaders/` next to the executable |
 
-## Tools panel
+## Settings panels
 
-A semi-transparent panel over the 3D view; its opacity can be adjusted and is remembered.
+Each category has its own semi-transparent panel on the left of the view. Click a title to expand or collapse it; only one
+panel can be open at a time. The selected panel and each panel's opacity are remembered.
 
 - **Lighting**: drag the Sun around the dial (angle sets direction, distance from the center sets elevation), or use the sliders. Lighting is defined above the target. “Rotate with camera” measures direction from the top of the screen; “Real Sun” uses the current UTC date and time.
 - **Shading**: cast shadows (strength and softness), slopes, cavities and exposure.
@@ -87,7 +88,7 @@ Upscaling uses DLSS when available; otherwise `temporal.frag` works on any GPU.
 
 1. Download the NVIDIA Streamline SDK (https://github.com/NVIDIA-RTX/Streamline, released versions) and accept its license.
 2. Build with `-DGF_STREAMLINE_DIR=<folder>`. Libraries are copied to `streamline/` next to the executable.
-3. The Tools panel, under “Graphics engine”, shows the actual status. Without the SDK, the application works without DLSS.
+3. The Image quality panel, under “Graphics engine”, shows the actual status. Without the SDK, the application works without DLSS.
 
 **DLSS 5 / DLSS-NR neural rendering.** Streamline neural rendering is optional and requires an SDK distribution that provides `sl_dlss_nr.h`, the `sl.dlss_nr` plugin and its runtime components. Build with `-DGF_STREAMLINE_DIR=<folder>`; if the header or plugin is missing, DLSS Super Resolution remains available and the DLSS-NR checkbox stays disabled. The renderer supplies color, depth and motion vectors, then applies neural rendering after upscaling to window resolution.
 
@@ -156,7 +157,7 @@ Each wall uses the best available source:
 - **A texture is a plausible appearance, not the real facade.** Regional rules are based on general knowledge.
 - BD TOPO materials are interpreted using land-registry codes (1 stone, 3 concrete, 4 brick, etc.). Attribute names and usage values were written from memory and should be checked against the served edition.
 - Commons photos must have an open license and at least an approximate focal length and azimuth, so many are unusable. Commons does not blur passers-by: the bottom 2.4 m of walls is never used. Each photo's author, title and license appear in the credits.
-- Relief is encoded in the texture; the building silhouette stays flat. Disable this option in the Tools panel if rendering slows down.
+- Relief is encoded in the texture; the building silhouette stays flat. Disable this option in the Image quality panel if rendering slows down.
 
 ### Vegetation
 
@@ -192,7 +193,7 @@ On this invented neighborhood (`vegetation_tests`), outside woods, 98% of trees 
 
 **Heights.** Where IGN LiDAR HD height models are available, each tree uses its measured height, and clearings remain empty; isolated trees in cities or along paths are placed individually. Elsewhere, height is a typical value for the species.
 
-**Motion.** Trunks bend in gusts crossing a forest, branches sway and leaves flutter. Wind strength is set in the Tools panel under *Vegetation*; direction is set under *Water*. At zero, the image is no longer continuously recomputed.
+**Motion.** Trunks bend in gusts crossing a forest, branches sway and leaves flutter. Wind strength is set in the *Vegetation* panel; direction is set in the *Water* panel. At zero, the image is no longer continuously recomputed.
 
 The status bar names the tree species under the cursor.
 
@@ -218,7 +219,7 @@ Nearby, grass and crops are drawn in 3D and move in the wind. A tile is divided 
 1. **Declared parcel**: the graphical parcel registry (France) or BRP (Netherlands).
 2. **Estimate** (`src/core/Crops.cpp`): parcel color rules out implausible crops, then region determines the likely choice. Bright yellow suggests rapeseed; purple in Provence suggests lavender; dark green in the Midwest suggests maize or soy; in Japan, rice.
 
-Color comes from imagery. Bare soil stays bare, harvested fields become stubble, and a crop flowers only when the image shows it. The status bar reports the crop under the cursor as “declared” or “estimated”. Draw distance is set in the Tools panel; beyond it, imagery is sufficient.
+Color comes from imagery. Bare soil stays bare, harvested fields become stubble, and a crop flowers only when the image shows it. The status bar reports the crop under the cursor as “declared” or “estimated”. Draw distance is set in the *Vegetation* panel; beyond it, imagery is sufficient.
 
 - **An estimated crop is a hypothesis, not a survey.** Rules are based on general knowledge and should be checked by an agronomist before technical use.
 - Crop-code mappings (French and Dutch) were written from memory and should be checked against the data edition's code lists.

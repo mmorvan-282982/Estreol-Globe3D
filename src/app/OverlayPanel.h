@@ -36,6 +36,8 @@ public:
      * @param on vrai pour le déplier
      */
     void setExpanded(bool on);
+    /** @brief Identifiant stable utilisé pour l'opacité et la restauration du panneau ouvert. */
+    const QString& settingsKey() const { return m_key; }
     /**
      * @brief Indique si le panneau est déplié.
      *
@@ -86,6 +88,8 @@ protected:
 private:
     /** @brief Ajuste la position et la taille de tous les panneaux de la colonne. */
     void arrange();
+    /** @brief Met à jour l'état visuel sans recalculer la colonne. */
+    void setExpandedState(bool on);
     /**
      * @brief Hauteur nécessaire pour tout montrer sans défilement.
      *

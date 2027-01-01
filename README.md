@@ -45,13 +45,14 @@ build\EstreolGlobe3D.exe
 | Molette, + et - | avancer ou reculer dans la direction du regard |
 | Ctrl+F | rechercher un lieu |
 | N / Espace | nord en haut / vue verticale |
-| P / D | replier ou déplier le panneau d'outils / des données |
+| P / D | replier ou déplier le panneau Lumière / Données |
 | F9 | démarrer ou arrêter la capture vidéo |
 | F5 | recompiler (si `glslc` est dans le PATH) et recharger les shaders de `shaders/` à côté de l'exécutable |
 
-## Panneau d'outils
+## Panneaux de réglages
 
-Panneau semi-transparent posé sur la vue 3D ; son opacité est réglable et mémorisée.
+Chaque catégorie a son panneau semi-transparent à gauche de la vue. Cliquer sur un titre l'ouvre ou le replie ; un seul panneau
+peut être ouvert à la fois. Le dernier choix est mémorisé, ainsi que l'opacité de chaque panneau.
 
 - **Lumière** : glisser le soleil sur le cadran (l'angle donne l'orientation, la distance au centre l'inclinaison),
   ou utiliser les curseurs. La lumière est définie au-dessus du point visé. « Tourne avec la caméra » compte
@@ -91,7 +92,7 @@ L'agrandissement est fait par DLSS s'il est disponible, sinon par `temporal.frag
 
 1. Télécharger le SDK NVIDIA Streamline (https://github.com/NVIDIA-RTX/Streamline, versions publiées) et en accepter la licence.
 2. Construire avec `-DGF_STREAMLINE_DIR=<dossier>`. Les bibliothèques sont copiées dans `streamline/`, à côté de l'exécutable.
-3. L'état réel s'affiche dans le panneau Outils, section « Moteur graphique ». Sans ce dossier, le programme marche sans DLSS.
+3. L'état réel s'affiche dans le panneau « Qualité d'image », section « Moteur graphique ». Sans ce dossier, le programme marche sans DLSS.
 
 **DLSS 5 / DLSS-NR, rendu neuronal.** Le rendu neuronal Streamline est optionnel et nécessite un SDK qui fournit `sl_dlss_nr.h`, le plugin
 `sl.dlss_nr` et ses composants d'exécution. Construisez avec `-DGF_STREAMLINE_DIR=<dossier>` ; si cet en-tête ou le plugin manque, DLSS
@@ -243,7 +244,7 @@ volets, balcons et corniches ont une vraie profondeur, sans scintiller. Les vitr
   vérifier avec l'édition servie.
 - Photos de Commons : il faut une licence libre, une focale et un azimut au moins approché, donc beaucoup de photos sont inutilisables. Commons ne floute pas les passants : les 2,4 m du bas des
   murs ne sont jamais repris. Auteur, titre et licence de chaque photo utilisée s'affichent avec les mentions.
-- Le relief est dans la texture : la silhouette du bâtiment reste plane. Case à décocher dans le panneau d'outils si l'affichage ralentit.
+- Le relief est dans la texture : la silhouette du bâtiment reste plane. Case à décocher dans le panneau « Qualité d'image » si l'affichage ralentit.
 
 ### Végétation
 
@@ -289,7 +290,7 @@ donneront moins : photos et LiDAR de dates différentes, arbres sans feuilles, h
 arbres isolés, en ville ou au bord d'un chemin, apparaissent à leur place. Ailleurs, la hauteur est une taille courante de l'essence.
 
 **Mouvement.** Les troncs plient sous des rafales qui traversent la forêt, les branches se balancent, les feuilles frémissent. La force se règle dans le
-panneau d'outils, section *Végétation* ; la direction est celle de la section *Eau*. À 0, l'image n'est plus recalculée en continu.
+panneau *Végétation* ; la direction se règle dans le panneau *Eau*. À 0, l'image n'est plus recalculée en continu.
 
 **LOD en grappes (facultatif).** La section séparée *LOD végétal avancé* regroupe les arbres et cultures les plus éloignés par cellules stables de 24 m,
 seulement lorsqu'ils occupent au plus 16 pixels. Cela réduit le nombre d'instances sans toucher aux formes proches. Cette implémentation Vulkan est
@@ -322,7 +323,7 @@ une culture, selon l'indice le plus sûr :
    sombre dans le Midwest : maïs ou soja ; au Japon : riz.
 
 La teinte vient de la photo. Une terre nue reste nue, une moisson faite devient un chaume, une culture n'est en fleur que si la photo le montre. La barre d'état donne la
-culture de la parcelle visée, avec « déclarée » ou « estimée ». La distance d'affichage se règle dans le panneau d'outils ; au-delà, la photo suffit.
+culture de la parcelle visée, avec « déclarée » ou « estimée ». La distance d'affichage se règle dans le panneau *Végétation* ; au-delà, la photo suffit.
 
 - **Une culture estimée est une hypothèse, pas un relevé.** Les règles viennent de connaissances générales, à faire valider par un agronome pour un usage technique.
 - Les correspondances des codes de cultures (français et néerlandais) ont été écrites de mémoire : à vérifier avec les nomenclatures de l'édition utilisée.
@@ -350,7 +351,7 @@ Fiabilité :
 
 Vie privée et licences : les coordonnées d'un carré d'environ 200 m sont envoyées au service. Panoramax floute visages et plaques avant de publier.
 Seules les licences ouvertes sont acceptées (Etalab, CC BY, CC BY-SA, CC0, domaine public) ; chaque auteur utilisé est cité dans le journal déplié. Pour CC BY-SA, une
-image dérivée doit être partagée sous la même licence. La recherche se coupe dans Outils, Qualité d'image.
+image dérivée doit être partagée sous la même licence. La recherche se coupe dans le panneau *Qualité d'image*.
 
 ### Correspondance avec `worldwind.layers.xml`
 
@@ -403,7 +404,7 @@ Les résultats de Google ne peuvent pas être affichés ici : ses conditions l'i
 
 La couche « Mers et océans » (`"type": "water"`) est dessinée à l'altitude 0, partout où le relief local est négatif.
 Comme les autres couches, elle a une case, un rang et une transparence dans le panneau Données. Les vagues, le vent,
-l'écume et la limpidité se règlent dans le panneau Outils, section Eau.
+l'écume et la limpidité se règlent dans le panneau *Eau*.
 
 - Houle : spectre de Pierson-Moskowitz et transformée de Fourier sur le GPU, trois motifs de 256 × 256, chaque image.
 - Reflets du ciel et du Soleil selon la rugosité, absorption selon la profondeur, écume selon le vent.
