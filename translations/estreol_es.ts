@@ -1307,6 +1307,14 @@ Reducido: la tarjeta no tiene suficiente memoria.</translation>
         <translation>Vista global</translation>
     </message>
     <message>
+        <source>Recherche</source>
+        <translation>Búsqueda</translation>
+    </message>
+    <message>
+        <source>Le texte est envoyé à nominatim.openstreetmap.org ; des coordonnées sont lues sans réseau</source>
+        <translation>El texto se envía a nominatim.openstreetmap.org; las coordenadas se leen sin conexión</translation>
+    </message>
+    <message>
         <source>Commandes de la vue</source>
         <translation>Controles de la vista</translation>
     </message>
@@ -1532,6 +1540,10 @@ Espacio: vista vertical</translation>
     <message>
         <source>Langue</source>
         <translation>Idioma</translation>
+    </message>
+    <message>
+        <source>Opacité de l'interface</source>
+        <translation>Opacidad de la interfaz</translation>
     </message>
     <message>
         <source>Taille maximale</source>
@@ -1967,10 +1979,6 @@ Limitado al 60 % de la memoria de la tarjeta; el relieve y los edificios se suma
     <message>
         <source>Rechercher un lieu, une adresse ou des coordonnées GPS (48.8584, 2.2945)</source>
         <translation>Busca un lugar, una dirección o coordenadas GPS (48.8584, 2.2945)</translation>
-    </message>
-    <message>
-        <source>Le texte est envoyé à nominatim.openstreetmap.org ; des coordonnées sont lues sans réseau</source>
-        <translation>El texto se envía a nominatim.openstreetmap.org; las coordenadas se leen sin conexión</translation>
     </message>
     <message>
         <source>Rechercher</source>

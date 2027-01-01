@@ -53,7 +53,7 @@ build\EstreolGlobe3D.exe
 
 ## Panneaux de réglages
 
-La barre de gauche ouvre un panneau à la fois, à côté de la vue ; recliquer sur son icône, ou sur la croix, le ferme et rend la place à la vue. Chaque section se
+La barre de gauche ouvre un panneau translucide à la fois, posé sur la vue ; recliquer sur son icône, ou sur la croix, le ferme. L'opacité se règle dans *Paramètres*. Chaque section se
 replie en cliquant sur son titre. Le panneau ouvert est mémorisé.
 
 - **Lumière** : glisser le soleil sur le cadran (l'angle donne l'orientation, la distance au centre l'inclinaison),
@@ -76,9 +76,9 @@ replie en cliquant sur son titre. Le panneau ouvert est mémorisé.
 Moteur Vulkan 1.3 natif : aucune couche de traduction, OpenGL n'est plus utilisé. Il faut un pilote récent, NVIDIA, AMD ou Intel. Sans
 Vulkan 1.3, un message l'indique et la vue 3D reste vide.
 
-- La vue est une fenêtre native placée dans la fenêtre QML. Elle recouvre ce que QML dessinerait dessous : l'interface est donc rangée autour, et les messages sont de vraies
-  fenêtres.
-- Sous Linux, l'application est prévue pour X11 (`QT_QPA_PLATFORM=xcb`).
+- La vue est une fenêtre native placée dans la fenêtre QML. QML ne peut pas dessiner par-dessus : les barres et les panneaux sont de petites fenêtres
+  translucides qui la suivent (`Overlay.qml`).
+- Sous Linux, l'application est prévue pour X11 (`QT_QPA_PLATFORM=xcb`) : Wayland interdit de placer ces fenêtres.
 - `GF_VULKAN_CONTROLE=1` (variable d'environnement) active la couche de contrôle de Khronos, fournie par le SDK. Les messages vont sur stderr.
 
 ### Taille de rendu
@@ -441,7 +441,10 @@ s'applique aussitôt, sans redémarrer.
 
 Les textes du code sont en français ; les traductions sont dans `translations/estreol_en.ts` et `estreol_es.ts` (Qt Linguist). Après un changement de texte :
 `cmake --build <dossier> --target update_translations`, compléter les entrées nouvelles dans Qt Linguist, puis recompiler. Les noms venus des fichiers de données
-sont relevés dans `translations/catalog_names.h`. Pour une autre langue, ajouter un fichier `.ts` dans `CMakeLists.txt` et une ligne dans `src/app/Language.cpp`.
+sont relevés dans `translations/catalog_names.h`. Pour une autre langue, ajouter un fichier `.ts` dans `CMakeLists.txt`, son `.qm` dans `estreol.qrc` et une ligne dans `src/app/Language.cpp`.
+
+Les fichiers QML et les traductions sont intégrés à l'exécutable par `estreol.qrc`. Un nouveau fichier QML s'ajoute là et dans `src/qml/qmldir` ; CMake signale un oubli.
+Les `.ts` sont compilés en `.qm` dans `translations/` à chaque compilation : Qt ne lit que ces derniers, à ne pas modifier ni archiver.
 
 ### Cache
 

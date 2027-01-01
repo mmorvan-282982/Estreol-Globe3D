@@ -50,6 +50,13 @@ Column {
             index: panel.app.languages.findIndex(l => l.code === panel.app.language)
             onChosen: index => panel.app.chooseLanguage(panel.app.languages[index].code)
         }
+        ValueSlider {
+            label: qsTr("Opacité de l'interface")
+            shown: Math.round(value * 100) + " %"
+            from: 0.4
+            value: panel.app.glass
+            onMoved: value => panel.app.glass = value
+        }
         Note { text: "Estreol Globe 3D " + panel.app.version }
     }
     Card {

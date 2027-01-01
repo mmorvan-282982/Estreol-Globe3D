@@ -47,7 +47,6 @@ Rectangle {
         width: Math.max(120, Math.min(560, parent.width - x - buttons.width - 30))
         leftPadding: 36
         placeholderText: qsTr("Rechercher un lieu, une adresse ou des coordonnées GPS (48.8584, 2.2945)")
-        hint: qsTr("Le texte est envoyé à nominatim.openstreetmap.org ; des coordonnées sont lues sans réseau")
         onAccepted: bar.start()
         Icon {
             x: 10

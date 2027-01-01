@@ -41,7 +41,7 @@ Window {
     maximumHeight: height
     flags: Qt.Dialog | Qt.WindowTitleHint | Qt.WindowCloseButtonHint
     modality: Qt.ApplicationModal
-    color: Theme.surface
+    color: Theme.solid
     onClosing: close => {
         close.accepted = false;   // c'est la réponse qui cache la fenêtre : un autre message peut suivre
         rejected();

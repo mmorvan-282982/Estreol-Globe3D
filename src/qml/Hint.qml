@@ -21,7 +21,7 @@ ToolTip {
         wrapMode: Text.WordWrap
     }
     background: Rectangle {
-        color: Theme.hover
+        color: Theme.solid
         border.color: Theme.line
         radius: 6
     }

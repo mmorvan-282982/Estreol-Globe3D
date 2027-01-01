@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 /**
  * @brief Cadre du panneau ouvert : titre, bouton de fermeture et contenu défilant.
  *
- * Le contenu apparaît en fondu. La largeur n'est pas animée : la vue 3D voisine devrait alors recréer ses images à chaque étape.
+ * Le contenu apparaît en fondu. La largeur n'est pas animée : la fenêtre qui le porte devrait alors changer de taille à chaque étape.
  */
 Rectangle {
     id: host
@@ -36,7 +36,7 @@ Rectangle {
         y: 8
         width: 32
         height: 32
-        fill: Theme.surface
+        fill: "transparent"
         shape: "M6 6 L18 18 M18 6 L6 18"
         Accessible.name: qsTr("Fermer le panneau")
         onClicked: host.closed()

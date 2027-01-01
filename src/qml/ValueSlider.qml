@@ -78,7 +78,7 @@ Item {
             radius: 8
             color: Theme.accent
             border.width: 3
-            border.color: Theme.card
+            border.color: Theme.solid
             scale: slider.pressed || slider.hovered || slider.visualFocus ? 1.25 : 1
             Behavior on scale { NumberAnimation { duration: Theme.quick } }
         }

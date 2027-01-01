@@ -1,0 +1,42 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <!-- Interface QML : chargée depuis qrc:/qt/qml/Estreol/Main.qml -->
+    <qresource prefix="/qt/qml/Estreol">
+        <file alias="qmldir">src/qml/qmldir</file>
+        <file alias="Main.qml">src/qml/Main.qml</file>
+        <file alias="Theme.qml">src/qml/Theme.qml</file>
+        <file alias="Overlay.qml">src/qml/Overlay.qml</file>
+        <file alias="TopBar.qml">src/qml/TopBar.qml</file>
+        <file alias="NavRail.qml">src/qml/NavRail.qml</file>
+        <file alias="PanelHost.qml">src/qml/PanelHost.qml</file>
+        <file alias="LogBar.qml">src/qml/LogBar.qml</file>
+        <file alias="AskWindow.qml">src/qml/AskWindow.qml</file>
+        <file alias="DataPanel.qml">src/qml/DataPanel.qml</file>
+        <file alias="PlacesPanel.qml">src/qml/PlacesPanel.qml</file>
+        <file alias="LightPanel.qml">src/qml/LightPanel.qml</file>
+        <file alias="ShadingPanel.qml">src/qml/ShadingPanel.qml</file>
+        <file alias="QualityPanel.qml">src/qml/QualityPanel.qml</file>
+        <file alias="WaterPanel.qml">src/qml/WaterPanel.qml</file>
+        <file alias="VegetationPanel.qml">src/qml/VegetationPanel.qml</file>
+        <file alias="ReliefPanel.qml">src/qml/ReliefPanel.qml</file>
+        <file alias="CapturePanel.qml">src/qml/CapturePanel.qml</file>
+        <file alias="SettingsPanel.qml">src/qml/SettingsPanel.qml</file>
+        <file alias="Card.qml">src/qml/Card.qml</file>
+        <file alias="Note.qml">src/qml/Note.qml</file>
+        <file alias="Icon.qml">src/qml/Icon.qml</file>
+        <file alias="Hint.qml">src/qml/Hint.qml</file>
+        <file alias="PushButton.qml">src/qml/PushButton.qml</file>
+        <file alias="Toggle.qml">src/qml/Toggle.qml</file>
+        <file alias="ValueSlider.qml">src/qml/ValueSlider.qml</file>
+        <file alias="Choice.qml">src/qml/Choice.qml</file>
+        <file alias="TextBox.qml">src/qml/TextBox.qml</file>
+        <file alias="Meter.qml">src/qml/Meter.qml</file>
+        <file alias="LayerList.qml">src/qml/LayerList.qml</file>
+        <file alias="LightDial.qml">src/qml/LightDial.qml</file>
+    </qresource>
+    <!-- Traductions : les .qm sont produits par lrelease à partir des .ts du même dossier, à chaque compilation -->
+    <qresource prefix="/i18n">
+        <file alias="estreol_en.qm">translations/estreol_en.qm</file>
+        <file alias="estreol_es.qm">translations/estreol_es.qm</file>
+    </qresource>
+</RCC>

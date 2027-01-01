@@ -3,7 +3,7 @@ import QtQuick
 /**
  * @brief Fenêtre principale : barre du haut, panneaux à gauche, vue 3D et journal.
  *
- * La vue 3D est une fenêtre native que Backend place sur la zone @c view. Elle recouvre tout ce que QML y dessinerait : l'interface est donc rangée autour.
+ * La vue 3D est une fenêtre native que Backend étend sur toute la zone @c view. L'interface est posée dessus, dans des morceaux translucides : voir Overlay.
  */
 Window {
     id: root
@@ -57,13 +57,16 @@ Window {
     height: 900
     minimumWidth: 900
     minimumHeight: 560
-    color: Theme.base
+    color: "#0e131b"
 
     onXChanged: Qt.callLater(remember)
     onYChanged: Qt.callLater(remember)
     onWidthChanged: Qt.callLater(remember)
     onHeightChanged: Qt.callLater(remember)
-    onClosing: app.save({x: normal.x, y: normal.y, width: normal.width, height: normal.height, maximized: visibility === Window.Maximized, panel: panel})
+    onClosing: {
+        app.save({x: normal.x, y: normal.y, width: normal.width, height: normal.height, maximized: visibility === Window.Maximized, panel: panel});
+        Qt.callLater(Qt.quit);
+    }
     Component.onCompleted: {
         const w = app.window;
         if (w.width > 0 && reachable(w.x, w.y, w.width)) {
@@ -76,47 +79,66 @@ Window {
         else show();
     }
 
-    TopBar {
-        id: header
-        width: parent.width
-        app: root.app
-        onSearched: root.panel = "lieux"
-    }
-    NavRail {
-        id: rail
-        anchors.top: header.bottom
-        anchors.bottom: log.top
-        entries: root.panels
-        current: root.panel
-        onPicked: key => root.toggle(key)
-    }
-    PanelHost {
-        id: host
-        anchors.top: header.bottom
-        anchors.bottom: log.top
-        anchors.left: rail.right
-        visible: root.opened !== null
-        width: visible ? implicitWidth : 0
-        title: root.opened ? root.opened.title : ""
-        content: root.opened ? root.opened.content : null
-        onClosed: root.panel = ""
-    }
     Item {
         id: view
-        anchors.top: header.bottom
-        anchors.bottom: log.top
-        anchors.left: host.right
-        anchors.right: parent.right
-        onXChanged: Qt.callLater(root.place)
-        onYChanged: Qt.callLater(root.place)
+        anchors.fill: parent
         onWidthChanged: Qt.callLater(root.place)
         onHeightChanged: Qt.callLater(root.place)
     }
-    LogBar {
-        id: log
-        anchors.bottom: parent.bottom
-        width: parent.width
-        app: root.app
+    Binding { target: Theme; property: "glass"; value: root.app.glass }
+
+    Overlay {
+        id: top_
+        host: root
+        width: root.width
+        height: header.implicitHeight
+        TopBar {
+            id: header
+            anchors.fill: parent
+            app: root.app
+            onSearched: root.panel = "lieux"
+        }
+    }
+    Overlay {
+        id: side
+        host: root
+        offsetY: top_.height
+        width: rail.implicitWidth
+        height: root.height - top_.height - bottom_.height
+        NavRail {
+            id: rail
+            anchors.fill: parent
+            entries: root.panels
+            current: root.panel
+            onPicked: key => root.toggle(key)
+        }
+    }
+    Overlay {
+        host: root
+        offsetX: side.width
+        offsetY: top_.height
+        width: frame.implicitWidth
+        height: side.height
+        shown: root.opened !== null
+        PanelHost {
+            id: frame
+            anchors.fill: parent
+            title: root.opened ? root.opened.title : ""
+            content: root.opened ? root.opened.content : null
+            onClosed: root.panel = ""
+        }
+    }
+    Overlay {
+        id: bottom_
+        host: root
+        offsetY: root.height - height
+        width: root.width
+        height: log.implicitHeight
+        LogBar {
+            id: log
+            anchors.fill: parent
+            app: root.app
+        }
     }
 
     Component { id: dataPanel; DataPanel { app: root.app } }
@@ -177,6 +199,6 @@ Window {
     Shortcut { sequence: "F9"; context: Qt.ApplicationShortcut; onActivated: root.app.capture.toggle() }
     Shortcut { sequence: "P"; context: Qt.ApplicationShortcut; onActivated: root.toggle("lumiere") }
     Shortcut { sequence: "D"; context: Qt.ApplicationShortcut; onActivated: root.toggle("donnees") }
-    Shortcut { sequence: "Ctrl+F"; context: Qt.ApplicationShortcut; onActivated: { root.requestActivate(); header.focusSearch(); } }
+    Shortcut { sequence: "Ctrl+F"; context: Qt.ApplicationShortcut; onActivated: { top_.requestActivate(); header.focusSearch(); } }
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: root.close() }
 }

@@ -51,6 +51,10 @@ Column {
         }
     }
     Card {
+        title: qsTr("Recherche")
+        Note { text: qsTr("Le texte est envoyé à nominatim.openstreetmap.org ; des coordonnées sont lues sans réseau") }
+    }
+    Card {
         title: qsTr("Commandes de la vue")
         Note {
             text: qsTr("Glisser gauche : déplacer\nGlisser droit : orienter la caméra\nGlisser central : tourner autour du point visé\nMolette, + et - : avancer ou reculer\nN : nord en haut\nEspace : vue verticale")

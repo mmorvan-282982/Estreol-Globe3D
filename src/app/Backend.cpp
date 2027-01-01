@@ -12,7 +12,6 @@
 #include <QDebug>
 #include <QDesktopServices>
 #include <QDir>
-#include <QEvent>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QRect>
@@ -20,34 +19,6 @@
 #include <QSslSocket>
 #include <QTimer>
 #include <QWindow>
-
-/** @brief Rend le clavier à l'interface quand on clique dessus. */
-class FocusReturn : public QObject {
-public:
-    /**
-     * @brief Crée le filtre.
-     *
-     * @param window fenêtre de l'interface
-     * @param view vue 3D
-     * @param parent objet parent
-     */
-    FocusReturn(QWindow* window, QWindow* view, QObject* parent) : QObject(parent), m_window(window), m_view(view) {}
-    /**
-     * @brief Surveille les clics de la fenêtre.
-     *
-     * @param watched fenêtre
-     * @param e évènement
-     * @return faux : l'évènement suit son cours
-     */
-    bool eventFilter(QObject* watched, QEvent* e) override {
-        if (e->type() == QEvent::MouseButtonPress && QGuiApplication::focusWindow() == m_view) m_window->requestActivate();
-        return QObject::eventFilter(watched, e);
-    }
-
-private:
-    QWindow* m_window;   ///< Fenêtre de l'interface
-    QWindow* m_view;   ///< Vue 3D, seulement comparée
-};
 
 /**
  * @details Les réglages sont relus avant la création des objets lus par QML, qui prennent alors leur valeur définitive. Les erreurs sont gardées jusqu'à
@@ -118,13 +89,11 @@ QObject* Backend::cache() const { return m_cache; }
 QString Backend::version() const { return QCoreApplication::applicationVersion(); }
 
 /**
- * @details La vue devient une fenêtre fille : le système la dessine au-dessus du fond QML et la déplace avec lui. Cliquer ailleurs que sur la vue doit rendre
- * le clavier à l'interface, ce que le système ne fait pas entre deux fenêtres d'un même programme ; un filtre s'en charge.
+ * @details La vue devient une fenêtre fille : le système la dessine au-dessus du fond QML et la déplace avec lui.
  */
 void Backend::attach(QWindow* window) {
     m_globe->setParent(window);
     m_globe->show();
-    window->installEventFilter(new FocusReturn(window, m_globe.get(), this));
 }
 
 /**
@@ -176,6 +145,7 @@ void Backend::restoreSettings() {
     if (read(QStringLiteral("rendu/palette_altitude"), palette, 0, 3)) m_globe->settings().elevationPalette = int(palette);
     double mode = double(int(m_globe->settings().upscale));
     if (read(QStringLiteral("rendu/taille"), mode, 0, 5)) m_globe->settings().upscale = gf::Upscale(int(mode));
+    read(QStringLiteral("interface/opacite"), m_glass, 0.4, 1);
     double images = double(m_globe->settings().imageCache), disk = double(m_globe->diskCache());
     if (read(QStringLiteral("cache/images_mo"), images, 512, 8192)) m_globe->settings().imageCache = int(images);
     read(QStringLiteral("cache/disque_go"), disk, 1, 1000);
@@ -357,6 +327,7 @@ void Backend::save(const QVariantMap& window) {
     const bool standard = m_catalog == m_defaultCatalog || m_catalog.startsWith(QLatin1String(":/"));
     file.setValue(QStringLiteral("couches/catalogue"), standard ? QString() : m_catalog);
 
+    file.setValue(QStringLiteral("interface/opacite"), m_glass);
     file.setValue(QStringLiteral("fenetre/rectangle"), QRect(window.value(QStringLiteral("x")).toInt(), window.value(QStringLiteral("y")).toInt(),
                                                             window.value(QStringLiteral("width")).toInt(), window.value(QStringLiteral("height")).toInt()));
     file.setValue(QStringLiteral("fenetre/agrandie"), window.value(QStringLiteral("maximized")).toBool());
@@ -565,6 +536,11 @@ QString Backend::credits() const {
     out << m_globe->streetCredits();
     if (m_searched) out << tr("Recherche de lieux : Nominatim, © les contributeurs d'OpenStreetMap");
     return out.join(QStringLiteral("  |  "));
+}
+
+void Backend::setGlass(double opacity) {
+    m_glass = qBound(0.4, opacity, 1.0);
+    emit glassChanged();
 }
 
 QString Backend::language() const { return savedLanguage(); }

@@ -61,7 +61,7 @@ Column {
             height: head.height + (open ? details.implicitHeight + 10 : 0)
             radius: 7
             clip: true
-            color: open ? Theme.field : hover.containsMouse || grip.pressed ? Qt.lighter(Theme.card, 1.2) : "transparent"
+            color: open ? Theme.field : hover.containsMouse || grip.pressed ? Theme.card : "transparent"
 
             Item {
                 id: head

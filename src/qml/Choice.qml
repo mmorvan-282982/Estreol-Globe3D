@@ -99,7 +99,7 @@ Item {
                 model: box.popup.visible ? box.delegateModel : null
                 currentIndex: box.highlightedIndex
             }
-            background: Rectangle { color: Theme.card; border.color: Theme.line; radius: 8 }
+            background: Rectangle { color: Theme.solid; border.color: Theme.line; radius: 8 }
         }
         Hint { text: root.hint; visible: box.hovered && !box.popup.visible && root.hint !== "" }
     }

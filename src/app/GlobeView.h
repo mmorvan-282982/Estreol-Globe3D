@@ -25,7 +25,7 @@ struct LightSettings {
 /**
  * @brief Vue 3D du globe : une fenêtre native où Vulkan dessine.
  *
- * La fenêtre QML en est le parent et lui donne sa place. Rien ne peut être dessiné par-dessus depuis QML : l'interface est donc rangée autour d'elle.
+ * La fenêtre QML en est le parent et lui donne sa place. QML ne peut pas dessiner par-dessus : l'interface y est posée dans de petites fenêtres translucides.
  */
 class GlobeView : public QWindow {
     Q_OBJECT

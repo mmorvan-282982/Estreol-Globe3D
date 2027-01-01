@@ -149,18 +149,23 @@ if(GF_BUILD_APP)
     src/app/VideoRecorder.h src/app/VideoRecorder.cpp
     src/app/Language.h src/app/Language.cpp)
   qt_add_executable(EstreolGlobe3D WIN32 ${GF_APP_SOURCES})
-  # Interface QML, intégrée à l'exécutable sous :/qt/qml/Estreol. Les fichiers y sont rangés à plat, sans le dossier src/qml.
-  set(GF_QML
-    Main Theme TopBar NavRail PanelHost LogBar AskWindow
-    DataPanel PlacesPanel LightPanel ShadingPanel QualityPanel WaterPanel VegetationPanel ReliefPanel CapturePanel SettingsPanel
-    Card Note Icon Hint PushButton Toggle ValueSlider Choice TextBox Meter LayerList LightDial)
-  list(TRANSFORM GF_QML REPLACE "(.+)" "src/qml/\\1.qml")
-  foreach(file ${GF_QML})
-    get_filename_component(name "${file}" NAME)
-    set_source_files_properties("${file}" PROPERTIES QT_RESOURCE_ALIAS "${name}")
+  # Interface QML et traductions, intégrées à l'exécutable par estreol.qrc. Les .ts sont des sources : lrelease les compile en .qm, seul format lu par Qt.
+  set(GF_TS translations/estreol_en.ts translations/estreol_es.ts)
+  foreach(ts ${GF_TS})
+    string(REGEX REPLACE "[.]ts$" ".qm" qm "${CMAKE_SOURCE_DIR}/${ts}")
+    add_custom_command(OUTPUT "${qm}" COMMAND Qt6::lrelease "${CMAKE_SOURCE_DIR}/${ts}" -qm "${qm}" DEPENDS "${CMAKE_SOURCE_DIR}/${ts}" VERBATIM)
   endforeach()
-  set_source_files_properties(src/qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
-  qt_add_qml_module(EstreolGlobe3D URI Estreol VERSION 1.0 RESOURCE_PREFIX "/qt/qml" QML_FILES ${GF_QML})
+  qt_add_resources(GF_RESOURCES estreol.qrc)
+  target_sources(EstreolGlobe3D PRIVATE ${GF_RESOURCES})
+  # Un fichier oublié dans estreol.qrc ne se verrait qu'à l'exécution.
+  file(GLOB GF_QML RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/qml/*.qml")
+  file(READ estreol.qrc GF_QRC)
+  foreach(file ${GF_QML})
+    string(FIND "${GF_QRC}" ">${file}<" found)
+    if(found EQUAL -1)
+      message(FATAL_ERROR "${file} manque dans estreol.qrc")
+    endif()
+  endforeach()
   # Ancienne interface Qt Widgets : ces fichiers ne sont plus compilés.
   file(GLOB GF_OLD_UI src/app/MainWindow.* src/app/GlobeWidget.* src/app/OverlayPanel.* src/app/ColumnLayout.h src/app/DataPanel.* src/app/ToolPanel.*
        src/app/TerrainPanels.* src/app/SettingsPanel.* src/app/LogPanel.*)
@@ -171,13 +176,11 @@ if(GF_BUILD_APP)
   file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/shaders/version.txt" CONTENT "${PROJECT_VERSION}\n")
   # Copie intégrée du catalogue, utilisée si le dossier data manque ou est illisible.
   qt_add_resources(EstreolGlobe3D defaults PREFIX "/" FILES data/worldwind.json)
-  # Traductions. Les sources sont en français ; lrelease compile les deux .ts et les intègre sous :/i18n. La cible update_translations les met à jour après un
-  # changement de texte ; catalog_names.h n'est lu que par elle, pour les noms venus des fichiers de données.
+  # Met à jour les .ts après un changement de texte. Les sources sont en français ; catalog_names.h n'est lu qu'ici, pour les noms venus des fichiers de données.
   get_target_property(GF_ENGINE_SOURCES gf_engine SOURCES)
-  set(GF_TRANSLATED ${GF_APP_SOURCES} ${GF_QML} ${GF_ENGINE_SOURCES} src/data/GdalRaster.cpp)
+  set(GF_TRANSLATED ${GF_APP_SOURCES} ${GF_QML} ${GF_ENGINE_SOURCES} src/data/GdalRaster.cpp translations/catalog_names.h)
   list(REMOVE_DUPLICATES GF_TRANSLATED)
-  qt_add_translations(EstreolGlobe3D TS_FILES translations/estreol_en.ts translations/estreol_es.ts RESOURCE_PREFIX "/i18n"
-    SOURCES ${GF_TRANSLATED} translations/catalog_names.h)
+  add_custom_target(update_translations COMMAND Qt6::lupdate ${GF_TRANSLATED} -ts ${GF_TS} WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" VERBATIM)
   target_link_libraries(EstreolGlobe3D PRIVATE gf_engine Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2)
   add_dependencies(EstreolGlobe3D gf_shaders)
   # Shaders et couches lus à côté de l'exécutable.

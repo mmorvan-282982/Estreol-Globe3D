@@ -48,7 +48,7 @@ Button {
     }
     background: Rectangle {
         radius: 7
-        color: button.hovered && !button.down ? Qt.lighter(button.fill, button.primary ? 1.08 : 1.25) : button.fill
+        color: !button.hovered || button.down ? button.fill : button.fill.a < 1 ? Theme.hover : Qt.lighter(button.fill, 1.08)
         border.width: button.visualFocus ? 2 : 0
         border.color: Theme.accent
         Behavior on color { ColorAnimation { duration: Theme.quick } }

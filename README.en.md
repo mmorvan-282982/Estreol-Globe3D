@@ -50,7 +50,7 @@ build\EstreolGlobe3D.exe
 
 ## Settings panels
 
-The left bar opens one panel at a time next to the view; click its icon again, or the cross, to close it and give the space back to the view. Click a section title to
+The left bar opens one translucent panel at a time over the view; click its icon again, or the cross, to close it. Opacity is adjusted in *Settings*. Click a section title to
 collapse it. The open panel is remembered.
 
 - **Lighting**: drag the Sun around the dial (angle sets direction, distance from the center sets elevation), or use the sliders. Lighting is defined above the target. “Rotate with camera” measures direction from the top of the screen; “Real Sun” follows an adjustable UTC date and time.
@@ -70,8 +70,8 @@ collapse it. The open panel is remembered.
 
 Native Vulkan 1.3 rendering, with no translation layer; OpenGL is no longer used. A recent NVIDIA, AMD or Intel driver is required. Without Vulkan 1.3, a message is shown and the 3D view remains blank.
 
-- The view is a native window placed inside the QML window. It covers anything QML would draw beneath it, so the interface is laid out around it and messages are real windows.
-- On Linux, the app is designed for X11 (`QT_QPA_PLATFORM=xcb`).
+- The view is a native window placed inside the QML window. QML cannot draw over it, so the bars and panels are small translucent windows that follow it (`Overlay.qml`).
+- On Linux, the app is designed for X11 (`QT_QPA_PLATFORM=xcb`); Wayland prevents these windows from being positioned.
 - Set `GF_VULKAN_CONTROLE=1` to enable the Khronos validation layer supplied with the SDK. Messages go to stderr.
 
 ### Render scale
@@ -295,6 +295,9 @@ The interface is available in English (default), French and Spanish. Choose it i
 
 Source strings are in French; translations are in `translations/estreol_en.ts` and `estreol_es.ts` (Qt Linguist). After changing a string, run
 `cmake --build <folder> --target update_translations`, complete the new entries in Qt Linguist, then rebuild.
+
+QML files and translations are embedded in the executable through `estreol.qrc`. Add a new QML file there and in `src/qml/qmldir`; CMake reports any omission.
+Each build compiles the `.ts` files into `.qm` files in `translations/`, the only format Qt reads; do not edit or commit them.
 
 ### Saved configuration
 

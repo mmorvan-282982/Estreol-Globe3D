@@ -92,7 +92,7 @@ Item {
         radius: 9
         color: dial.up ? Theme.accent : Theme.dim
         border.width: 4
-        border.color: dial.up ? Qt.darker(Theme.accent, 1.7) : Theme.line
+        border.color: dial.up ? Qt.darker(Theme.accent, 1.7) : Theme.solid
         scale: area.pressed ? 1.25 : 1
         Behavior on scale { NumberAnimation { duration: Theme.quick } }
     }

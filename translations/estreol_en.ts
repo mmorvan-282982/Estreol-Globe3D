@@ -1307,6 +1307,14 @@ Reduced: the card does not have enough memory.</translation>
         <translation>Global view</translation>
     </message>
     <message>
+        <source>Recherche</source>
+        <translation>Search</translation>
+    </message>
+    <message>
+        <source>Le texte est envoyé à nominatim.openstreetmap.org ; des coordonnées sont lues sans réseau</source>
+        <translation>The text is sent to nominatim.openstreetmap.org; coordinates are read without the network</translation>
+    </message>
+    <message>
         <source>Commandes de la vue</source>
         <translation>View controls</translation>
     </message>
@@ -1532,6 +1540,10 @@ Space: top-down view</translation>
     <message>
         <source>Langue</source>
         <translation>Language</translation>
+    </message>
+    <message>
+        <source>Opacité de l'interface</source>
+        <translation>Interface opacity</translation>
     </message>
     <message>
         <source>Taille maximale</source>
@@ -1967,10 +1979,6 @@ Limited to 60% of the card's memory; terrain and buildings come on top.</transla
     <message>
         <source>Rechercher un lieu, une adresse ou des coordonnées GPS (48.8584, 2.2945)</source>
         <translation>Search for a place, an address or GPS coordinates (48.8584, 2.2945)</translation>
-    </message>
-    <message>
-        <source>Le texte est envoyé à nominatim.openstreetmap.org ; des coordonnées sont lues sans réseau</source>
-        <translation>The text is sent to nominatim.openstreetmap.org; coordinates are read without the network</translation>
     </message>
     <message>
         <source>Rechercher</source>

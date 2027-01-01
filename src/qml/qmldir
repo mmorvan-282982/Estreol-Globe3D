@@ -1,0 +1,31 @@
+module Estreol
+Main 1.0 Main.qml
+singleton Theme 1.0 Theme.qml
+Overlay 1.0 Overlay.qml
+TopBar 1.0 TopBar.qml
+NavRail 1.0 NavRail.qml
+PanelHost 1.0 PanelHost.qml
+LogBar 1.0 LogBar.qml
+AskWindow 1.0 AskWindow.qml
+DataPanel 1.0 DataPanel.qml
+PlacesPanel 1.0 PlacesPanel.qml
+LightPanel 1.0 LightPanel.qml
+ShadingPanel 1.0 ShadingPanel.qml
+QualityPanel 1.0 QualityPanel.qml
+WaterPanel 1.0 WaterPanel.qml
+VegetationPanel 1.0 VegetationPanel.qml
+ReliefPanel 1.0 ReliefPanel.qml
+CapturePanel 1.0 CapturePanel.qml
+SettingsPanel 1.0 SettingsPanel.qml
+Card 1.0 Card.qml
+Note 1.0 Note.qml
+Icon 1.0 Icon.qml
+Hint 1.0 Hint.qml
+PushButton 1.0 PushButton.qml
+Toggle 1.0 Toggle.qml
+ValueSlider 1.0 ValueSlider.qml
+Choice 1.0 Choice.qml
+TextBox 1.0 TextBox.qml
+Meter 1.0 Meter.qml
+LayerList 1.0 LayerList.qml
+LightDial 1.0 LightDial.qml

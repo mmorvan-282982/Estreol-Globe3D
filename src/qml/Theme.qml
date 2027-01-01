@@ -7,22 +7,26 @@ import QtQuick
  * Modifier une valeur ici change tous les panneaux.
  */
 QtObject {
-    /** @brief Fond de la fenêtre. */
-    readonly property color base: "#0e131b"
-    /** @brief Fond du panneau ouvert et des barres. */
-    readonly property color surface: "#151c27"
+    /** @brief Opacité du fond des barres et des panneaux, de 0 à 1 ; les textes restent opaques. */
+    property real glass: 0.78
+    /** @brief Fond des barres. */
+    readonly property color base: Qt.rgba(0.055, 0.075, 0.106, glass)
+    /** @brief Fond du panneau ouvert. */
+    readonly property color surface: Qt.rgba(0.082, 0.11, 0.153, glass)
+    /** @brief Fond opaque des messages, listes et infobulles. */
+    readonly property color solid: "#1c2533"
     /** @brief Fond des cartes. */
-    readonly property color card: "#1c2533"
+    readonly property color card: Qt.rgba(1, 1, 1, 0.06)
     /** @brief Fond des champs et des boutons. */
-    readonly property color field: "#263245"
+    readonly property color field: Qt.rgba(1, 1, 1, 0.11)
     /** @brief Fond d'un élément survolé. */
-    readonly property color hover: "#32415a"
+    readonly property color hover: Qt.rgba(1, 1, 1, 0.2)
     /** @brief Traits et contours. */
-    readonly property color line: "#2b3749"
+    readonly property color line: Qt.rgba(1, 1, 1, 0.14)
     /** @brief Texte principal. */
     readonly property color text: "#e8edf4"
     /** @brief Texte secondaire. */
-    readonly property color dim: "#98a6ba"
+    readonly property color dim: "#b4c0d0"
     /** @brief Couleur d'accent, celle du Soleil. */
     readonly property color accent: "#ffd166"
     /** @brief Texte posé sur la couleur d'accent. */

@@ -55,12 +55,13 @@ jobs:
           Copy-Item 'build-release\shaders' $stage -Recurse
           Copy-Item 'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'packaging\README.txt' $stage
 
-          $qtBase = Split-Path (Split-Path $env:QT_ROOT_DIR -Parent) -Parent
-          $qtLicenses = Join-Path $qtBase 'Licenses'
-          if (-not (Test-Path $qtLicenses)) { throw "Qt license texts not found: $qtLicenses" }
           $licenseDestination = Join-Path $stage 'licenses\Qt'
           New-Item -ItemType Directory -Force $licenseDestination | Out-Null
-          Copy-Item (Join-Path $qtLicenses '*') $licenseDestination -Recurse
+          $licenseFile = Join-Path $licenseDestination 'LGPL-3.0.txt'
+          Invoke-WebRequest -Uri 'https://www.gnu.org/licenses/lgpl-3.0.txt' -OutFile $licenseFile
+          if (-not (Test-Path $licenseFile) -or (Get-Item $licenseFile).Length -lt 10000) {
+            throw 'Qt LGPLv3 license text download failed'
+          }
 
           $archive = Join-Path $env:RUNNER_TEMP 'EstreolGlobe3D-Windows-x64.zip'
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive
