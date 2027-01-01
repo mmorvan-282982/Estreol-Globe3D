@@ -1,7 +1,7 @@
 # Documentation du code : lancer « doxygen » à la racine, puis ouvrir docs/doxygen/html/index.html
 PROJECT_NAME           = "Estreol Globe 3D"
 PROJECT_BRIEF          = "Globe 3D : relief et imagerie en temps réel"
-PROJECT_NUMBER         = 0.21.0
+PROJECT_NUMBER         = 2.0.0
 OUTPUT_DIRECTORY       = docs/doxygen
 OUTPUT_LANGUAGE        = French
 INPUT                  = README.md src tests

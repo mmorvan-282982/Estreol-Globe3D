@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(EstreolGlobe3D VERSION 0.21.0 LANGUAGES C CXX)
+project(EstreolGlobe3D VERSION 2.0.0 LANGUAGES C CXX)
 
 option(GF_ENABLE_CUDA "Calcul du relief sur GPU NVIDIA si CUDA est installé" ON)
 option(GF_ENABLE_GDAL "Lire d'autres formats et projections si GDAL est installé" ON)
