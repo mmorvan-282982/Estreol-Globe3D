@@ -5,6 +5,8 @@ import QtQuick
  *
  * QML ne peut rien dessiner sur la vue, qui est une fenêtre native. Ce morceau est donc lui-même une petite fenêtre sans cadre, qui suit la fenêtre principale ;
  * le système mélange les deux à l'écran. Il ne couvre que sa propre surface : à côté, les gestes vont à la vue.
+ *
+ * Il attend host.ready : montré avant que la fenêtre principale n'existe pour le système, il ne lui serait pas rattaché et passerait derrière elle.
  */
 Window {
     id: overlay
@@ -21,7 +23,9 @@ Window {
     color: "transparent"
     x: host.x + offsetX
     y: host.y + offsetY
-    visible: shown && host.visible && host.visibility !== Window.Minimized
+    transientParent: host
+    visible: shown && host.ready && host.visible && host.visibility !== Window.Minimized
+    onVisibleChanged: if (visible) Qt.callLater(raise)
     onClosing: close => {
         close.accepted = false;   // Alt+F4 ferme le programme, pas ce seul morceau
         host.close();

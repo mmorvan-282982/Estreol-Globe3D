@@ -11,17 +11,32 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QQmlError>
+#include <QStringList>
 #include <QUrl>
 #include <QVariant>
 #include <QWindow>
 
 #ifdef _WIN32
+#include <windows.h>
 // Portables à double carte : demande la GeForce plutôt que le GPU intégré. Le moteur la choisit aussi de lui-même.
 extern "C" {
 __declspec(dllexport) unsigned long NvOptimusEnablement = 1;
 __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
 #endif
+
+/**
+ * @brief Montre une erreur fatale, quand l'interface QML ne peut pas le faire elle-même.
+ *
+ * @param text texte à afficher
+ */
+static void showFatal(const QString& text) {
+    qCritical().noquote() << text;
+#ifdef _WIN32
+    MessageBoxW(nullptr, reinterpret_cast<const wchar_t*>(text.utf16()), L"Estreol Globe 3D", MB_OK | MB_ICONERROR);
+#endif
+}
 
 /**
  * @brief Lance l'application.
@@ -67,9 +82,14 @@ int main(int argc, char** argv) {
         QQmlApplicationEngine engine;
         backend.setRetranslator([&engine] { engine.retranslate(); });
         engine.setInitialProperties({{QStringLiteral("app"), QVariant::fromValue(static_cast<QObject*>(&backend))}});
+        QStringList problems;   // erreurs de chargement, avec fichier et ligne
+        QObject::connect(&engine, &QQmlEngine::warnings, &engine, [&problems](const QList<QQmlError>& errors) {
+            for (const QQmlError& e : errors) if (problems.size() < 12) problems << e.toString();
+        });
+        if (!QFile::exists(QStringLiteral(":/qt/qml/Estreol/Main.qml"))) problems << QStringLiteral("estreol.qrc: :/qt/qml/Estreol/Main.qml is missing from the executable");
         engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Estreol/Main.qml")));
         auto* window = engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QWindow*>(engine.rootObjects().first());
-        if (!window) qCritical() << "QML interface could not be loaded";
+        if (!window) showFatal(QStringLiteral("QML interface could not be loaded.\n\n") + problems.join(QLatin1Char('\n')));
         else {
             backend.attach(window);
             code = QGuiApplication::exec();

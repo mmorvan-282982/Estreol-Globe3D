@@ -73,4 +73,13 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME "$env:RUNNER_TEMP\EstreolGlobe3D-Windows-x64.zip" --title "Estreol Globe 3D $env:GITHUB_REF_NAME" --generate-notes
+        run: |
+          $releaseTag = $env:GITHUB_REF_NAME
+          $archive = Join-Path $env:RUNNER_TEMP 'EstreolGlobe3D-Windows-x64.zip'
+          $existingTag = gh release view $releaseTag --json tagName --jq .tagName 2>$null
+          if ($LASTEXITCODE -eq 0 -and $existingTag -eq $releaseTag) {
+            gh release upload $releaseTag $archive --clobber
+          } else {
+            gh release create $releaseTag $archive --title "Estreol Globe 3D $releaseTag" --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release upload failed' }

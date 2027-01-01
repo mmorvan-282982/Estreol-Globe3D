@@ -13,6 +13,8 @@ Window {
     property string panel: app.window.panel
     /** @brief Dernière place de la fenêtre quand elle n'est ni agrandie ni réduite. */
     property rect normal: Qt.rect(x, y, width, height)
+    /** @brief Vrai quand la fenêtre existe pour le système : les fenêtres qui en dépendent peuvent alors s'y rattacher. */
+    property bool ready: false
     /** @brief Question en cours : titre, texte et suites à donner. */
     property var asked: null
     /** @brief Panneaux, dans l'ordre de la barre. */
@@ -77,6 +79,7 @@ Window {
         }
         if (w.maximized) showMaximized();
         else show();
+        Qt.callLater(() => ready = true);
     }
 
     Item {
@@ -161,7 +164,7 @@ Window {
     AskWindow {
         title: root.app.messageTitle
         body: root.app.messageText
-        visible: root.app.messageText !== ""
+        visible: root.ready && root.app.messageText !== ""
         onAccepted: root.app.dismissMessage()
         onRejected: root.app.dismissMessage()
     }
