@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Planète procédurale : mode hors ligne et tests reproductibles.
+ * @brief Planète procédurale : tests reproductibles.
  */
 #pragma once
 #include "Geo.h"

@@ -95,7 +95,7 @@ void StreetPhotos::update(const gf::Camera& camera) {
 QNetworkReply* StreetPhotos::get(const QUrl& url) {
     QNetworkRequest request{url};
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("EstreolGlobe3D/0.17 (open source, Qt)"));
-    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, m_offline ? QNetworkRequest::AlwaysCache : QNetworkRequest::PreferCache);
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(20000);
     return m_net.get(request);

@@ -2,19 +2,48 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "CMake: Configure Debug",
+      "label": "CMake : configurer (optimisé)",
       "type": "cmake",
       "command": "configure",
-      "preset": "debug",
+      "preset": "windows-optimise",
       "problemMatcher": []
     },
     {
-      "label": "CMake: Build Debug",
+      "label": "CMake : compiler (optimisé)",
       "type": "cmake",
       "command": "build",
-      "preset": "debug",
-      "targets": ["EstreolGlobe3D"],
-      "dependsOn": ["CMake: Configure Debug"],
+      "preset": "windows-optimise",
+      "targets": [
+        "EstreolGlobe3D"
+      ],
+      "dependsOn": [
+        "CMake : configurer (optimisé)"
+      ],
+      "dependsOrder": "sequence",
+      "problemMatcher": "$msCompile",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "CMake : configurer (débogage)",
+      "type": "cmake",
+      "command": "configure",
+      "preset": "windows-debug",
+      "problemMatcher": []
+    },
+    {
+      "label": "CMake : compiler (débogage)",
+      "type": "cmake",
+      "command": "build",
+      "preset": "windows-debug",
+      "targets": [
+        "EstreolGlobe3D"
+      ],
+      "dependsOn": [
+        "CMake : configurer (débogage)"
+      ],
       "dependsOrder": "sequence",
       "problemMatcher": "$msCompile"
     }

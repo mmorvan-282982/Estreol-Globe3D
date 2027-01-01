@@ -43,13 +43,11 @@ public:
     /**
      * @brief Règle l'accès au réseau.
      *
-     * @details Mémorise les valeurs, appliquées aux requêtes suivantes. Hors ligne, seules les tuiles déjà présentes dans
-     * le cache disque sont disponibles.
+     * @details Mémorise la valeur, appliquée aux requêtes suivantes.
      *
      * @param timeout délai sans réponse avant abandon (ms)
-     * @param offline vrai pour n'utiliser que le cache disque
      */
-    void setNetwork(int timeout, bool offline) { m_timeout = timeout; m_offline = offline; }
+    void setNetwork(int timeout) { m_timeout = timeout; }
     /**
      * @brief Fixe la taille du cache disque.
      *
@@ -58,8 +56,6 @@ public:
      * @param bytes taille maximale (octets)
      */
     void setDiskCache(qint64 bytes);
-    /** @brief Vrai si aucun serveur n'est interrogé : seul le cache disque répond. */
-    bool isOffline() const { return m_offline; }
     /** @brief Occupation du cache disque (octets). */
     qint64 diskCacheUsed() const;
     /** @brief Dossier du cache disque. */
@@ -253,7 +249,6 @@ private:
     QThreadPool m_pool;   ///< Threads de décodage
     QList<LayerSource> m_sources;   ///< Sources actives
     int m_timeout = 10000;   ///< Délai sans réponse avant abandon (ms)
-    bool m_offline = false;   ///< Vrai pour n'utiliser que le cache disque
     gf::Camera m_camera;   ///< Vue utilisée pour limiter la recherche de détails OSM
     FetchQueue m_queue;   ///< Tuiles en cours, places par serveur et pannes
     QStringList m_hosts;   ///< Serveur de chaque source, vide si elle n'est pas en ligne

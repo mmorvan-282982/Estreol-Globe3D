@@ -47,7 +47,6 @@ bool WorldWindConfig::load(const QString& path, QString& error) {
         else if (name == QLatin1String("InitialAltitude") && within(100, 6e7)) c.altitude = v;
         else if (name == QLatin1String("VerticalExaggeration") && within(0.1, 100)) c.exaggeration = v;
         else if (name == QLatin1String("URLReadTimeout") && within(100, 600000)) c.readTimeout = int(v);
-        else if (name == QLatin1String("OfflineMode")) c.offline = text.toLower() == QLatin1String("true");
         else if (name == QLatin1String("UrlProxyHost")) c.proxyHost = text;
         else if (name == QLatin1String("UrlProxyPort") && within(1, 65535)) c.proxyPort = int(v);
         else if (name == QLatin1String("EarthElevationModelConfigFile")) c.elevationModel = text;

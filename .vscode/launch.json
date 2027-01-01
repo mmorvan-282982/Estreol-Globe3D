@@ -2,47 +2,25 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Estreol Globe 3D (CUDA)",
+      "name": "Estreol Globe 3D (optimisé)",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}\\out\\build\\debug\\EstreolGlobe3D.exe",
+      "program": "${workspaceFolder}/out/build/windows-optimise/EstreolGlobe3D.exe",
       "args": [],
       "stopAtEntry": false,
-      "cwd": "${workspaceFolder}\\out\\build\\debug",
-      "preLaunchTask": "CMake: Build Debug",
-      "environment": [
-        {
-          "name": "CUDA_PATH",
-          "value": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5"
-        },
-        {
-          "name": "PATH",
-          "value": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5\\bin;${env:PATH}"
-        }
-      ],
+      "cwd": "${workspaceFolder}/out/build/windows-optimise",
+      "preLaunchTask": "CMake : compiler (optimisé)",
       "console": "integratedTerminal"
     },
     {
-      "name": "Estreol Globe 3D (CUDA, offline)",
+      "name": "Estreol Globe 3D (débogage)",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}\\out\\build\\debug\\EstreolGlobe3D.exe",
-      "args": [
-        "--offline"
-      ],
+      "program": "${workspaceFolder}/out/build/windows-debug/EstreolGlobe3D.exe",
+      "args": [],
       "stopAtEntry": false,
-      "cwd": "${workspaceFolder}\\out\\build\\debug",
-      "preLaunchTask": "CMake: Build Debug",
-      "environment": [
-        {
-          "name": "CUDA_PATH",
-          "value": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5"
-        },
-        {
-          "name": "PATH",
-          "value": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5\\bin;${env:PATH}"
-        }
-      ],
+      "cwd": "${workspaceFolder}/out/build/windows-debug",
+      "preLaunchTask": "CMake : compiler (débogage)",
       "console": "integratedTerminal"
     }
   ]

@@ -28,7 +28,6 @@ build\EstreolGlobe3D.exe
 ```
 
 - GDAL 3 or later is optional. If found by CMake, it adds JPEG 2000, VRT, HGT and other projections. Its `proj.db` database must be available at runtime (set `PROJ_DATA`).
-- `--offline` uses only data already in the disk cache and makes no network requests.
 - `cmake --preset sans-cuda` builds without CUDA (in `build-cpu`).
 - `cmake --preset release -DGF_STREAMLINE_DIR=C:/sdk/streamline` enables DLSS; see “DLSS”.
 - `ctest --test-dir build` runs the tests. Rendering tests require a Vulkan 1.3-capable device but do not open a window.
@@ -291,7 +290,7 @@ The “Seas and oceans” layer (`"type": "water"`) is drawn at elevation 0 wher
 
 ### Saved configuration
 
-On exit, `EstreolGlobe3D.ini` is written next to the executable. It stores layer order, checkboxes and opacity, terrain, rendering, lighting and water settings, view, added local files, catalog, window and panels. It is read at startup and takes precedence over `worldwind.xml`. If that folder is read-only, the file goes to the user's configuration folder. Existing `GlobeFusion.ini` files are migrated automatically. `--reset` deletes it; `--offline` and `--catalog` ignore saved layer state. The file contains local paths; check it before sharing.
+On exit, `EstreolGlobe3D.ini` is written next to the executable. It stores layer order, checkboxes and opacity, terrain, rendering, lighting and water settings, view, added local files, catalog, window and panels. It is read at startup and takes precedence over `worldwind.xml`. If that folder is read-only, the file goes to the user's configuration folder. Existing `GlobeFusion.ini` files are migrated automatically. `--reset` deletes it; `--catalog` ignores saved layer state. The file contains local paths; check it before sharing.
 
 ### Settings read from `worldwind.xml`
 
@@ -302,7 +301,6 @@ On exit, `EstreolGlobe3D.ini` is written next to the executable. It stores layer
 | InitialLatitude, InitialLongitude, InitialAltitude | Initial view; without longitude, it is derived from the time zone |
 | VerticalExaggeration | Terrain exaggeration |
 | URLReadTimeout | Network timeout, at least 20 s |
-| OfflineMode | Disk cache only |
 | UrlProxyHost, UrlProxyPort | HTTP proxy |
 | LayerList | Informational: layers come from `worldwind.json` |
 | EarthElevationModelConfigFile | Informational: `EarthElevationModelAsBil16.xml` is obsolete and replaced |

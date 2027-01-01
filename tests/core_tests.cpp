@@ -220,9 +220,9 @@ int main() {
         CHECK(load("<?xml version=\"1.0\"?><WorldWindConfiguration version=\"1\"><LayerList href=\"a/b.xml\"/>"
                    "<Property name=\"gov.nasa.worldwind.avkey.InitialLatitude\"\n value=\"-12.5\"/>"
                    "<Property name=\"x.InitialAltitude\" value=\"2e6\"/><Property name=\"x.VerticalExaggeration\" value=\"abc\"/>"
-                   "<Property name=\"x.OfflineMode\" value=\"true\"/><!--<Property name=\"x.UrlProxyHost\" value=\"1.2.3.4\"/>-->"
+                   "<!--<Property name=\"x.UrlProxyHost\" value=\"1.2.3.4\"/>-->"
                    "</WorldWindConfiguration>", c));
-        CHECK(c.latitude == -12.5 && c.altitude == 2e6 && c.exaggeration == 1 && c.offline && !c.hasLongitude);
+        CHECK(c.latitude == -12.5 && c.altitude == 2e6 && c.exaggeration == 1 && !c.hasLongitude);
         CHECK(c.layerList == QStringLiteral("a/b.xml") && c.proxyHost.isEmpty());
         WorldWindConfig d;
         CHECK(!load("<WorldWindConfiguration><Property", d) && !load("<autre/>", d) && d.latitude == 38);

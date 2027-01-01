@@ -1,17 +1,8 @@
 {
   "cmake.useCMakePresets": "always",
   "cmake.configureOnOpen": true,
-  "cmake.configurePreset": "debug",
-  "cmake.buildPreset": "debug",
-  "cmake.buildBeforeRun": true,
-  "cmake.environment": {
-    "CMAKE_PREFIX_PATH": "C:\\Qt\\6.12.1\\msvc2022_64",
-    "CUDA_PATH": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5",
-    "PATH": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5\\bin;${env:PATH}"
-  },
+  "cmake.useVsDeveloperEnvironment": "always",
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
   "C_Cpp.default.cppStandard": "c++17",
-  "C_Cpp.default.includePath": [
-    "${workspaceFolder}/src",
-    "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5\\include"
-  ]
+  "files.encoding": "utf8"
 }

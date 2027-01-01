@@ -69,7 +69,6 @@
     <Property name="gov.nasa.worldwind.avkey.AirspaceGeometryCacheSize" value="32000000"/>
     <Property name="gov.nasa.worldwind.avkey.VBOUsage" value="true"/>
     <Property name="gov.nasa.worldwind.avkey.VBOThreshold" value="30"/>
-    <Property name="gov.nasa.worldwind.avkey.OfflineMode" value="false"/>
     <Property name="gov.nasa.worldwind.avkey.RectangularTessellatorMaxLevel" value="30"/>
     <Property name="gov.nasa.worldwind.StereoFocusAngle" value="1.6"/>
     <!-- Here's one way to specify proxy settings -->

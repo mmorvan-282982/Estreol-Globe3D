@@ -241,8 +241,6 @@ QString TileFetcher::tileUrl(const QString& pattern, const gf::TileId& id) {
 /**
  * @brief Envoie une requête, avec le cache disque en priorité.
  *
- * @details Hors ligne, seul le cache répond.
- *
  * @param url adresse complète
  * @param fresh vrai pour préférer le réseau au cache
  * @return la réponse à venir
@@ -251,7 +249,7 @@ QNetworkReply* TileFetcher::get(const QString& url, bool fresh) {
     QNetworkRequest request{QUrl(url)};
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("EstreolGlobe3D/0.17 (open source, Qt)"));
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute,
-                         m_offline ? QNetworkRequest::AlwaysCache : fresh ? QNetworkRequest::PreferNetwork : QNetworkRequest::PreferCache);
+                         fresh ? QNetworkRequest::PreferNetwork : QNetworkRequest::PreferCache);
     request.setTransferTimeout(m_timeout);
     return m_net.get(request);
 }
@@ -670,7 +668,7 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
     const bool raw = source.heightFormat == gf::HeightFormat::Raw32;
     QString landmarkQuery;
     const int zoom = key.id.z;
-    if (source.landmarkSearch && !m_offline && m_camera.range <= 12000.0 &&
+    if (source.landmarkSearch && m_camera.range <= 12000.0 &&
         key.id.x == int(gf::lonToTile(m_camera.lon, zoom)) && key.id.y == int(gf::latToTile(m_camera.lat, zoom))) {
         const double west = gf::tileLon(key.id.x, zoom) / gf::kDeg;
         const double east = gf::tileLon(key.id.x + 1, zoom) / gf::kDeg;
@@ -911,7 +909,7 @@ void TileFetcher::deliver(gf::TilePayload&& payload, int generation) {
  * lancement : la tuile ne reviendrait jamais.
  */
 void TileFetcher::forget(const gf::TileKey& key) {
-    if (m_offline || key.source < 0 || key.source >= m_sources.size()) return;
+    if (key.source < 0 || key.source >= m_sources.size()) return;
     const LayerSource& s = m_sources.at(key.source);
     if (!s.url.isEmpty()) m_disk->remove(QUrl(tileUrl(s.url, key.id.ancestor(qMin(key.id.z, s.desc.maxLevel)))));
 }

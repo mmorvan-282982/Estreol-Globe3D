@@ -15,7 +15,6 @@ struct WorldWindConfig {
     double altitude = 19.07e6;   ///< Altitude de départ de la caméra (m)
     double exaggeration = 1;   ///< Exagération du relief
     int readTimeout = 10000;   ///< Délai d'attente du réseau (ms)
-    bool offline = false;   ///< N'utilise que le cache disque
     QString proxyHost;   ///< Serveur mandataire, vide s'il n'y en a pas
     int proxyPort = 0;   ///< Port du serveur mandataire
     QString layerList;   ///< Lien vers la liste de couches

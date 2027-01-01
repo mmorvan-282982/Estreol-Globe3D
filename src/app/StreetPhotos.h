@@ -48,11 +48,6 @@ public:
      */
     void setEnabled(bool on) { m_enabled = on; }
     /**
-     * @brief Limite le client à son cache.
-     * @param offline vrai pour ne rien demander au réseau
-     */
-    void setOffline(bool offline) { m_offline = offline; }
-    /**
      * @brief Oublie tout, au changement de catalogue.
      */
     void clear();
@@ -166,6 +161,6 @@ private:
     QList<Tile> m_tiles;   ///< Tuiles récentes, la dernière arrivée à la fin
     QSet<gf::TileId> m_asked;   ///< Carrés déjà cherchés
     QStringList m_credits;
-    bool m_enabled = true, m_offline = false, m_busy = false;
+    bool m_enabled = true, m_busy = false;
     int m_generation = 0;   ///< Rend caduques les réponses d'un ancien catalogue
 };

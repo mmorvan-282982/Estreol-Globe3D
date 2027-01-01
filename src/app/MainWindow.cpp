@@ -415,8 +415,6 @@ void MainWindow::updateDownloads() {
         : tr("Téléchargement terminé, %1 Mo reçus").arg(megabytes, 0, 'f', 1);
     const QString advice = m_globe->photoAdvice();
     if (!advice.isEmpty()) text = tr("Photo : %1").arg(advice) + QStringLiteral("  |  ") + text;
-    const bool offline = m_globe->fetcher().isOffline();
-    if (offline) text = tr("MODE HORS LIGNE (--offline) : aucun téléchargement  |  ") + text;
     QStringList causes;
     const QList<LayerSource>& sources = m_globe->sources();
     for (int i = 0; i < int(sources.size()); ++i) {
@@ -427,8 +425,7 @@ void MainWindow::updateDownloads() {
         tr("%1 actif(s), %2 en attente").arg(p.active).arg(p.waiting),
         tr("%1 Mo reçus depuis le lancement").arg(megabytes, 0, 'f', 1),
         tr("%1 source(s) injoignable(s)").arg(p.down)};
-    if (offline) details.prepend(tr("Le programme a été lancé hors ligne (option --offline, ou OfflineMode dans worldwind.xml). Relance-le sans cette option pour télécharger."));
-    else if (p.received == 0 && causes.size() >= 3) details.prepend(tr("Aucune donnée reçue depuis le lancement : vérifie la connexion, le pare-feu et le serveur mandataire de ce programme."));
+    if (p.received == 0 && causes.size() >= 3) details.prepend(tr("Aucune donnée reçue depuis le lancement : vérifie la connexion, le pare-feu et le serveur mandataire de ce programme."));
     if (causes.isEmpty()) details << (p.down == 0 ? tr("Aucune erreur de téléchargement signalée.") : tr("Détail des erreurs indisponible pour le moment."));
     else {
         details << tr("Sources en erreur :");

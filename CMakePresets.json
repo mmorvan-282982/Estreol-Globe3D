@@ -1,13 +1,104 @@
 {
   "version": 6,
   "configurePresets": [
-    { "name": "release", "displayName": "Release (Ninja)", "generator": "Ninja", "binaryDir": "${sourceDir}/build",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } },
-    { "name": "sans-cuda", "displayName": "Release sans CUDA", "inherits": "release", "binaryDir": "${sourceDir}/build-cpu",
-      "cacheVariables": { "GF_ENABLE_CUDA": "OFF" } }
+    {
+      "name": "release",
+      "displayName": "Release (Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "sans-cuda",
+      "displayName": "Release sans CUDA",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build-cpu",
+      "cacheVariables": {
+        "GF_ENABLE_CUDA": "OFF"
+      }
+    },
+    {
+      "name": "windows-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "toolset": {
+        "value": "host=x64",
+        "strategy": "external"
+      },
+      "environment": {
+        "QT_ROOT": "C:/Qt/6.12.1/msvc2022_64",
+        "CUDA_PATH": "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.5",
+        "PATH": "$env{CUDA_PATH}/bin;$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_PREFIX_PATH": "$env{QT_ROOT}",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "GF_STREAMLINE_DIR": "$penv{GF_STREAMLINE_DIR}"
+      }
+    },
+    {
+      "name": "windows-debug",
+      "displayName": "Windows : débogage",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "windows-optimise",
+      "displayName": "Windows : optimisé, avec symboles",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    }
   ],
   "buildPresets": [
-    { "name": "release", "configurePreset": "release" },
-    { "name": "sans-cuda", "configurePreset": "sans-cuda" }
+    {
+      "name": "release",
+      "configurePreset": "release"
+    },
+    {
+      "name": "sans-cuda",
+      "configurePreset": "sans-cuda"
+    },
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug"
+    },
+    {
+      "name": "windows-optimise",
+      "configurePreset": "windows-optimise"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-optimise",
+      "configurePreset": "windows-optimise",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
   ]
 }

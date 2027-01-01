@@ -25,7 +25,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
  * d'évènements. Vulkan démarre à la première apparition de la vue 3D.
  *
  * @param argc nombre d'arguments
- * @param argv arguments : @c --offline, @c --catalog, @c --worldwind ou @c --reset
+ * @param argv arguments : @c --catalog, @c --worldwind ou @c --reset
  * @return le code de sortie
  */
 int main(int argc, char** argv) {
@@ -39,11 +39,10 @@ int main(int argc, char** argv) {
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.addVersionOption();
-    const QCommandLineOption offline(QStringLiteral("offline"), QStringLiteral("N'utilise que les données déjà présentes dans le cache disque."));
     const QCommandLineOption catalog(QStringLiteral("catalog"), QStringLiteral("Catalogue de couches JSON."), QStringLiteral("fichier"));
     const QCommandLineOption settings(QStringLiteral("worldwind"), QStringLiteral("Réglages au format worldwind.xml."), QStringLiteral("fichier"));
     const QCommandLineOption reset(QStringLiteral("reset"), QStringLiteral("Oublie la configuration enregistrée."));
-    parser.addOptions({offline, catalog, settings, reset});
+    parser.addOptions({catalog, settings, reset});
     parser.process(app);
 
     const QString data = QCoreApplication::applicationDirPath() + QStringLiteral("/data/");
@@ -54,7 +53,6 @@ int main(int argc, char** argv) {
         qWarning().noquote() << error << "; réglages par défaut";
     QFile places(data + QStringLiteral("monuments.json"));   // avant toute tuile : place des monuments et des ponts ajourés
     if (places.open(QIODevice::ReadOnly)) gf::placeModels(places.readAll());
-    if (parser.isSet(offline)) config.offline = true;
     if (parser.isSet(reset)) QFile::remove(configPath());
     MainWindow window(path, config, parser.isSet(catalog));
     window.show();

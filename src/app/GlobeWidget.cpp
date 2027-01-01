@@ -290,7 +290,7 @@ void GlobeWidget::watchSource(int layer, bool available) {
  *
  * @details Place la caméra à la verticale du point de départ, à l'altitude indiquée. Si le fichier ne fixe pas la
  * longitude, elle est déduite du fuseau horaire, à raison de 15° par heure : le globe s'ouvre du côté de l'utilisateur.
- * Règle ensuite l'exagération, le délai du réseau, le mode hors ligne et le serveur mandataire.
+ * Règle ensuite l'exagération, le délai du réseau et le serveur mandataire.
  *
  * @param config réglages lus
  */
@@ -298,8 +298,7 @@ void GlobeWidget::applyConfig(const gf::WorldWindConfig& config) {
     const double zone = double(QDateTime::currentDateTime().offsetFromUtc()) / 3600.0 * 15.0;
     flyTo(qBound(-89.0, config.latitude, 89.0), config.hasLongitude ? config.longitude : qBound(-180.0, zone, 180.0), config.altitude);
     m_renderer.settings.exaggeration = float(config.exaggeration);
-    m_fetcher->setNetwork(qMax(45000, config.readTimeout), config.offline);   // les serveurs d'images sont parfois lents
-    m_street->setOffline(config.offline);
+    m_fetcher->setNetwork(qMax(45000, config.readTimeout));   // les serveurs d'images sont parfois lents
     if (!config.proxyHost.isEmpty() && config.proxyPort > 0)
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, config.proxyHost, quint16(config.proxyPort)));
 }
@@ -614,7 +613,6 @@ QString GlobeWidget::photoAdvice() const {
     const double shown = s.baseLayer >= 0 ? s.baseResolution : 1e9;
     const double pixel = 2 * m_camera.range * qTan(m_camera.fovY * 0.5) / qMax(1, height());   // taille d'un pixel de l'écran au sol (m)
     if (shown <= 2.5 * pixel) return {};
-    if (m_fetcher->isOffline()) return tr("absente du cache, et le mode hors ligne interdit de la télécharger");
     const int kDeep = qBound(0, s.deepestLevel, 19);   // de loin, seules les photos mondiales comptent
     const gf::TileId here{kDeep, int(gf::lonToTile(m_camera.lon, kDeep)), int(gf::latToTile(m_camera.lat, kDeep))};
     int finest = -1;

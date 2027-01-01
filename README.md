@@ -29,7 +29,8 @@ build\EstreolGlobe3D.exe
 
 - GDAL 3 ou plus récent est facultatif : s'il est trouvé par CMake, il ajoute JPEG 2000, VRT, HGT et
   toutes les projections. Il lui faut sa base `proj.db` à l'exécution (variable `PROJ_DATA`).
-- `--offline` n'utilise que les données déjà présentes dans le cache disque, sans rien demander au réseau.
+- VS Code : ouvrir le dossier, puis F5. `windows-optimise` et `windows-debug` compilent dans `out/build/`. Les chemins de Qt et de CUDA sont à un seul
+  endroit, `windows-base` dans `CMakePresets.json`.
 - `cmake --preset sans-cuda` construit sans CUDA (dossier `build-cpu`).
 - `cmake --preset release -DGF_STREAMLINE_DIR=C:/sdk/streamline` ajoute DLSS, voir « DLSS ».
 - `ctest --test-dir build` lance les tests ; ceux du rendu demandent une carte Vulkan 1.3, mais pas de fenêtre.
@@ -445,7 +446,7 @@ Le panneau *Paramètres*, en bas de la colonne de gauche, règle deux caches. Le
 réglages du rendu, de la lumière et de l'eau, vue, fichiers locaux ajoutés, catalogue, fenêtre et panneaux. Il est relu au
 démarrage et l'emporte sur `worldwind.xml`. Si ce dossier est protégé en écriture, le fichier va dans le dossier de
 configuration de l'utilisateur. Les anciennes configurations `GlobeFusion.ini` sont reprises automatiquement. `--reset` l'efface ;
-`--offline` et `--catalog` ignorent l'état enregistré des couches.
+`--catalog` ignore l'état enregistré des couches.
 Le fichier contient des chemins locaux : à vérifier avant de le partager.
 
 ### Réglages lus dans `worldwind.xml`
@@ -457,7 +458,6 @@ Le fichier contient des chemins locaux : à vérifier avant de le partager.
 | InitialLatitude, InitialLongitude, InitialAltitude | vue de départ ; sans longitude, elle vient du fuseau horaire |
 | VerticalExaggeration | exagération du relief |
 | URLReadTimeout | délai d'attente du réseau, 20 s au moins |
-| OfflineMode | cache disque seul |
 | UrlProxyHost, UrlProxyPort | serveur mandataire HTTP |
 | LayerList | informatif : les couches viennent de `worldwind.json` |
 | EarthElevationModelConfigFile | informatif : `EarthElevationModelAsBil16.xml` est obsolète, son remplaçant est utilisé |
