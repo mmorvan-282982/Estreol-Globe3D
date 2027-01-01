@@ -3,6 +3,7 @@
  * @brief Implémentation du moteur de rendu Vulkan.
  */
 #include "GlobeRenderer.h"
+#include "data/HeightReply.h"
 #include "data/OpenModels.h"
 #include <QFile>
 #include <QProcess>
@@ -994,20 +995,52 @@ void GlobeRenderer::request(int source, const TileId& id) {
  * @return l'altitude (m), sans exagération ; 0 si elle est inconnue
  */
 double GlobeRenderer::groundHeight(double lat, double lon) const {
+    double height = 0;
+    sampleGroundHeight(lat, lon, height);
+    return height;
+}
+
+bool GlobeRenderer::sampleGroundHeight(double lat, double lon, double& height) const {
     constexpr int z = LocalLayer::kMaxLevel;
     const double tx = lonToTile(lon, z), ty = latToTile(lat, z);
     const int n = 1 << z;
     const TileId id{z, qBound(0, int(tx), n - 1), qBound(0, int(ty), n - 1)};
     TileId f;
     const Texture* t = bestHeights(id, f);
-    if (!t) return 0;
+    if (!t || t->heights.isEmpty() || t->width < 1 || t->heightPx < 1) return false;
     const double scale = qPow(2.0, f.z - z);
     const double u = qBound(0.0, (tx * scale - f.x) * t->width - 0.5, t->width - 1.0);
     const double v = qBound(0.0, (ty * scale - f.y) * t->heightPx - 0.5, t->heightPx - 1.0);
     const int x0 = int(u), y0 = int(v), x1 = qMin(x0 + 1, t->width - 1), y1 = qMin(y0 + 1, t->heightPx - 1);
-    auto h = [&](int x, int y) { return double(t->heights[qsizetype(y) * qsizetype(t->width) + qsizetype(x)]); };
+    auto h = [&](int x, int y) { return t->heights[qsizetype(y) * qsizetype(t->width) + qsizetype(x)]; };
+    const float h00 = h(x0, y0), h10 = h(x1, y0), h01 = h(x0, y1), h11 = h(x1, y1);
+    if (h00 == kNoHeight || h10 == kNoHeight || h01 == kNoHeight || h11 == kNoHeight) return false;
     const double a = u - x0, b = v - y0;
-    return (h(x0, y0) * (1 - a) + h(x1, y0) * a) * (1 - b) + (h(x0, y1) * (1 - a) + h(x1, y1) * a) * b;
+    height = (h00 * (1 - a) + h10 * a) * (1 - b) + (h01 * (1 - a) + h11 * a) * b;
+    return qIsFinite(height);
+}
+
+bool GlobeRenderer::elevationRangeInView(const Camera& camera, double aspect, double& minimum, double& maximum) const {
+    if (aspect <= 0) return false;
+    const CameraFrame frame = camera.frame(aspect);
+    bool foundAny = false;
+    constexpr int kColumns = 65, kRows = 37;
+    for (int y = 0; y < kRows; ++y) {
+        const double ny = 1.0 - 2.0 * y / (kRows - 1);
+        for (int x = 0; x < kColumns; ++x) {
+            const double nx = 2.0 * x / (kColumns - 1) - 1.0;
+            const Vec3d ray = normalize(frame.forward + frame.right * (nx * frame.tanHalfFov * frame.aspect) + frame.up * (ny * frame.tanHalfFov));
+            double distance = 0;
+            if (!intersectEllipsoid(frame.position, ray, distance)) continue;
+            const Geodetic point = toGeodetic(frame.position + ray * distance);
+            double height = 0;
+            if (!sampleGroundHeight(point.lat, point.lon, height)) continue;
+            if (!foundAny) minimum = maximum = height;
+            else { minimum = qMin(minimum, height); maximum = qMax(maximum, height); }
+            foundAny = true;
+        }
+    }
+    return foundAny;
 }
 
 /**
@@ -2117,7 +2150,7 @@ void GlobeRenderer::gatherTrees(int viewportH) {
     m_batches = QList<Batch>(m_forest.size(), Batch{0, 0});
 
     // Sous le vent seul, rien de ce qui suit ne change : le choix de l'image précédente resservira tel quel.
-    QList<double> key = {double(viewportH), double(settings.exaggeration), double(settings.treeDensity), double(settings.fieldRange), m_treeLoad, double(m_reliefEpoch), double(m_cascadeCount), double(m_plots.size())};
+    QList<double> key = {double(viewportH), double(settings.exaggeration), double(settings.treeDensity), double(settings.fieldRange), double(settings.clusteredVegetation), m_treeLoad, double(m_reliefEpoch), double(m_cascadeCount), double(m_plots.size())};
     for (const Vec3d& a : {m_view.position, m_view.forward, m_view.right, m_cascades[0].box.center, m_cascades[0].box.z}) { key.append(a.x); key.append(a.y); key.append(a.z); }
     for (double a : {m_view.tanX, m_view.tanY, m_cascades[0].box.radius, m_cascades[1].box.radius}) key.append(a);
     for (const Plot& p : std::as_const(m_plots)) key.append(double(p.key.id.x) * 1048576.0 + p.key.id.y + p.key.source * 1e14 + p.x * 0.001 + p.y * 0.00001);
@@ -2174,7 +2207,14 @@ void GlobeRenderer::chooseTrees(int viewportH) {
     m_nearestSpecies = -1;
     if (m_plots.isEmpty()) return;
     chooseTufts(viewportH);
+    const auto clusterFarVegetation = [&] {
+        if (!settings.clusteredVegetation) return;
+        const double pixelsPerMeter = viewportH / (2 * m_view.tanY);
+        for (qsizetype i = TreeModels::kDetails - 1; i < m_forest.size(); i += TreeModels::kDetails)
+            clusterVegetationInstances(m_forest[i], m_view.position, pixelsPerMeter);
+    };
     if (settings.treeDensity <= 0) {
+        clusterFarVegetation();
         if (m_unsettled) m_forestKey.clear();
         return;
     }
@@ -2279,6 +2319,7 @@ void GlobeRenderer::chooseTrees(int viewportH) {
     m_tallestTree = tallest;
     if (shown > kMost) m_treeLoad = qMax(0.1, m_treeLoad * qMax(0.7, double(kMost) * 0.97 / shown));
     else if (m_treeLoad < 1 && shown < kMost * 3 / 4) m_treeLoad = qMin(1.0, m_treeLoad * 1.03);
+    clusterFarVegetation();
     if (m_unsettled) m_forestKey.clear();   // il reste des arbres à poser : recommencer à l'image suivante
 }
 
@@ -2804,6 +2845,9 @@ void GlobeRenderer::render(int width, int height, const Camera& cam, const Vec3d
     F.reliefShading = settings.reliefShading;
     F.skyOcclusion = settings.skyOcclusion;
     F.hypsometry = settings.hypsometry;
+    F.elevationMin = settings.elevationMin;
+    F.elevationMax = settings.elevationMax;
+    F.elevationPalette = settings.elevationPalette;
     F.slopeOverlay = settings.slopeOverlay;
     F.contours = settings.contours;
     F.contourInterval = settings.contourInterval;

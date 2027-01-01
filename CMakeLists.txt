@@ -31,7 +31,7 @@ add_library(gf_engine STATIC
   src/data/Mvt.cpp src/data/VectorTile.cpp src/data/OpenModels.cpp src/data/HeritageModels.cpp src/data/Rivers.cpp src/data/Greenery.cpp src/data/Fields.cpp src/data/Vegetation.cpp
   src/data/LidarRoof.cpp src/data/StreetPhoto.cpp
   src/compute/relief_cpu.c src/compute/ReliefProcessor.cpp
-  src/render/Vk.cpp src/render/Upscaler.cpp src/render/TreeModels.cpp src/render/FacadeModels.cpp src/render/GlobeRenderer.cpp)
+  src/render/Vk.cpp src/render/Upscaler.cpp src/render/TreeModels.cpp src/render/VegetationLod.cpp src/render/FacadeModels.cpp src/render/GlobeRenderer.cpp)
 target_include_directories(gf_engine PUBLIC src)
 target_link_libraries(gf_engine PUBLIC Qt6::Core Vulkan::Headers)
 target_compile_definitions(gf_engine PUBLIC VK_NO_PROTOTYPES GF_VERSION=\"${PROJECT_VERSION}\")
@@ -137,6 +137,8 @@ if(GF_BUILD_APP)
     src/app/Controls.h src/app/VideoRecorder.h src/app/VideoRecorder.cpp
     src/app/ColumnLayout.h src/app/OverlayPanel.h src/app/OverlayPanel.cpp src/app/DataPanel.h src/app/DataPanel.cpp
     src/app/ToolPanel.h src/app/ToolPanel.cpp
+    src/app/TerrainPanels.h src/app/TerrainPanels.cpp
+    src/app/LogPanel.h src/app/LogPanel.cpp
     src/app/MainWindow.h src/app/MainWindow.cpp)
   file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/shaders")
   file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/shaders/version.txt" CONTENT "${PROJECT_VERSION}\n")

@@ -102,8 +102,8 @@ Le rendu neuronal peut modifier ou inventer de la lumière et des détails. Il n
 
 ## Panneau des données
 
-Même aspect que le panneau d'outils, juste au-dessus de lui à gauche de la vue. Replier l'un des deux donne sa place à
-l'autre ; un contenu trop haut défile.
+Les panneaux sont empilés à gauche de la vue. Un seul peut être ouvert à la fois : en ouvrir un replie les autres ; cliquer sur celui qui est
+ouvert les replie tous. Un contenu trop haut défile.
 
 - **Meilleure résolution automatique** (cochée par défaut) : à chaque endroit, la photo du sol la plus fine parmi les couches cochées passe
   devant, quel que soit l'ordre de la liste. Les autres ne sont téléchargées que si elle a des zones vides, manque ici ou n'est pas encore
@@ -115,8 +115,11 @@ l'autre ; un contenu trop haut défile.
 - **⚠ serveur injoignable** : affiché après quatre échecs de suite.
 
 Les reliefs ont leur propre liste à cocher, un seul à la fois ; si son serveur ne répond pas, un autre le remplace. Les étoiles et l'atmosphère
-n'ont qu'une case à cocher. Les réglages du panneau ne sont pas encore
-conservés d'un lancement à l'autre ; ceux du catalogue servent au départ.
+n'ont qu'une case à cocher. Les choix de rendu et de couches sont conservés dans la configuration ; le catalogue sert de valeur de départ.
+
+Les panneaux *Relief*, *Élévation* et *Analyse du relief* remplacent l'ancien panneau de réglages à droite et se trouvent dans la colonne de gauche.
+La palette d'altitude (relief classique, Viridis, niveaux de gris ou Inferno) s'applique avec l'intensité des teintes ; minimum et maximum règlent
+son contraste. *Caler sur la vue actuelle* estime la plage à partir des reliefs déjà chargés sous l'image.
 
 ### Bâtiments 3D, végétation et relief fin
 
@@ -288,6 +291,10 @@ arbres isolés, en ville ou au bord d'un chemin, apparaissent à leur place. Ail
 **Mouvement.** Les troncs plient sous des rafales qui traversent la forêt, les branches se balancent, les feuilles frémissent. La force se règle dans le
 panneau d'outils, section *Végétation* ; la direction est celle de la section *Eau*. À 0, l'image n'est plus recalculée en continu.
 
+**LOD en grappes (facultatif).** La section séparée *LOD végétal avancé* regroupe les arbres et cultures les plus éloignés par cellules stables de 24 m,
+seulement lorsqu'ils occupent au plus 16 pixels. Cela réduit le nombre d'instances sans toucher aux formes proches. Cette implémentation Vulkan est
+originale et facultative ; elle n'intègre ni Falcor ni le SDK propriétaire RTX Mega Geometry. Le rendu actuel reste le réglage par défaut.
+
 La barre d'état nomme l'essence de l'arbre visé.
 
 **À savoir**
@@ -366,9 +373,9 @@ restent disponibles mais décochées : leur arrêt a été annoncé en 2019 et l
 
 ### Téléchargements
 
-Le bas de la fenêtre montre les tuiles en cours et en attente, le débit, l'avancement et les sources injoignables ; leur
-cause apparaît dans l'infobulle et dans la liste des couches. Six requêtes au plus par serveur : un serveur en panne ne
-bloque pas les autres. L'accès HTTPS demande le module « tls » de Qt, copié par windeployqt.
+Le journal translucide, replié par défaut en bas de la vue, montre le résumé et l'avancement. Le déplier affiche le détail
+des téléchargements et les causes des erreurs ; son opacité se règle dans le panneau. Six requêtes au plus par serveur :
+un serveur en panne ne bloque pas les autres. L'accès HTTPS demande le module « tls » de Qt, copié par windeployqt.
 
 ### Google Earth
 

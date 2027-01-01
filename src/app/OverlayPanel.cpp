@@ -37,9 +37,9 @@ OverlayPanel::OverlayPanel(GlobeWidget* globe, OverlayPanel* above, const QStrin
     setStyleSheet(QStringLiteral(
         "QWidget { color: #eef2f7; background: transparent; }"
         "QLabel#titre { font-weight: 600; font-size: 13px; }"
-        "QPushButton, QLineEdit, QComboBox, QDateTimeEdit { background: rgba(255,255,255,28); border: 1px solid rgba(255,255,255,50); border-radius: 4px; padding: 4px 6px; }"
+        "QPushButton, QLineEdit, QComboBox, QDateTimeEdit, QDoubleSpinBox { background: rgba(255,255,255,28); border: 1px solid rgba(255,255,255,50); border-radius: 4px; padding: 4px 6px; }"
         "QPushButton:hover { background: rgba(255,255,255,48); }"
-        "QPushButton:disabled, QLineEdit:disabled, QComboBox:disabled { color: rgba(238,242,247,110); }"
+        "QPushButton:disabled, QLineEdit:disabled, QComboBox:disabled, QDoubleSpinBox:disabled { color: rgba(238,242,247,110); }"
         "QPushButton#rec:checked { background: rgba(200,40,40,200); }"
         "QComboBox QAbstractItemView { background: #202733; }"
         "QListWidget { background: rgba(255,255,255,14); border: 1px solid rgba(255,255,255,40); border-radius: 4px; }"
@@ -107,6 +107,16 @@ void OverlayPanel::setSections(const QList<QWidget*>& sections) {
  * @param on vrai pour le déplier
  */
 void OverlayPanel::setExpanded(bool on) {
+    if (on) {
+        OverlayPanel* top = this;
+        while (top->m_above) top = top->m_above;
+        for (OverlayPanel* panel = top; panel; panel = panel->m_below) {
+            if (panel == this || !panel->m_expanded) continue;
+            panel->m_expanded = false;
+            panel->m_scroll->setVisible(false);
+            panel->m_fold->setText(QStringLiteral("▸  %1").arg(panel->m_title));
+        }
+    }
     m_expanded = on;
     m_scroll->setVisible(on);
     m_fold->setText(QStringLiteral("%1  %2").arg(on ? QStringLiteral("▾") : QStringLiteral("▸"), m_title));

@@ -8,6 +8,7 @@
 #include "VectorTileWriter.h"
 #include "data/HeightReply.h"
 #include "data/Raster.h"
+#include "render/VegetationLod.h"
 #include <QCoreApplication>
 #include <cstring>
 #include <utility>
@@ -401,6 +402,28 @@ static void shapes() {
     }
 }
 
+/** @brief Vérifie que le LOD fusionne les instances éloignées, mais préserve les proches. */
+static void clusteredLod() {
+    QList<VegetationInstance> instances;
+    for (const Vec3d& p : {Vec3d{100, 0, 0}, Vec3d{100, 5, 1}, Vec3d{100, 9, 2}, Vec3d{100, 30, 0}, Vec3d{100, 32, 1}}) {
+        VegetationInstance v = {};
+        v.pos[0] = float(p.x); v.pos[1] = float(p.y); v.pos[2] = float(p.z);
+        v.height = 10; v.width = 3; v.tint[0] = 100; v.tint[1] = 150; v.tint[2] = 200;
+        instances.append(v);
+    }
+    const Vec3d camera{6371000, 0, 0};
+    CHECK(clusterVegetationInstances(instances, camera, 1.0) == 3 && instances.size() == 2);
+    CHECK(qAbs(instances[0].pos[1] - 14.0 / 3.0) < 0.01 && instances[0].width > 3 && qAbs(instances[0].height - 10) < 0.01);
+    QList<VegetationInstance> close;
+    for (const Vec3d& p : {Vec3d{100, 0, 0}, Vec3d{100, 5, 1}, Vec3d{100, 9, 2}}) {
+        VegetationInstance v = {};
+        v.pos[0] = float(p.x); v.pos[1] = float(p.y); v.pos[2] = float(p.z);
+        v.height = 10; v.width = 3;
+        close.append(v);
+    }
+    CHECK(clusterVegetationInstances(close, camera, 300.0) == 0 && close.size() == 3);
+}
+
 /**
  * @brief Dessine un bois sans fenêtre et vérifie sa présence, son absence et son mouvement.
  *
@@ -417,6 +440,7 @@ int main(int argc, char** argv) {
     crops();
     replies();
     shapes();
+    clusteredLod();
     if (args.size() < 2) return 2;
     vk::Context vk;
     GlobeRenderer r;

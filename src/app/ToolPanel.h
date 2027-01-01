@@ -133,6 +133,12 @@ private:
      */
     QWidget* buildVegetation();
     /**
+     * @brief Construit la section de LOD en grappes pour les arbres et cultures.
+     *
+     * @return la section créée
+     */
+    QWidget* buildVegetationLod();
+    /**
      * @brief Construit la section « Moteur graphique ».
      *
      * @return la section créée

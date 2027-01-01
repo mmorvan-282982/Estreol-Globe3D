@@ -29,12 +29,31 @@ BIND(0, 1) uniform sampler2D uTransmittance;       // lumière du Soleil restant
 #include "screen.glsl"
 
 // Teinte selon l'altitude : bleus sous la mer, puis vert, jaune, brun, gris et blanc.
+vec3 viridis(float t) {
+    if (t < 0.25) return mix(vec3(0.267, 0.005, 0.329), vec3(0.230, 0.322, 0.546), t * 4.0);
+    if (t < 0.50) return mix(vec3(0.230, 0.322, 0.546), vec3(0.128, 0.567, 0.551), (t - 0.25) * 4.0);
+    if (t < 0.75) return mix(vec3(0.128, 0.567, 0.551), vec3(0.369, 0.789, 0.383), (t - 0.50) * 4.0);
+    return mix(vec3(0.369, 0.789, 0.383), vec3(0.993, 0.906, 0.144), (t - 0.75) * 4.0);
+}
+
+vec3 inferno(float t) {
+    if (t < 0.25) return mix(vec3(0.001, 0.000, 0.014), vec3(0.258, 0.039, 0.406), t * 4.0);
+    if (t < 0.50) return mix(vec3(0.258, 0.039, 0.406), vec3(0.578, 0.148, 0.404), (t - 0.25) * 4.0);
+    if (t < 0.75) return mix(vec3(0.578, 0.148, 0.404), vec3(0.865, 0.317, 0.226), (t - 0.50) * 4.0);
+    return mix(vec3(0.865, 0.317, 0.226), vec3(0.988, 0.998, 0.645), (t - 0.75) * 4.0);
+}
+
 vec3 hypsometric(float h) {
-    if (h < 0.0) return mix(vec3(0.30, 0.55, 0.75), vec3(0.01, 0.04, 0.16), clamp(-h / 6000.0, 0.0, 1.0));
-    vec3 c = mix(vec3(0.10, 0.32, 0.10), vec3(0.62, 0.58, 0.24), smoothstep(0.0, 700.0, h));
-    c = mix(c, vec3(0.42, 0.20, 0.08), smoothstep(700.0, 2200.0, h));
-    c = mix(c, vec3(0.45, 0.42, 0.40), smoothstep(2200.0, 3600.0, h));
-    return mix(c, vec3(0.95), smoothstep(3600.0, 5200.0, h));
+    float t = clamp((h - uElevationMin) / max(uElevationMax - uElevationMin, 1.0), 0.0, 1.0);
+    if (uElevationPalette == 1) return viridis(t);
+    if (uElevationPalette == 2) return vec3(t);
+    if (uElevationPalette == 3) return inferno(t);
+    float h0 = mix(-6000.0, 5200.0, t);
+    if (h0 < 0.0) return mix(vec3(0.30, 0.55, 0.75), vec3(0.01, 0.04, 0.16), clamp(-h0 / 6000.0, 0.0, 1.0));
+    vec3 c = mix(vec3(0.10, 0.32, 0.10), vec3(0.62, 0.58, 0.24), smoothstep(0.0, 700.0, h0));
+    c = mix(c, vec3(0.42, 0.20, 0.08), smoothstep(700.0, 2200.0, h0));
+    c = mix(c, vec3(0.45, 0.42, 0.40), smoothstep(2200.0, 3600.0, h0));
+    return mix(c, vec3(0.95), smoothstep(3600.0, 5200.0, h0));
 }
 
 // Couleur selon la pente en degrés, par classes : 25, 30, 35 et 45°.

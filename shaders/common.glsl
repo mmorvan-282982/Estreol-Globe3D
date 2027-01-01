@@ -36,6 +36,8 @@ BLOCK(0, 0, std140) uniform Frame {
     // Analyses, de 0 à 1 : teintes d'altitude, carte des pentes, courbes de niveau ; puis écart entre deux courbes (m).
     float uReliefShading, uSkyOcclusion, uHypsometry, uSlopeOverlay;
     float uContours, uContourInterval;
+    float uElevationMin, uElevationMax;
+    int uElevationPalette;
     float uWaterOpacity, uWaveHeight;   // opacité de la mer, hauteur des vagues (m)
     float uFoam, uClarity;              // quantité d'écume, limpidité (m)
     float uWaveBlend;                   // part de la seconde taille de houle

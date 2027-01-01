@@ -7,13 +7,13 @@
 #include <QMainWindow>
 
 class DataPanel;
+class LogPanel;
 class PlaceSearch;
 class ToolPanel;
 class QCloseEvent;
 class QLabel;
 class QLineEdit;
 struct Place;
-class QProgressBar;
 
 /** @brief Fenêtre principale : menus, panneaux, réglages et attributions. */
 class MainWindow : public QMainWindow {
@@ -77,13 +77,6 @@ private:
     void updateDownloads();
     /** @brief Affiche les mentions des sources visibles. */
     void updateCredits();
-    /**
-     * @brief Construit les réglages du relief et de la fusion.
-     *
-     * @return le panneau créé
-     */
-    QWidget* buildSettingsPanel();
-
     GlobeWidget* m_globe = nullptr;   ///< Vue 3D
     DataPanel* m_data = nullptr;   ///< Panneau des données
     ToolPanel* m_tools = nullptr;   ///< Panneau d'outils
@@ -93,8 +86,7 @@ private:
     PlaceSearch* m_search = nullptr;   ///< Recherche de lieux
     QLineEdit* m_place = nullptr;   ///< Champ de recherche
     bool m_searched = false;   ///< Vrai après une recherche : la mention d'OpenStreetMap est alors affichée
-    QProgressBar* m_progress = nullptr;   ///< Avancement des téléchargements
-    QLabel* m_downloads = nullptr;   ///< Détail des téléchargements
+    LogPanel* m_logPanel = nullptr;   ///< Résumé dépliant des téléchargements
     qint64 m_lastReceived = 0;   ///< Volume reçu à la dernière mise à jour (octets)
     double m_rate = 0;   ///< Débit lissé (octets par seconde)
     QLabel* m_attribution = nullptr;   ///< Attributions des données

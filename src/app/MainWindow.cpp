@@ -3,15 +3,15 @@
  * @brief Implémentation de la fenêtre principale.
  */
 #include "MainWindow.h"
-#include "Controls.h"
 #include "AppConfig.h"
 #include "Coordinates.h"
 #include "DataPanel.h"
+#include "LogPanel.h"
 #include "PlaceSearch.h"
+#include "TerrainPanels.h"
 #include "ToolPanel.h"
 #include <QAction>
 #include <QApplication>
-#include <QCheckBox>
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -19,16 +19,12 @@
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFormLayout>
-#include <QGroupBox>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
-#include <QProgressBar>
-#include <QScrollArea>
 #include <QSettings>
 #include <QSslSocket>
 #include <QStatusBar>
@@ -36,13 +32,12 @@
 #include <QFile>
 #include <QToolBar>
 #include <QUrl>
-#include <QVBoxLayout>
 #include <functional>
 
 /**
  * @brief Construit la fenêtre et charge un catalogue.
  *
- * @details Crée la vue au centre, le volet des réglages à droite et les attributions en bas. Ajoute ensuite les
+ * @details Crée la vue, les panneaux latéraux et les attributions en bas. Ajoute ensuite les
  * menus, relie les signaux de la vue à la barre d'état et aux messages d'erreur, pose le panneau d'outils sur la
  * vue, puis charge le catalogue.
  *
@@ -58,19 +53,6 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     setCentralWidget(m_globe);
     m_globe->applyConfig(config);   // avant les panneaux, qui lisent les réglages
     restoreSettings();   // la dernière session l'emporte sur worldwind.xml
-
-    auto* panel = new QWidget;
-    auto* column = new QVBoxLayout(panel);
-    column->addWidget(buildSettingsPanel());
-    column->addStretch(1);
-    auto* scroll = new QScrollArea;
-    scroll->setWidget(panel);
-    scroll->setWidgetResizable(true);
-    auto* dock = new QDockWidget(tr("Réglages"), this);
-    dock->setWidget(scroll);
-    dock->setObjectName(QStringLiteral("reglages"));   // noms utilisés pour retrouver la disposition
-    dock->setMinimumWidth(300);
-    addDockWidget(Qt::RightDockWidgetArea, dock);
 
     // Les licences des données imposent d'afficher les attributions.
     m_attribution = new QLabel;
@@ -109,6 +91,10 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     connect(m_globe, &GlobeWidget::creditsChanged, this, &MainWindow::updateCredits);
     m_data = new DataPanel(m_globe);
     auto* tools = new ToolPanel(m_globe, m_data);
+    auto* reliefPanel = new ReliefPanel(m_globe, tools);
+    auto* elevationPanel = new ElevationPanel(m_globe, reliefPanel);
+    new TerrainAnalysisPanel(m_globe, elevationPanel);
+    elevationPanel->setExpanded(true);
     QAction* fold = view->addAction(tr("Panneau d'outils"), this, [tools] { tools->setExpanded(!tools->isExpanded()); });
     fold->setShortcut(QKeySequence(Qt::Key_P));
     fold->setShortcutContext(Qt::ApplicationShortcut);
@@ -121,7 +107,7 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     data->setShortcut(QKeySequence(Qt::Key_D));
     data->setShortcutContext(Qt::ApplicationShortcut);
     m_tools = tools;
-    tools->setExpanded(false);   // laisse toute la hauteur aux couches ; touche P pour l'ouvrir
+    tools->setExpanded(false);   // garde le panneau d'outils compact au démarrage ; touche P pour l'ouvrir
     buildSearch();
     buildDownloads();
     openCatalog(catalogPath);
@@ -152,6 +138,12 @@ void MainWindow::restoreSettings() {
             if (read(QStringLiteral("rendu/") + QLatin1String(key), v, double(lo), double(hi))) value = float(v);
         },
         [&](const char* key, bool& value) { value = file.value(QStringLiteral("rendu/") + QLatin1String(key), value).toBool(); });
+    if (m_globe->settings().elevationMin >= m_globe->settings().elevationMax) {
+        m_globe->settings().elevationMin = -6000.f;
+        m_globe->settings().elevationMax = 5200.f;
+    }
+    double palette = double(m_globe->settings().elevationPalette);
+    if (read(QStringLiteral("rendu/palette_altitude"), palette, 0, 3)) m_globe->settings().elevationPalette = int(palette);
     double mode = double(int(m_globe->settings().upscale));
     if (read(QStringLiteral("rendu/taille"), mode, 0, 5)) m_globe->settings().upscale = gf::Upscale(int(mode));
     m_globe->setStreetPhotos(m_globe->settings().facadePhotos);
@@ -237,6 +229,7 @@ void MainWindow::saveConfig() {
     eachSetting(m_globe->settings(),
         [&](const char* key, float& value, float, float) { file.setValue(QStringLiteral("rendu/") + QLatin1String(key), double(value)); },
         [&](const char* key, bool& value) { file.setValue(QStringLiteral("rendu/") + QLatin1String(key), value); });
+    file.setValue(QStringLiteral("rendu/palette_altitude"), m_globe->settings().elevationPalette);
     file.setValue(QStringLiteral("rendu/taille"), int(m_globe->settings().upscale));
     const LightSettings& light = m_globe->light();
     file.setValue(QStringLiteral("lumiere/azimut"), light.azimuth);
@@ -379,18 +372,13 @@ void MainWindow::showPlaces(const QList<Place>& places) {
 }
 
 /**
- * @brief Ajoute l'avancement des téléchargements au bas de la fenêtre.
+ * @brief Ajoute le journal dépliant des téléchargements au bas de la vue.
  *
- * @details Place une barre et un texte à droite de la barre d'état, où les messages passagers ne les recouvrent pas. Ils
- * sont relus deux fois par seconde : le chargement des tuiles n'a pas à prévenir l'interface à chaque réponse.
+ * @details Le résumé reste visible dans le panneau replié ; les détails s'ouvrent à la demande. Les compteurs sont relus
+ * deux fois par seconde : le chargement des tuiles n'a pas à prévenir l'interface à chaque réponse.
  */
 void MainWindow::buildDownloads() {
-    m_downloads = new QLabel;
-    m_progress = new QProgressBar;
-    m_progress->setRange(0, 100);
-    m_progress->setFixedWidth(160);
-    statusBar()->addPermanentWidget(m_downloads);
-    statusBar()->addPermanentWidget(m_progress);
+    m_logPanel = new LogPanel(m_globe);
     auto* tick = new QTimer(this);
     connect(tick, &QTimer::timeout, this, &MainWindow::updateDownloads);
     tick->start(500);
@@ -400,9 +388,8 @@ void MainWindow::buildDownloads() {
 /**
  * @brief Met à jour l'avancement des téléchargements.
  *
- * @details Le débit est lissé sur quelques secondes pour rester lisible. Quand tout est chargé, le texte donne le volume
- * reçu depuis le lancement ; le cache disque n'est pas compté. Les pannes sont détaillées dans l'infobulle et dans la
- * liste des couches.
+ * @details Le débit est lissé sur quelques secondes pour rester lisible. Quand tout est chargé, le résumé donne le volume
+ * reçu depuis le lancement ; le cache disque n'est pas compté. Le journal déplié énumère les erreurs des sources.
  */
 void MainWindow::updateDownloads() {
     const TileFetcher::Progress p = m_globe->downloads();
@@ -410,18 +397,24 @@ void MainWindow::updateDownloads() {
     m_lastReceived = p.received;
     const double megabytes = double(p.received) / 1048576.0;
     QString text = p.active + p.waiting > 0
-        ? tr("Téléchargement : %1 en cours, %2 en attente, %3 Mo/s").arg(p.active).arg(p.waiting).arg(m_rate / 1048576.0, 0, 'f', 1)
-        : tr("Données chargées, %1 Mo reçus").arg(megabytes, 0, 'f', 1);
+        ? tr("Téléchargement : %1 actif(s), %2 en attente, %3 Mo/s").arg(p.active).arg(p.waiting).arg(m_rate / 1048576.0, 0, 'f', 1)
+        : tr("Téléchargement terminé, %1 Mo reçus").arg(megabytes, 0, 'f', 1);
     QStringList causes;
     const QList<LayerSource>& sources = m_globe->sources();
     for (int i = 0; i < int(sources.size()); ++i) {
         const QString cause = m_globe->lastError(i);
         if (!cause.isEmpty()) causes << sources.at(i).desc.name + QStringLiteral(" : ") + cause;
     }
-    if (p.down > 0) text += tr("  ⚠ %1 source(s) injoignable(s)").arg(p.down);
-    m_downloads->setText(text);
-    m_downloads->setToolTip(causes.join(QStringLiteral("\n")));
-    m_progress->setValue(p.percent);
+    QStringList details = {
+        tr("%1 actif(s), %2 en attente").arg(p.active).arg(p.waiting),
+        tr("%1 Mo reçus depuis le lancement").arg(megabytes, 0, 'f', 1),
+        tr("%1 source(s) injoignable(s)").arg(p.down)};
+    if (causes.isEmpty()) details << (p.down == 0 ? tr("Aucune erreur de téléchargement signalée.") : tr("Détail des erreurs indisponible pour le moment."));
+    else {
+        details << tr("Sources en erreur :");
+        details.append(causes);
+    }
+    m_logPanel->setDownloadStatus(text, p.percent, details.join(QStringLiteral("\n")));
 }
 
 /**
@@ -508,48 +501,4 @@ void MainWindow::updateCredits() {
     credits << m_globe->streetCredits();
     if (m_searched) credits << tr("Recherche de lieux : Nominatim, © les contributeurs d'OpenStreetMap");
     m_attribution->setText(credits.join(QStringLiteral("  |  ")));
-}
-
-/**
- * @brief Construit les réglages du relief et de la fusion.
- *
- * @details Relie chaque contrôle à un champ des réglages du moteur grâce à deux petites fonctions locales, l'une
- * pour les curseurs, l'autre pour les cases. Chaque changement est écrit directement dans la structure et demande
- * un affichage.
- *
- * @return le panneau créé
- */
-QWidget* MainWindow::buildSettingsPanel() {
-    auto* box = new QWidget;
-    auto* column = new QVBoxLayout(box);
-    column->setContentsMargins(0, 0, 0, 0);
-    gf::RenderSettings& s = m_globe->settings();
-    auto bind = [this](float& target) { return [this, &target](float v) { target = v; m_globe->update(); }; };
-    auto check = [this](const QString& text, bool& target) {
-        auto* c = new QCheckBox(text);
-        c->setChecked(target);
-        connect(c, &QCheckBox::toggled, this, [this, &target](bool on) { target = on; m_globe->update(); });
-        return c;
-    };
-
-    auto* relief = new QGroupBox(tr("Relief"));
-    auto* f1 = new QFormLayout(relief);
-    f1->addRow(tr("Exagération (1 à 5)"), realSlider(1, 5, double(s.exaggeration), bind(s.exaggeration)));
-    auto* cuda = new QCheckBox(tr("Calcul CUDA"));
-    cuda->setEnabled(m_globe->relief().hasCuda());
-    cuda->setChecked(m_globe->relief().hasCuda());
-    connect(cuda, &QCheckBox::toggled, this, [this](bool on) { m_globe->relief().setUseCuda(on); });
-    f1->addRow(cuda);
-    column->addWidget(relief);
-
-    auto* fusion = new QGroupBox(tr("Fusion relief / imagerie"));
-    auto* f2 = new QFormLayout(fusion);
-    f2->addRow(tr("Teintes d'altitude"), realSlider(0, 1, double(s.hypsometry), bind(s.hypsometry)));
-    f2->addRow(tr("Carte des pentes"), realSlider(0, 1, double(s.slopeOverlay), bind(s.slopeOverlay)));
-    f2->addRow(tr("Courbes de niveau"), realSlider(0, 1, double(s.contours), bind(s.contours)));
-    f2->addRow(check(tr("Fil de fer"), s.wireframe));
-    f2->addRow(tr("Équidistance (10 à 500 m)"), realSlider(10, 500, double(s.contourInterval), bind(s.contourInterval)));
-    column->addWidget(fusion);
-
-    return box;
 }

@@ -615,3 +615,7 @@ void GlobeWidget::setStreetPhotos(bool on) {
     m_street->setEnabled(on);
     update();
 }
+
+bool GlobeWidget::elevationRangeInView(double& minimum, double& maximum) const {
+    return m_renderer.elevationRangeInView(m_camera, double(width()) / qMax(1, height()), minimum, maximum);
+}

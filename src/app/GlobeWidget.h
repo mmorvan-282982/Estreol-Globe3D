@@ -66,6 +66,14 @@ public:
      * @param on vrai pour l'autoriser
      */
     void setStreetPhotos(bool on);
+    /**
+     * @brief Cherche les altitudes déjà chargées dans la vue affichée.
+     *
+     * @param[out] minimum altitude minimale (m)
+     * @param[out] maximum altitude maximale (m)
+     * @return vrai si des données de relief couvrent des points de la vue
+     */
+    bool elevationRangeInView(double& minimum, double& maximum) const;
 
     /**
      * @brief Remplace les sources de données.

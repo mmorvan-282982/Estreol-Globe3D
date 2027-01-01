@@ -12,6 +12,7 @@
 #include "../data/Rivers.h"
 #include "FacadeModels.h"
 #include "TreeModels.h"
+#include "VegetationLod.h"
 #include "Vk.h"
 #include <QThreadPool>
 #include <QHash>
@@ -110,6 +111,8 @@ struct RenderSettings {
     float reliefShading = 1.0f;      ///< Accentuation des pentes dans l'éclairage
     float skyOcclusion = 1.0f;       ///< Poids du facteur de vue du ciel
     float hypsometry = 0.0f;         ///< Teinte par altitude
+    float elevationMin = -6000.f, elevationMax = 5200.f; ///< Bornes de contraste de la carte d'altitude (m)
+    int elevationPalette = 0;        ///< 0 = relief, 1 = viridis, 2 = niveaux de gris, 3 = inferno
     float slopeOverlay = 0.0f;       ///< Carte des pentes
     float contours = 0.0f;           ///< Courbes de niveau
     float contourInterval = 100.0f;  ///< M
@@ -145,6 +148,7 @@ struct RenderSettings {
     float windStrength = 0.35f;  ///< Force du vent dans les arbres, de 0 (immobiles) à 1 (tempête)
     float treeDensity = 1.f;     ///< Part des arbres dessinés, de 0 à 1
     float fieldRange = 320.f;    ///< Distance jusqu'à laquelle herbe et cultures sont dessinées (m), 0 pour aucune
+    bool clusteredVegetation = false;   ///< Regroupement spatial des arbres et cultures au loin
     Upscale upscale = Upscale::Auto;   ///< Taille de rendu et cumul des images
     bool neural = false;         ///< Rendu neuronal de DLSS 5, s'il est disponible
     bool sharpen = true;         ///< Accentuation de l'image
@@ -310,6 +314,16 @@ public:
      * @return l'altitude (m), sans exagération ; 0 si elle est inconnue
      */
     double groundHeight(double lat, double lon) const;
+    /**
+     * @brief Cherche les altitudes disponibles sous la vue courante.
+     *
+     * @param camera caméra affichée
+     * @param aspect largeur divisée par la hauteur de la vue
+     * @param[out] minimum altitude minimale trouvée (m)
+     * @param[out] maximum altitude maximale trouvée (m)
+     * @return vrai si des altitudes sont disponibles dans la vue
+     */
+    bool elevationRangeInView(const Camera& camera, double aspect, double& minimum, double& maximum) const;
 
     /** @brief Réglages, modifiables à tout moment. */
     RenderSettings settings;
@@ -466,6 +480,7 @@ private:
      * @return la texture, ou nullptr si rien n'est chargé
      */
     const Texture* bestHeights(const TileId& id, TileId& found) const;
+    bool sampleGroundHeight(double lat, double lon, double& height) const;
     /**
      * @brief Ajoute une tuile à la liste des manquantes, sauf si elle est présente ou en échec récent.
      *
@@ -483,7 +498,9 @@ private:
         float sunDir[3], exaggeration, shadowOffset[3], shadowStrength, shadowBias[4];
         float camKm[3], nearKm, right[3], exposure, up[3], nearPlane, forward[3], sharpness, camDelta[3], mipBias;
         float tan[2], jitter[2];
-        float reliefShading, skyOcclusion, hypsometry, slopeOverlay, contours, contourInterval, waterOpacity, waveHeight;
+        float reliefShading, skyOcclusion, hypsometry, slopeOverlay, contours, contourInterval, elevationMin, elevationMax;
+        qint32 elevationPalette;
+        float waterOpacity, waveHeight;
         float foam, clarity, waveBlend, shadowSoftness, waveScale[2], time, windAngle, foamThreshold, foamKeep;
         qint32 columns, shadowCount, atmosphere, stars, contactShadows, roofPhoto, facades, temporal, history, wallTextures;
         float indirect, haze, mirror, glow, wetness, ground, nightLights, spare;
@@ -500,8 +517,8 @@ private:
     struct BuildingDraw { float offset[3], photoScale, up[4], east[4], north[4], photoBase[4]; };
     /** @brief Données d'une forme d'arbre, celles de tree_draw.glsl. */
     struct TreeDraw { float shift[3], time, up[3], wind, east[3], gust0, north[3], gust1, windDir[3], unused, bark[4]; };
-    /** @brief Arbre à dessiner, relatif à la caméra, 28 octets. */
-    struct TreeInstance { float pos[3], height, width, turn; quint8 tint[4]; float slope[2]; };
+    /** @brief Instance végétale à dessiner, relative à la caméra, 36 octets. */
+    using TreeInstance = VegetationInstance;
 
     // --- Commandes et transferts ----------------------------------------------------------
     static constexpr int kInFlight = 2;   ///< Images préparées d'avance par le processeur

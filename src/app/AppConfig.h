@@ -56,6 +56,8 @@ void eachSetting(gf::RenderSettings& s, Number&& number, Flag&& flag) {
     number("pentes", s.reliefShading, 0.f, 4.f);
     number("creux", s.skyOcclusion, 0.f, 1.f);
     number("teintes_altitude", s.hypsometry, 0.f, 1.f);
+    number("altitude_min", s.elevationMin, -12000.f, 10000.f);
+    number("altitude_max", s.elevationMax, -12000.f, 10000.f);
     number("carte_pentes", s.slopeOverlay, 0.f, 1.f);
     number("courbes", s.contours, 0.f, 1.f);
     number("equidistance", s.contourInterval, 1.f, 5000.f);
@@ -88,6 +90,7 @@ void eachSetting(gf::RenderSettings& s, Number&& number, Flag&& flag) {
     flag("photo_facades", s.facadePhotos);
     flag("facades_relief", s.wallTextures);
     flag("monuments_lointains", s.farMonuments);
+    flag("vegetation_clusters", s.clusteredVegetation);
     flag("meilleure_couche", s.bestLayer);
     flag("dlss5_neuronal", s.neural);
     flag("nettete", s.sharpen);

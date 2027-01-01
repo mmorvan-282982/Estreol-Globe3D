@@ -142,7 +142,7 @@ void LightDial::paintEvent(QPaintEvent*) {
  * @param above panneau situé juste au-dessus, ou nullptr
  */
 ToolPanel::ToolPanel(GlobeWidget* globe, OverlayPanel* above) : OverlayPanel(globe, above, tr("Outils"), QStringLiteral("panneau/opacite")) {
-    setSections({buildLight(), buildShading(), buildQuality(), buildWater(), buildVegetation(), buildCapture(), buildBackend()});
+    setSections({buildLight(), buildShading(), buildQuality(), buildWater(), buildVegetation(), buildVegetationLod(), buildCapture(), buildBackend()});
     connect(globe, &GlobeWidget::lightMoved, this, &ToolPanel::showLight);
     connect(&globe->recorder(), &VideoRecorder::finished, this, [this](const QString& path, const QString& error) {
         updateCapture();
@@ -391,6 +391,26 @@ QWidget* ToolPanel::buildVegetation() {
     auto* fields = realSlider(0, 600, double(s.fieldRange), bind(s.fieldRange));
     fields->setToolTip(tr("Distance jusqu'à laquelle l'herbe et les cultures sont dessinées en volume (m). À 0, seule la photo reste."));
     f->addRow(tr("Herbe et champs"), fields);
+    return box;
+}
+
+/**
+ * @brief Construit la section distincte de LOD végétal facultatif.
+ *
+ * @return la section créée
+ */
+QWidget* ToolPanel::buildVegetationLod() {
+    auto* box = new QWidget;
+    auto* f = new QFormLayout(box);
+    f->setContentsMargins(0, 0, 0, 0);
+    gf::RenderSettings& s = m_globe->settings();
+    f->addRow(title(tr("LOD végétal avancé")));
+    auto* cluster = new QCheckBox(tr("Regrouper les arbres et cultures lointains"));
+    cluster->setChecked(s.clusteredVegetation);
+    cluster->setToolTip(tr("Regroupe les formes végétales les plus simples dans des cellules spatiales de 24 m lorsqu'elles occupent au plus 16 pixels. "
+                           "Réduit les instances au loin ; le rendu actuel reste inchangé par défaut."));
+    connect(cluster, &QCheckBox::toggled, this, [this](bool on) { m_globe->settings().clusteredVegetation = on; m_globe->update(); });
+    f->addRow(cluster);
     return box;
 }
 

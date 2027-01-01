@@ -13,7 +13,7 @@ class QScrollArea;
 /**
  * @brief Panneau latéral semi-transparent, repliable et défilant.
  *
- * Les panneaux forment une colonne à gauche de la vue. Replier l'un d'eux rend sa place aux autres. Les classes dérivées
+ * Les panneaux forment une colonne à gauche de la vue ; un seul peut être déplié à la fois. Les classes dérivées
  * fournissent le contenu ; la base gère l'aspect, la position et l'opacité.
  */
 class OverlayPanel : public QWidget {
@@ -30,6 +30,8 @@ public:
     OverlayPanel(GlobeWidget* globe, OverlayPanel* above, const QString& title, const QString& key);
     /**
      * @brief Déplie ou replie le panneau.
+     *
+     * @details En le dépliant, replie les autres panneaux de la colonne.
      *
      * @param on vrai pour le déplier
      */
