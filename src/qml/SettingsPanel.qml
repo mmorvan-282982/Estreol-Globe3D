@@ -50,7 +50,14 @@ Column {
             index: panel.app.languages.findIndex(l => l.code === panel.app.language)
             onChosen: index => panel.app.chooseLanguage(panel.app.languages[index].code)
         }
+        Toggle {
+            text: qsTr("Panneaux posés sur le globe (F8)")
+            hint: qsTr("Translucides et posés sur la vue, ou opaques et rangés à côté")
+            checked: panel.app.floating
+            onToggled: panel.app.floating = checked
+        }
         ValueSlider {
+            enabled: panel.app.floating
             label: qsTr("Opacité de l'interface")
             shown: Math.round(value * 100) + " %"
             from: 0.4

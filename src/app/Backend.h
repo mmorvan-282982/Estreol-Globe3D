@@ -53,6 +53,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList languages READ languageList CONSTANT)   ///< Langues proposées : @c code et @c name
     Q_PROPERTY(QString language READ language NOTIFY languageChanged)   ///< Code de la langue affichée
     Q_PROPERTY(double glass READ glass WRITE setGlass NOTIFY glassChanged)   ///< Opacité du fond de l'interface, de 0,4 à 1
+    Q_PROPERTY(bool floating READ floating WRITE setFloating NOTIFY floatingChanged)   ///< Panneaux translucides posés sur la vue, ou rangés à côté
     Q_PROPERTY(QStringList rasterFilters READ rasterFilters NOTIFY languageChanged)   ///< Filtres du choix de fichiers locaux
     Q_PROPERTY(QUrl catalogFolder READ catalogFolder CONSTANT)   ///< Dossier des catalogues
     Q_PROPERTY(QVariantMap window READ window CONSTANT)   ///< Fenêtre enregistrée : @c x, @c y, @c width, @c height, @c maximized, @c panel
@@ -112,6 +113,8 @@ public:
     QString language() const;   ///< @return le code de la langue
     double glass() const { return m_glass; }   ///< @return l'opacité du fond de l'interface
     void setGlass(double opacity);   ///< @param opacity opacité, enregistrée à la fermeture
+    bool floating() const { return m_floating; }   ///< @return vrai si les panneaux sont posés sur la vue
+    void setFloating(bool on);   ///< @param on vrai pour les poser sur la vue ; enregistré aussitôt
     QStringList rasterFilters() const;   ///< @return les filtres
     QUrl catalogFolder() const;   ///< @return le dossier des catalogues
     QVariantMap window() const;   ///< @return l'état de la fenêtre
@@ -212,6 +215,7 @@ signals:
     void placesChanged();   ///< @brief La recherche a avancé.
     void messageChanged();   ///< @brief Le message à montrer a changé.
     void crsNeededChanged();   ///< @brief Un code EPSG est attendu, ou ne l'est plus.
+    void floatingChanged();   ///< @brief Les panneaux ont changé de place.
     void glassChanged();   ///< @brief L'opacité de l'interface a changé.
     void languageChanged();   ///< @brief La langue a changé.
 
@@ -286,6 +290,7 @@ private:
     QString m_downloadText, m_downloadDetails;   ///< Téléchargements
     int m_downloadPercent = 100;   ///< Avancement
     double m_glass = 0.78;   ///< Opacité du fond de l'interface
+    bool m_floating = true;   ///< Panneaux posés sur la vue
     bool m_cuda = false;   ///< Relief calculé par CUDA
     qint64 m_lastReceived = 0;   ///< Volume reçu à la dernière mise à jour (octets)
     double m_rate = 0;   ///< Débit lissé (octets par seconde)

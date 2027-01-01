@@ -12,6 +12,8 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
 #include <QStringList>
 #include <QUrl>
 #include <QVariant>
@@ -54,6 +56,9 @@ int main(int argc, char** argv) {
     QCoreApplication::setApplicationName(QStringLiteral("Estreol Globe 3D"));
     QCoreApplication::setApplicationVersion(QStringLiteral(GF_VERSION));
     QGuiApplication app(argc, argv);
+    // L'interface est dessinée par le processeur : le système sait alors mélanger ses fenêtres translucides à la vue Vulkan, ce que Direct3D ne garantit pas.
+    // Elle est simple et ne change que par petites zones ; la carte graphique reste à la vue 3D.
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
 
     // Avant tout texte. L'oubli de la configuration vient en premier, car elle contient aussi la langue.
     if (QCoreApplication::arguments().contains(QStringLiteral("--reset"))) QFile::remove(configPath());

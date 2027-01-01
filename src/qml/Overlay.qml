@@ -25,7 +25,11 @@ Window {
     y: host.y + offsetY
     transientParent: host
     visible: shown && host.ready && host.visible && host.visibility !== Window.Minimized
-    onVisibleChanged: if (visible) Qt.callLater(raise)
+    onVisibleChanged: {
+        if (!visible) return;
+        Qt.callLater(raise);
+        console.info("panel window", x, y, width, height);   // utile si un morceau reste invisible
+    }
     onClosing: close => {
         close.accepted = false;   // Alt+F4 ferme le programme, pas ce seul morceau
         host.close();

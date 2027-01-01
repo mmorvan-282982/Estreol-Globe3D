@@ -1542,6 +1542,14 @@ Espacio: vista vertical</translation>
         <translation>Idioma</translation>
     </message>
     <message>
+        <source>Panneaux posés sur le globe (F8)</source>
+        <translation>Paneles sobre el globo (F8)</translation>
+    </message>
+    <message>
+        <source>Translucides et posés sur la vue, ou opaques et rangés à côté</source>
+        <translation>Translúcidos y sobre la vista, u opacos y al lado</translation>
+    </message>
+    <message>
         <source>Opacité de l'interface</source>
         <translation>Opacidad de la interfaz</translation>
     </message>

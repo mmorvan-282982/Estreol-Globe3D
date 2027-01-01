@@ -145,6 +145,7 @@ void Backend::restoreSettings() {
     if (read(QStringLiteral("rendu/palette_altitude"), palette, 0, 3)) m_globe->settings().elevationPalette = int(palette);
     double mode = double(int(m_globe->settings().upscale));
     if (read(QStringLiteral("rendu/taille"), mode, 0, 5)) m_globe->settings().upscale = gf::Upscale(int(mode));
+    m_floating = file.value(QStringLiteral("interface/flottante"), true).toBool();
     read(QStringLiteral("interface/opacite"), m_glass, 0.4, 1);
     double images = double(m_globe->settings().imageCache), disk = double(m_globe->diskCache());
     if (read(QStringLiteral("cache/images_mo"), images, 512, 8192)) m_globe->settings().imageCache = int(images);
@@ -536,6 +537,12 @@ QString Backend::credits() const {
     out << m_globe->streetCredits();
     if (m_searched) out << tr("Recherche de lieux : Nominatim, © les contributeurs d'OpenStreetMap");
     return out.join(QStringLiteral("  |  "));
+}
+
+void Backend::setFloating(bool on) {
+    m_floating = on;
+    QSettings(configPath(), QSettings::IniFormat).setValue(QStringLiteral("interface/flottante"), on);
+    emit floatingChanged();
 }
 
 void Backend::setGlass(double opacity) {

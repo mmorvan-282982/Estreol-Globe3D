@@ -1542,6 +1542,14 @@ Space: top-down view</translation>
         <translation>Language</translation>
     </message>
     <message>
+        <source>Panneaux posés sur le globe (F8)</source>
+        <translation>Panels over the globe (F8)</translation>
+    </message>
+    <message>
+        <source>Translucides et posés sur la vue, ou opaques et rangés à côté</source>
+        <translation>Translucent and over the view, or opaque and beside it</translation>
+    </message>
+    <message>
         <source>Opacité de l'interface</source>
         <translation>Interface opacity</translation>
     </message>

@@ -3,7 +3,8 @@ import QtQuick
 /**
  * @brief Fenêtre principale : barre du haut, panneaux à gauche, vue 3D et journal.
  *
- * La vue 3D est une fenêtre native que Backend étend sur toute la zone @c view. L'interface est posée dessus, dans des morceaux translucides : voir Overlay.
+ * La vue 3D est une fenêtre native que Backend étend sur la zone @c view. L'interface est posée dessus, dans des fenêtres
+ * translucides (voir Overlay), ou rangée autour : F8 passe de l'une à l'autre.
  */
 Window {
     id: root
@@ -82,66 +83,66 @@ Window {
         Qt.callLater(() => ready = true);
     }
 
+    // Places des morceaux de l'interface quand ils sont rangés autour de la vue. Chacun passe de là à sa fenêtre translucide selon app.floating.
+    Item { id: dockTop; width: parent.width; height: header.implicitHeight }
+    Item { id: dockBottom; width: parent.width; height: log.implicitHeight; anchors.bottom: parent.bottom }
+    Item { id: dockSide; width: rail.implicitWidth; anchors.top: dockTop.bottom; anchors.bottom: dockBottom.top }
+    Item { id: dockPanel; width: root.opened ? frame.implicitWidth : 0; anchors.left: dockSide.right; anchors.top: dockTop.bottom; anchors.bottom: dockBottom.top }
     Item {
         id: view
-        anchors.fill: parent
+        x: root.app.floating ? 0 : dockPanel.x + dockPanel.width
+        y: root.app.floating ? 0 : dockTop.height
+        width: root.width - x
+        height: root.height - y - (root.app.floating ? 0 : dockBottom.height)
+        onXChanged: Qt.callLater(root.place)
+        onYChanged: Qt.callLater(root.place)
         onWidthChanged: Qt.callLater(root.place)
         onHeightChanged: Qt.callLater(root.place)
     }
-    Binding { target: Theme; property: "glass"; value: root.app.glass }
+    Binding { target: Theme; property: "glass"; value: root.app.floating ? root.app.glass : 1 }
 
+    Overlay { id: overTop; host: root; shown: root.app.floating; width: root.width; height: dockTop.height }
+    Overlay { id: overBottom; host: root; shown: root.app.floating; offsetY: root.height - height; width: root.width; height: dockBottom.height }
+    Overlay { id: overSide; host: root; shown: root.app.floating; offsetY: dockTop.height; width: dockSide.width; height: root.height - dockTop.height - dockBottom.height }
     Overlay {
-        id: top_
+        id: overPanel
         host: root
-        width: root.width
-        height: header.implicitHeight
-        TopBar {
-            id: header
-            anchors.fill: parent
-            app: root.app
-            onSearched: root.panel = "lieux"
-        }
-    }
-    Overlay {
-        id: side
-        host: root
-        offsetY: top_.height
-        width: rail.implicitWidth
-        height: root.height - top_.height - bottom_.height
-        NavRail {
-            id: rail
-            anchors.fill: parent
-            entries: root.panels
-            current: root.panel
-            onPicked: key => root.toggle(key)
-        }
-    }
-    Overlay {
-        host: root
-        offsetX: side.width
-        offsetY: top_.height
+        shown: root.app.floating && root.opened !== null
+        offsetX: dockSide.width
+        offsetY: dockTop.height
         width: frame.implicitWidth
-        height: side.height
-        shown: root.opened !== null
-        PanelHost {
-            id: frame
-            anchors.fill: parent
-            title: root.opened ? root.opened.title : ""
-            content: root.opened ? root.opened.content : null
-            onClosed: root.panel = ""
-        }
+        height: overSide.height
     }
-    Overlay {
-        id: bottom_
-        host: root
-        offsetY: root.height - height
-        width: root.width
-        height: log.implicitHeight
-        LogBar {
-            id: log
-            anchors.fill: parent
-            app: root.app
-        }
+
+    TopBar {
+        id: header
+        parent: root.app.floating ? overTop.contentItem : dockTop
+        anchors.fill: parent
+        app: root.app
+        onSearched: root.panel = "lieux"
+    }
+    NavRail {
+        id: rail
+        parent: root.app.floating ? overSide.contentItem : dockSide
+        anchors.fill: parent
+        entries: root.panels
+        current: root.panel
+        onPicked: key => root.toggle(key)
+    }
+    PanelHost {
+        id: frame
+        parent: root.app.floating ? overPanel.contentItem : dockPanel
+        anchors.fill: parent
+        visible: root.opened !== null
+        title: root.opened ? root.opened.title : ""
+        content: root.opened ? root.opened.content : null
+        onClosed: root.panel = ""
+    }
+    LogBar {
+        id: log
+        parent: root.app.floating ? overBottom.contentItem : dockBottom
+        anchors.fill: parent
+        app: root.app
     }
 
     Component { id: dataPanel; DataPanel { app: root.app } }
@@ -199,9 +200,10 @@ Window {
     }
 
     Shortcut { sequence: "F5"; context: Qt.ApplicationShortcut; onActivated: root.app.reloadShaders() }
+    Shortcut { sequence: "F8"; context: Qt.ApplicationShortcut; onActivated: root.app.floating = !root.app.floating }
     Shortcut { sequence: "F9"; context: Qt.ApplicationShortcut; onActivated: root.app.capture.toggle() }
     Shortcut { sequence: "P"; context: Qt.ApplicationShortcut; onActivated: root.toggle("lumiere") }
     Shortcut { sequence: "D"; context: Qt.ApplicationShortcut; onActivated: root.toggle("donnees") }
-    Shortcut { sequence: "Ctrl+F"; context: Qt.ApplicationShortcut; onActivated: { top_.requestActivate(); header.focusSearch(); } }
+    Shortcut { sequence: "Ctrl+F"; context: Qt.ApplicationShortcut; onActivated: { (root.app.floating ? overTop : root).requestActivate(); header.focusSearch(); } }
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: root.close() }
 }
