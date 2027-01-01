@@ -5,6 +5,7 @@
  * Compilé seulement si GDAL est trouvé.
  */
 #include "Raster.h"
+#include <QCoreApplication>
 #include <QtGlobal>
 #include <gdal.h>
 #include <ogr_srs_api.h>
@@ -47,14 +48,14 @@ public:
         if (!ds) { error = QString::fromUtf8(CPLGetLastErrorMsg()); return false; }
         m_idle.push_back(ds);
         const int count = GDALGetRasterCount(ds);
-        if (count < 1) { error = QStringLiteral("aucune bande"); return false; }
+        if (count < 1) { error = QCoreApplication::translate("Engine", "aucune bande"); return false; }
         GDALRasterBandH b = GDALGetRasterBand(ds, 1);
         format = QString::fromUtf8(GDALGetDriverShortName(GDALGetDatasetDriver(ds)));
         is8bit = GDALGetRasterDataType(b) == GDT_Byte;
         colors = count >= 3 ? 3 : 1;
         for (int i = 1; i <= colors; ++i) m_bands.push_back(i);
         if (count > colors && GDALGetRasterColorInterpretation(GDALGetRasterBand(ds, count)) == GCI_AlphaBand) { alpha = true; m_bands.push_back(count); }
-        if (GDALGetRasterColorTable(b)) { error = QStringLiteral("image à palette : convertir avec gdal_translate -expand rgb"); return false; }
+        if (GDALGetRasterColorTable(b)) { error = QCoreApplication::translate("Engine", "image à palette : convertir avec gdal_translate -expand rgb"); return false; }
         levels.push_back({GDALGetRasterXSize(ds), GDALGetRasterYSize(ds)});
         for (int i = 0; i < GDALGetOverviewCount(b); ++i) {
             GDALRasterBandH v = GDALGetOverview(b, i);
@@ -63,7 +64,7 @@ public:
             levels.push_back(l);
             m_overview.push_back(i);
         }
-        if (GDALGetGeoTransform(ds, geo) != CE_None) { error = QStringLiteral("pas de géoréférencement"); return false; }
+        if (GDALGetGeoTransform(ds, geo) != CE_None) { error = QCoreApplication::translate("Engine", "pas de géoréférencement"); return false; }
         int has = 0;
         nodata = GDALGetRasterNoDataValue(b, &has);
         hasNodata = has != 0;
@@ -71,12 +72,12 @@ public:
 
         OGRSpatialReferenceH wgs = OSRNewSpatialReference(nullptr), src = OSRNewSpatialReference(nullptr);
         bool ok = OSRImportFromEPSG(wgs, 4326) == OGRERR_NONE;
-        if (!ok) error = QStringLiteral("base PROJ introuvable (variable PROJ_DATA)");
+        if (!ok) error = QCoreApplication::translate("Engine", "base PROJ introuvable (variable PROJ_DATA)");
         else if (o.epsg) ok = OSRImportFromEPSG(src, o.epsg) == OGRERR_NONE;
         else {
             const char* wkt = GDALGetProjectionRef(ds);
             ok = wkt && *wkt && OSRSetFromUserInput(src, wkt) == OGRERR_NONE;
-            if (!ok) error = QStringLiteral("système de coordonnées absent du fichier");
+            if (!ok) error = QCoreApplication::translate("Engine", "système de coordonnées absent du fichier");
         }
         if (ok) {
             OSRSetAxisMappingStrategy(wgs, OAMS_TRADITIONAL_GIS_ORDER);
@@ -84,7 +85,7 @@ public:
             m_fwd = OCTNewCoordinateTransformation(wgs, src);
             m_inv = OCTNewCoordinateTransformation(src, wgs);
             ok = m_fwd && m_inv;
-            if (!ok) error = QStringLiteral("transformation de coordonnées impossible");
+            if (!ok) error = QCoreApplication::translate("Engine", "transformation de coordonnées impossible");
             const char* code = OSRGetAuthorityCode(src, nullptr);
             epsg = o.epsg ? o.epsg : code ? QByteArray(code).toInt() : 0;
         }

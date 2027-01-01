@@ -10,6 +10,7 @@
  */
 #pragma once
 #include "../core/Camera.h"
+#include <QCoreApplication>
 #include "Vk.h"
 
 namespace gf {
@@ -101,7 +102,7 @@ public:
 private:
     bool setFrameConstants(const UpscaleFrame& f);
     bool m_started = false, m_dlss = false, m_neural = false, m_neuralFailed = false;
-    QString m_status = QStringLiteral("DLSS : non compilé dans cette version");
+    QString m_status = QCoreApplication::translate("Engine", "DLSS : non compilé dans cette version");
     struct Api;
     Api* m_api = nullptr;   ///< Fonctions de Streamline
 };

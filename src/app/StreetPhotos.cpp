@@ -261,8 +261,8 @@ QList<StreetPhotos::Found> StreetPhotos::parseCommons(const QByteArray& json, co
                      (hasViewpointHeading ? 15 : 0) + qMin(10.0, qSqrt(width * height) / 1000.0);
         QString author = field(QStringLiteral("Artist"));
         author.remove(QRegularExpression(QStringLiteral("<[^>]*>")));
-        f.credit = QStringLiteral("Photo : « %1 », %2, Wikimedia Commons (%3)").arg(page.value(QStringLiteral("title")).toString().section(QLatin1Char(':'), 1).left(80),
-                                                                                  author.simplified().isEmpty() ? QStringLiteral("auteur inconnu") : author.simplified().left(60), licence);
+        f.credit = StreetPhotos::tr("Photo : « %1 », %2, Wikimedia Commons (%3)").arg(page.value(QStringLiteral("title")).toString().section(QLatin1Char(':'), 1).left(80),
+                                                                                  author.simplified().isEmpty() ? StreetPhotos::tr("auteur inconnu") : author.simplified().left(60), licence);
         all.append(f);
     }
     std::stable_sort(all.begin(), all.end(), [](const Found& a, const Found& b) { return a.priority > b.priority; });
@@ -315,7 +315,7 @@ QList<StreetPhotos::Found> StreetPhotos::parse(const QByteArray& json, const gf:
         f.photo.accuracy = qBound(0.5, p.value(QStringLiteral("quality:horizontal_accuracy")).toDouble(4), 15.0);
         f.url = url;
         const QString author = p.value(QStringLiteral("geovisio:producer")).toString().simplified().left(60);
-        f.credit = QStringLiteral("Photos de rue : Panoramax, %1 (%2)").arg(author.isEmpty() ? QStringLiteral("auteur inconnu") : author, licence);
+        f.credit = StreetPhotos::tr("Photos de rue : Panoramax, %1 (%2)").arg(author.isEmpty() ? StreetPhotos::tr("auteur inconnu") : author, licence);
         all.append(f);
     }
     // Les vues à 360° et les positions précises d'abord, puis un espacement d'au moins 8 m.

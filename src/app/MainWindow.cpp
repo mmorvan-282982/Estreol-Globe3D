@@ -70,9 +70,9 @@ MainWindow::MainWindow(const QString& catalogPath, const gf::WorldWindConfig& co
     const struct { const char* name; double lat, lon, range; } places[] = {
         {"Mont Blanc", 45.8326, 6.8652, 2.5e4}, {"Everest", 27.9881, 86.9250, 4.0e4},
         {"Grand Canyon", 36.1000, -112.1000, 4.0e4}, {"Piton de la Fournaise", -21.2440, 55.7080, 2.0e4},
-        {"Vue globale", 30.0, 5.0, 1.7e7}};
+        {QT_TR_NOOP("Vue globale"), 30.0, 5.0, 1.7e7}};
     for (const auto& p : places)
-        go->addAction(QString::fromUtf8(p.name), this, [this, p] { m_globe->flyTo(p.lat, p.lon, p.range); });
+        go->addAction(tr(p.name), this, [this, p] { m_globe->flyTo(p.lat, p.lon, p.range); });
 
     connect(m_globe, &GlobeWidget::statusChanged, this, [this](const QString& t) { statusBar()->showMessage(t); });
     connect(m_globe, &GlobeWidget::initialized, this, [this](const QString& d) { setWindowTitle(QStringLiteral("Estreol Globe 3D %1 - %2").arg(QCoreApplication::applicationVersion(), d)); });
@@ -419,7 +419,7 @@ void MainWindow::updateDownloads() {
     const QList<LayerSource>& sources = m_globe->sources();
     for (int i = 0; i < int(sources.size()); ++i) {
         const QString cause = m_globe->lastError(i);
-        if (!cause.isEmpty()) causes << sources.at(i).desc.name + QStringLiteral(" : ") + cause;
+        if (!cause.isEmpty()) causes << layerText(sources.at(i).desc.name) + QStringLiteral(" : ") + cause;
     }
     QStringList details = {
         tr("%1 actif(s), %2 en attente").arg(p.active).arg(p.waiting),
@@ -483,7 +483,7 @@ void MainWindow::addLocal(gf::LayerType type) {
     // Les grilles ASC ne portent pas leur projection, et certains TIFF non plus.
     QString probe;
     const bool readable = !gf::openRaster(files.first(), options, probe).isNull();
-    if (!readable && probe.contains(QStringLiteral("coordonnées absent"))) {
+    if (!readable && probe.contains(QCoreApplication::translate("Engine", "système de coordonnées absent du fichier"))) {
         bool ok = false;
         options.epsg = QInputDialog::getInt(this, tr("Projection"), tr("Code EPSG des fichiers (2154 = Lambert-93, 4326 = lat/lon) :"), 2154, 1, 999999, 1, &ok);
         if (!ok) return;

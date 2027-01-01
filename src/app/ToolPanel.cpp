@@ -539,7 +539,7 @@ QWidget* ToolPanel::buildCapture() {
     }
     m_format->setCurrentIndex(ffmpeg ? qBound(0, settings.value(QStringLiteral("capture/format"), 1).toInt(), 2) : 0);
     m_fps = new QComboBox;
-    m_fps->addItems({QStringLiteral("30 img/s"), QStringLiteral("60 img/s")});
+    m_fps->addItems({tr("30 img/s"), tr("60 img/s")});
     m_fps->setCurrentIndex(settings.value(QStringLiteral("capture/ips"), 30).toInt() == 60 ? 1 : 0);
     v->addWidget(m_format);
     v->addWidget(m_fps);

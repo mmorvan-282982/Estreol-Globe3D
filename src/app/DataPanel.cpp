@@ -225,14 +225,14 @@ void DataPanel::rebuildStructures() {
         const bool buildings = s.desc.type == gf::LayerType::Buildings;
         const bool plants = s.desc.type == gf::LayerType::Vegetation, rivers = s.desc.type == gf::LayerType::Rivers || s.desc.type == gf::LayerType::Roads;
         if (!buildings && !plants && !rivers && s.desc.type != gf::LayerType::Detail) continue;
-        QString text = s.desc.name + QStringLiteral("\n") + activationText(buildings || plants ? qMax(s.desc.minLevel, gf::kBuildingCell) : s.desc.minLevel);
+        QString text = layerText(s.desc.name) + QStringLiteral("\n") + activationText(buildings || plants ? qMax(s.desc.minLevel, gf::kBuildingCell) : s.desc.minLevel);
         if (m_down.contains(i)) text += tr("\n⚠ %1").arg(m_globe->lastError(i));
         auto* item = new QListWidgetItem;
         item->setData(Qt::UserRole, i);
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
         item->setCheckState(s.desc.visible ? Qt::Checked : Qt::Unchecked);
         item->setText(text);
-        item->setToolTip(s.attribution);
+        item->setToolTip(layerText(s.attribution));
         m_structures->addItem(item);
     }
     m_loading = before;
@@ -253,7 +253,7 @@ void DataPanel::rebuildRelief() {
     for (int i = 0; i < int(sources.size()); ++i) {
         const LayerSource& s = sources.at(i);
         if (s.desc.type != gf::LayerType::Elevation) continue;
-        QString text = s.desc.name;
+        QString text = layerText(s.desc.name);
         if (s.local) text += tr(" (+ local)");
         if (m_down.contains(i)) text += tr("\n⚠ %1").arg(m_globe->lastError(i));
         const bool shown = s.desc.visible && !found;
@@ -263,7 +263,7 @@ void DataPanel::rebuildRelief() {
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
         item->setCheckState(shown ? Qt::Checked : Qt::Unchecked);
         item->setText(text);
-        item->setToolTip(s.attribution);
+        item->setToolTip(layerText(s.attribution));
         m_relief->addItem(item);
     }
     m_loading = before;
@@ -295,13 +295,13 @@ void DataPanel::describe(QListWidgetItem* item) {
     const int layer = item->data(Qt::UserRole).toInt();
     const LayerSource& s = m_globe->sources().at(layer);
     const int percent = qRound((1.f - s.desc.opacity) * 100.f);
-    QString text = s.desc.name;
+    QString text = layerText(s.desc.name);
     if (percent > 0) text += tr("  (transparence %1 %)").arg(percent);
     const QString activation = activationText(s.desc.minLevel);
     if (!s.local && !activation.isEmpty()) text += QStringLiteral("\n") + activation;
     if (m_down.contains(layer)) text += tr("\n⚠ %1").arg(m_globe->lastError(layer));
     QString tip = s.local ? s.local->describe() : tr("Niveaux de zoom %1 à %2").arg(s.desc.minLevel).arg(s.desc.maxLevel);
-    if (!s.attribution.isEmpty()) tip += QStringLiteral("\n") + s.attribution;
+    if (!s.attribution.isEmpty()) tip += QStringLiteral("\n") + layerText(s.attribution);
     const bool before = m_loading;
     m_loading = true;
     item->setText(text);
@@ -353,7 +353,7 @@ void DataPanel::showSelected() {
     const int percent = qRound((1.f - s.desc.opacity) * 100.f);
     const QSignalBlocker block(m_transparency);
     m_transparency->setValue(percent);
-    m_transparencyText->setText(tr("Transparence de « %1 » : %2 %").arg(s.desc.name).arg(percent));
+    m_transparencyText->setText(tr("Transparence de « %1 » : %2 %").arg(layerText(s.desc.name)).arg(percent));
 }
 
 /**
@@ -385,6 +385,6 @@ void DataPanel::setStatus(int layer, bool available) {
 QStringList DataPanel::credits() const {
     QStringList out;
     for (const LayerSource& s : m_globe->sources())
-        if (s.desc.visible && !s.attribution.isEmpty() && !out.contains(s.attribution)) out << s.attribution;
+        if (s.desc.visible && !s.attribution.isEmpty() && !out.contains(layerText(s.attribution))) out << layerText(s.attribution);
     return out;
 }

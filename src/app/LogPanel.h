@@ -16,6 +16,7 @@ class QWidget;
 
 /** @brief Résumé permanent des téléchargements, avec détails dépliables. */
 class LogPanel final : public QWidget {
+    Q_OBJECT
 public:
     explicit LogPanel(GlobeWidget* globe);
     /** @brief Met à jour le résumé et les détails des téléchargements. */

@@ -172,7 +172,7 @@ void TileFetcher::start(const gf::TileKey& key) {
             // faut signaler : adresse erronée, accès interdit, ou service WMS, qui n'a pas de tuiles manquantes.
             const bool wms = source.url.contains(QStringLiteral("{bbox}"));
             const bool permanent = !wms && status == 404 && base.z > 3;
-            if (!permanent) m_errors[key.source] = status ? QStringLiteral("%1 : erreur HTTP %2").arg(m_hosts.at(key.source)).arg(status) : QStringLiteral("%1 : %2").arg(m_hosts.at(key.source), reply->errorString());
+            if (!permanent) m_errors[key.source] = status ? TileFetcher::tr("%1 : erreur HTTP %2").arg(m_hosts.at(key.source)).arg(status) : QStringLiteral("%1 : %2").arg(m_hosts.at(key.source), reply->errorString());
             if (!permanent || !local) { fail(key, permanent); return; }
         }
         m_pool.start([this, key, bytes, source, base, generation] {
@@ -282,7 +282,7 @@ void TileFetcher::resolve(int index) {
             emit tileReady();
             return;
         }
-        m_errors[index] = QStringLiteral("%1 : %2").arg(m_hosts.at(index), bytes.isEmpty() ? reply->errorString() : QStringLiteral("adresse des tuiles illisible"));
+        m_errors[index] = QStringLiteral("%1 : %2").arg(m_hosts.at(index), bytes.isEmpty() ? reply->errorString() : TileFetcher::tr("adresse des tuiles illisible"));
         emit sourceStatus(index, false);
         QTimer::singleShot(30000, this, [this, index, generation] {
             if (generation != m_generation) return;
@@ -395,14 +395,14 @@ void TileFetcher::startDetailed(const gf::TileKey& key, const QList<ReliefDetail
             if (ok && !reply->attribute(QNetworkRequest::SourceIsFromCacheAttribute).toBool()) m_received += bytes.size();
             const int layer = part < 0 ? job->key.source : job->details.at(part).layer;
             QString cause;
-            if (!ok) cause = status ? QStringLiteral("erreur HTTP %1").arg(status) : reply->errorString();
+            if (!ok) cause = status ? TileFetcher::tr("erreur HTTP %1").arg(status) : reply->errorString();
             if (part < 0) {
                 job->background = bytes;
                 job->backgroundFailed = !ok;
             } else {
                 // Une réponse d'une autre taille est un message d'erreur du serveur.
                 const bool readable = ok && looksLikeHeights(bytes, job->details.at(part).format, 256);
-                if (ok && !readable) cause = QStringLiteral("réponse illisible");
+                if (ok && !readable) cause = TileFetcher::tr("réponse illisible");
                 if (readable) job->parts[part] = bytes;
                 const bool absent = status == 404;
                 job->incomplete |= !readable && !absent;
@@ -650,7 +650,7 @@ void TileFetcher::gather(const QStringList& urls, int layer, const QList<int>& r
             if (part == 0 && !ok) { answers->failed = true; answers->absent = absent; }
             if (part > 0) noteDetail(layer, readable || absent, qMin(part, kLastPart));
             if (!readable && !absent)
-                m_errors[layer] = QStringLiteral("%1 : %2").arg(m_hosts.at(layer), ok ? QStringLiteral("réponse illisible") : status ? QStringLiteral("erreur HTTP %1").arg(status) : reply->errorString());
+                m_errors[layer] = QStringLiteral("%1 : %2").arg(m_hosts.at(layer), ok ? TileFetcher::tr("réponse illisible") : status ? TileFetcher::tr("erreur HTTP %1").arg(status) : reply->errorString());
             if (readable) answers->parts[part] = std::move(bytes);
             if (--*left == 0) done(*answers);
         });
@@ -895,7 +895,7 @@ void TileFetcher::deliver(gf::TilePayload&& payload, int generation) {
     QMetaObject::invokeMethod(this, [this, key, generation, ok, failed] {
         if (generation == m_generation) {
             if (failed) {
-                m_errors[key.source] = QStringLiteral("%1 : réponse illisible").arg(m_hosts.at(key.source));
+                m_errors[key.source] = TileFetcher::tr("%1 : réponse illisible").arg(m_hosts.at(key.source));
                 forget(key);
             }
             finish(key, ok ? FetchQueue::Outcome::Received : failed ? FetchQueue::Outcome::Failed : FetchQueue::Outcome::Absent);

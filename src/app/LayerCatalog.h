@@ -5,6 +5,7 @@
 #pragma once
 #include "data/HeightReply.h"
 #include "render/GlobeRenderer.h"
+#include <QCoreApplication>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -20,6 +21,17 @@ struct ReliefDetail {
     int plants = -1;   ///< Surface : couche de végétation affichée qui sait où sont arbres et bâtiments, -1 si aucune
     int remove = 0;   ///< Surface : ce qu'il faut ôter, selon gf::VegetationMesh::Baked
 };
+
+/**
+ * @brief Nom ou mention d'une couche dans la langue de l'interface.
+ *
+ * @details Le catalogue est écrit en français ; ses textes sont traduits seulement à l'affichage, car le nom d'une couche sert à la retrouver d'un lancement à
+ * l'autre. Un texte inconnu, par exemple celui d'un fichier local, est rendu tel quel.
+ *
+ * @param text texte du catalogue
+ * @return sa traduction
+ */
+inline QString layerText(const QString& text) { return text.isEmpty() ? text : QCoreApplication::translate("Layers", text.toUtf8().constData()); }
 
 /** @brief Couche et origine de ses données. */
 struct LayerSource {

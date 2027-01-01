@@ -5,6 +5,7 @@
 #include "GlobeRenderer.h"
 #include "data/HeightReply.h"
 #include "data/OpenModels.h"
+#include <QCoreApplication>
 #include <QFile>
 #include <QProcess>
 #include <QStandardPaths>
@@ -121,14 +122,14 @@ VkShaderModule GlobeRenderer::readModule(const QString& name, QString& error) {
     const QByteArray code = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     quint32 magic = 0;
     if (code.size() >= 20) std::memcpy(&magic, code.constData(), 4);
-    if (magic != 0x07230203u || code.size() % 4) { error = QStringLiteral("Shader compilé introuvable ou illisible : %1").arg(file.fileName()); return VK_NULL_HANDLE; }
+    if (magic != 0x07230203u || code.size() % 4) { error = QCoreApplication::translate("Engine", "Shader compilé introuvable ou illisible : %1").arg(file.fileName()); return VK_NULL_HANDLE; }
     QList<quint32> words(code.size() / 4);   // copie alignée sur 4 octets
     std::memcpy(words.data(), code.constData(), size_t(code.size()));
     VkShaderModuleCreateInfo info = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     info.codeSize = size_t(code.size());
     info.pCode = words.constData();
     VkShaderModule m = VK_NULL_HANDLE;
-    if (m_vk->CreateShaderModule(m_vk->device, &info, nullptr, &m) != VK_SUCCESS) error = QStringLiteral("Shader refusé par le pilote : %1").arg(name);
+    if (m_vk->CreateShaderModule(m_vk->device, &info, nullptr, &m) != VK_SUCCESS) error = QCoreApplication::translate("Engine", "Shader refusé par le pilote : %1").arg(name);
     return m;
 }
 
@@ -251,7 +252,7 @@ bool GlobeRenderer::buildPipelines(VkPipeline* out, QString& error) {
         info.pDynamicState = &dynamic;
         info.layout = m_layouts[r.kind];
         ok = m_vk->CreateGraphicsPipelines(m_vk->device, VK_NULL_HANDLE, 1, &info, nullptr, &out[i]) == VK_SUCCESS;
-        if (!ok) error = QStringLiteral("Chaîne de dessin refusée par le pilote : %1").arg(QString::fromLatin1(r.fragment));
+        if (!ok) error = QCoreApplication::translate("Engine", "Chaîne de dessin refusée par le pilote : %1").arg(QString::fromLatin1(r.fragment));
     }
     for (int i = Transmittance; ok && i < kPipelines; ++i) {
         VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
@@ -262,7 +263,7 @@ bool GlobeRenderer::buildPipelines(VkPipeline* out, QString& error) {
         info.layout = m_layouts[ComputeKind];
         if (!(ok = info.stage.module != VK_NULL_HANDLE)) break;
         ok = m_vk->CreateComputePipelines(m_vk->device, VK_NULL_HANDLE, 1, &info, nullptr, &out[i]) == VK_SUCCESS;
-        if (!ok) error = QStringLiteral("Chaîne de calcul refusée par le pilote : %1").arg(QString::fromLatin1(computes[i - Transmittance]));
+        if (!ok) error = QCoreApplication::translate("Engine", "Chaîne de calcul refusée par le pilote : %1").arg(QString::fromLatin1(computes[i - Transmittance]));
     }
     for (VkShaderModule m : std::as_const(modules))
         if (m) m_vk->DestroyShaderModule(m_vk->device, m, nullptr);
@@ -339,7 +340,7 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
     QFile stamp(shaderDir + QStringLiteral("/version.txt"));
     const QString made = stamp.open(QIODevice::ReadOnly) ? QString::fromUtf8(stamp.readAll()).trimmed() : QStringLiteral("inconnue");
     if (made != QLatin1String(GF_VERSION)) {
-        error = QStringLiteral("Les shaders (version %1) ne vont pas avec le programme (version %2). Supprimez le dossier de compilation, puis recompilez tout.").arg(made, QLatin1String(GF_VERSION));
+        error = QCoreApplication::translate("Engine", "Les shaders (version %1) ne vont pas avec le programme (version %2). Supprimez le dossier de compilation, puis recompilez tout.").arg(made, QLatin1String(GF_VERSION));
         return false;
     }
 #endif
@@ -347,10 +348,10 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
     if (!vk.supports(VK_FORMAT_R32_SFLOAT, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ||
         !vk.supports(VK_FORMAT_D32_SFLOAT, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) ||
         !vk.supports(VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) {
-        error = QStringLiteral("La carte graphique ne filtre pas les formats d'image nécessaires");
+        error = QCoreApplication::translate("Engine", "La carte graphique ne filtre pas les formats d'image nécessaires");
         return false;
     }
-    if (vk.properties.limits.maxPerStageDescriptorSampledImages < quint32(kPools) + 8) { error = QStringLiteral("La carte graphique lit trop peu de textures à la fois"); return false; }
+    if (vk.properties.limits.maxPerStageDescriptorSampledImages < quint32(kPools) + 8) { error = QCoreApplication::translate("Engine", "La carte graphique lit trop peu de textures à la fois"); return false; }
 
     // Filtres.
     const auto sampler = [&](VkFilter filter, VkSamplerAddressMode edge, bool levels, bool compare) {
@@ -433,7 +434,7 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
         p.pPoolSizes = sizes;
         vk.CreateDescriptorPool(vk.device, &p, nullptr, &f.pool);
         f.frameData = vk.createBuffer(m_frameStride * kFrameVariants, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
-        if (!f.frameData.handle) { error = QStringLiteral("Mémoire graphique insuffisante"); return false; }
+        if (!f.frameData.handle) { error = QCoreApplication::translate("Engine", "Mémoire graphique insuffisante"); return false; }
     }
     for (Copy& c : m_copies) {
         commands(c.commands, &c.cmd, 1);
@@ -476,7 +477,7 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
     m_oceanWaves = vk.createImage({VK_FORMAT_R16G16B16A16_SFLOAT, kOceanSize, kOceanSize, kOceanLevels, 3, kOceanUse, true});
     m_oceanMoments = vk.createImage({VK_FORMAT_R16G16B16A16_SFLOAT, kOceanSize, kOceanSize, kOceanLevels, 3, kOceanUse, true});
     for (const vk::Image* i : {&m_flatHeight, &m_flatDerived, &m_blank, &m_shadow, &m_lut, &m_oceanField, &m_oceanWaves, &m_oceanMoments})
-        if (!i->handle) { error = QStringLiteral("Mémoire graphique insuffisante"); return false; }
+        if (!i->handle) { error = QCoreApplication::translate("Engine", "Mémoire graphique insuffisante"); return false; }
     const float one = 1.f;
     const quint16 flat[4] = {0, 0, toHalf(1.f), 0};
     const quint32 nothing = 0;
@@ -513,7 +514,7 @@ bool GlobeRenderer::init(vk::Context& context, const QString& shaderDir, Upscale
     while ((TreeModels::kLeafSide >> levels) > 0) ++levels;
     m_leaves = vk.createImage({VK_FORMAT_R8G8B8A8_UNORM, TreeModels::kLeafSide, TreeModels::kLeafSide, levels, int(LeafKind::Count), kFilled, true});
     m_treeSet = takeSet(m_setLayouts[PostKind]);
-    if (!m_treeVertices.handle || !m_treeIndices.handle || !m_leaves.handle || !m_treeSet.handle) { error = QStringLiteral("Mémoire graphique insuffisante"); return false; }
+    if (!m_treeVertices.handle || !m_treeIndices.handle || !m_leaves.handle || !m_treeSet.handle) { error = QCoreApplication::translate("Engine", "Mémoire graphique insuffisante"); return false; }
     for (int k = 0; k < int(LeafKind::Count); ++k) {
         const QByteArray leaves = paintLeaves(LeafKind(k));
         fillImage(m_leaves, k, leaves.constData(), VkDeviceSize(leaves.size()));

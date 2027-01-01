@@ -357,7 +357,7 @@ gf::Vec3d GlobeWidget::currentLight() const {
  * @return faux si l'enregistrement ne peut pas démarrer
  */
 bool GlobeWidget::startRecording(const QString& directory, VideoRecorder::Format format, int fps, QString& error) {
-    if (!m_ready) { error = QStringLiteral("Le rendu 3D n'est pas prêt."); return false; }
+    if (!m_ready) { error = tr("Le rendu 3D n'est pas prêt."); return false; }
     const qreal ratio = devicePixelRatioF();
     if (!m_recorder.start(directory, format, fps, qRound(width() * ratio), qRound(height() * ratio), error)) return false;
     m_framesDue = 0;
@@ -488,11 +488,11 @@ void GlobeWidget::updateStatus() {
     const gf::CameraFrame f = m_camera.frame(double(width()) / qMax(1, height()));
     const double nx = 2.0 * m_cursor.x() / width() - 1.0, ny = 1.0 - 2.0 * m_cursor.y() / height();
     const gf::Vec3d ray = gf::normalize(f.forward + f.right * (nx * f.tanHalfFov * f.aspect) + f.up * (ny * f.tanHalfFov));
-    QString where = QStringLiteral("hors du globe");
+    QString where = tr("hors du globe");
     double t = 0;
     if (gf::intersectEllipsoid(f.position, ray, t)) {
         const gf::Geodetic g = gf::toGeodetic(f.position + ray * t);
-        where = QStringLiteral("%1°, %2°, sol %3 m")
+        where = tr("%1°, %2°, sol %3 m")
                     .arg(g.lat / gf::kDeg, 0, 'f', 4).arg(g.lon / gf::kDeg, 0, 'f', 4)
                     .arg(m_renderer.groundHeight(g.lat, g.lon), 0, 'f', 0);
     }
@@ -506,11 +506,11 @@ void GlobeWidget::updateStatus() {
     QString tree;   // essence de l'arbre le plus proche du centre de l'image
     if (s.trees > 0 && s.nearestSpecies >= 0) {
         const gf::Species& e = gf::species(s.nearestSpecies);
-        tree = QStringLiteral("  |  arbre visé : %1 (%2)").arg(QString::fromUtf8(e.name), QString::fromUtf8(e.latin));
+        tree = tr("  |  arbre visé : %1 (%2)").arg(QCoreApplication::translate("Species", e.name), QString::fromUtf8(e.latin));
     }
     if (s.crop != gf::Crop::None)
-        tree += QStringLiteral("  |  parcelle visée : %1 (%2)").arg(QString::fromUtf8(gf::cropName(s.crop)), s.cropDeclared ? QStringLiteral("déclarée") : QStringLiteral("estimée"));
-    emit statusChanged(QStringLiteral("%1  |  distance %2 km  |  %3 img/s  |  %4 tuiles (niveau %5), %6 en attente  |  relief : %7%8")
+        tree += tr("  |  parcelle visée : %1 (%2)").arg(QCoreApplication::translate("Crops", gf::cropName(s.crop)), s.cropDeclared ? tr("déclarée") : tr("estimée"));
+    emit statusChanged(tr("%1  |  distance %2 km  |  %3 img/s  |  %4 tuiles (niveau %5), %6 en attente  |  relief : %7%8")
         .arg(where).arg(m_camera.range / 1000.0, 0, 'f', 1).arg(m_fps, 0, 'f', 0)
         .arg(s.tiles).arg(s.deepestLevel).arg(s.wanted)
         .arg(m_relief.backendName(), photo.isEmpty() ? QString() : QStringLiteral("  |  ") + photo) + tree);
@@ -601,7 +601,7 @@ QString GlobeWidget::baseLayerText() const {
     if (s.baseLayer < 0 || s.baseLayer >= m_sources.size()) return {};
     const double m = s.baseResolution;
     const QString size = m < 1 ? tr("%1 cm").arg(m * 100, 0, 'f', 0) : tr("%1 m").arg(m, 0, 'f', m < 10 ? 1 : 0);
-    return tr("%1, %2 par pixel").arg(m_sources.at(s.baseLayer).desc.name, size);
+    return tr("%1, %2 par pixel").arg(layerText(m_sources.at(s.baseLayer).desc.name), size);
 }
 
 /**
@@ -624,8 +624,8 @@ QString GlobeWidget::photoAdvice() const {
     if (finest < 0) return tr("aucune photo plus fine dans le catalogue pour ce lieu");
     const LayerSource& best = m_sources.at(finest);
     const QString cause = lastError(finest);
-    if (!best.desc.active()) return tr("« %1 » est décochée").arg(best.desc.name);
-    return cause.isEmpty() ? tr("« %1 » en cours de chargement").arg(best.desc.name) : tr("« %1 » ne répond pas : %2").arg(best.desc.name, cause);
+    if (!best.desc.active()) return tr("« %1 » est décochée").arg(layerText(best.desc.name));
+    return cause.isEmpty() ? tr("« %1 » en cours de chargement").arg(layerText(best.desc.name)) : tr("« %1 » ne répond pas : %2").arg(layerText(best.desc.name), cause);
 }
 
 /**

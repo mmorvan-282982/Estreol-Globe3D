@@ -135,7 +135,7 @@ if(GF_ENABLE_CUDA)
 endif()
 
 if(GF_BUILD_APP)
-  find_package(Qt6 6.5 REQUIRED COMPONENTS Gui Widgets Network)
+  find_package(Qt6 6.5 REQUIRED COMPONENTS Gui Widgets Network LinguistTools)
   qt_standard_project_setup()
   qt_add_executable(EstreolGlobe3D WIN32
     src/app/main.cpp
@@ -149,6 +149,7 @@ if(GF_BUILD_APP)
     src/app/ToolPanel.h src/app/ToolPanel.cpp
     src/app/TerrainPanels.h src/app/TerrainPanels.cpp
     src/app/SettingsPanel.h src/app/SettingsPanel.cpp
+    src/app/Language.h src/app/Language.cpp
     src/app/LogPanel.h src/app/LogPanel.cpp
     src/app/MainWindow.h src/app/MainWindow.cpp)
   file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/shaders")
@@ -156,6 +157,9 @@ if(GF_BUILD_APP)
   # Copie intégrée du catalogue, utilisée si le dossier data manque ou est illisible.
   qt_add_resources(EstreolGlobe3D defaults PREFIX "/" FILES data/worldwind.json)
   target_link_libraries(EstreolGlobe3D PRIVATE gf_engine Qt6::Gui Qt6::Widgets Qt6::Network)
+  qt_add_translations(EstreolGlobe3D
+    TS_FILES translations/estreol_en.ts translations/estreol_es.ts
+    RESOURCE_PREFIX "/i18n")
   add_dependencies(EstreolGlobe3D gf_shaders)
   # Shaders et couches lus à côté de l'exécutable.
   add_custom_command(TARGET EstreolGlobe3D POST_BUILD
@@ -175,7 +179,7 @@ if(GF_BUILD_APP)
   endif()
   if(WIN32 AND TARGET Qt6::windeployqt)
     add_custom_command(TARGET EstreolGlobe3D POST_BUILD
-      COMMAND Qt6::windeployqt --no-translations "$<TARGET_FILE:EstreolGlobe3D>")
+      COMMAND Qt6::windeployqt "$<TARGET_FILE:EstreolGlobe3D>")
   endif()
 endif()
 

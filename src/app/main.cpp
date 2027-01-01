@@ -3,6 +3,7 @@
  * @brief Point d'entrée de l'application.
  */
 #include "AppConfig.h"
+#include "Language.h"
 #include "MainWindow.h"
 #include "data/OpenModels.h"
 #include <QApplication>
@@ -36,12 +37,16 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QApplication::setStyle(QStringLiteral("Fusion"));   // même apparence partout, lisible sur les panneaux sombres
 
+    // Avant tout texte. L'oubli de la configuration vient en premier, car elle contient aussi la langue.
+    if (QCoreApplication::arguments().contains(QStringLiteral("--reset"))) QFile::remove(configPath());
+    installLanguage(app, savedLanguage());
+
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.addVersionOption();
-    const QCommandLineOption catalog(QStringLiteral("catalog"), QStringLiteral("Catalogue de couches JSON."), QStringLiteral("fichier"));
-    const QCommandLineOption settings(QStringLiteral("worldwind"), QStringLiteral("Réglages au format worldwind.xml."), QStringLiteral("fichier"));
-    const QCommandLineOption reset(QStringLiteral("reset"), QStringLiteral("Oublie la configuration enregistrée."));
+    const QCommandLineOption catalog(QStringLiteral("catalog"), QCoreApplication::translate("main", "Catalogue de couches JSON."), QCoreApplication::translate("main", "fichier"));
+    const QCommandLineOption settings(QStringLiteral("worldwind"), QCoreApplication::translate("main", "Réglages au format worldwind.xml."), QCoreApplication::translate("main", "fichier"));
+    const QCommandLineOption reset(QStringLiteral("reset"), QCoreApplication::translate("main", "Oublie la configuration enregistrée."));
     parser.addOptions({catalog, settings, reset});
     parser.process(app);
 
@@ -53,7 +58,6 @@ int main(int argc, char** argv) {
         qWarning().noquote() << error << "; réglages par défaut";
     QFile places(data + QStringLiteral("monuments.json"));   // avant toute tuile : place des monuments et des ponts ajourés
     if (places.open(QIODevice::ReadOnly)) gf::placeModels(places.readAll());
-    if (parser.isSet(reset)) QFile::remove(configPath());
     MainWindow window(path, config, parser.isSet(catalog));
     window.show();
     return QApplication::exec();

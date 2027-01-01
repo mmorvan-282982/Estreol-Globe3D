@@ -3,6 +3,7 @@
  * @brief Ouverture des fichiers raster et lecteur de grilles ASC.
  */
 #include "Raster.h"
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <algorithm>
@@ -63,7 +64,7 @@ public:
      */
     bool open(const RasterOptions& o, QString& error) {
         QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) { error = QStringLiteral("fichier illisible"); return false; }
+        if (!file.open(QIODevice::ReadOnly)) { error = QCoreApplication::translate("Engine", "fichier illisible"); return false; }
         const QByteArray text = file.readAll();
         const char *p = text.constData(), *const last = p + text.size();
         // Mot suivant, sans copie ; vide à la fin du texte.
@@ -81,7 +82,7 @@ public:
             if (key.isEmpty() || key[0] < 'a' || key[0] > 'z') { p = before; break; }   // début des valeurs
             bool ok = false;
             const double v = word().toDouble(&ok);
-            if (!ok) { error = QStringLiteral("en-tête ASC invalide"); return false; }
+            if (!ok) { error = QCoreApplication::translate("Engine", "en-tête ASC invalide"); return false; }
             if (key == "ncols") cols = v;
             else if (key == "nrows") rows = v;
             else if (key == "cellsize") cell = v;
@@ -90,14 +91,14 @@ public:
             else if (key == "nodata_value") { nodata = v; hasNodata = true; }
         }
         if (cols < 1 || rows < 1 || cols > 100000 || rows > 100000 || cols * rows > 2.5e8 || cell <= 0 || cols * rows > double(text.size())) {
-            error = QStringLiteral("en-tête ASC invalide");
+            error = QCoreApplication::translate("Engine", "en-tête ASC invalide");
             return false;
         }
         m_data.resize(qsizetype(cols) * qsizetype(rows));
         for (float& v : m_data) {
             bool ok = false;
             v = word().toFloat(&ok);
-            if (!ok) { error = QStringLiteral("grille ASC tronquée"); return false; }
+            if (!ok) { error = QCoreApplication::translate("Engine", "grille ASC tronquée"); return false; }
         }
         if (center) { x -= cell / 2; y -= cell / 2; }
         const double g[6] = {x, cell, 0, y + rows * cell, 0, -cell};
@@ -106,8 +107,8 @@ public:
         format = QStringLiteral("ASC");
         if (o.hasNodata) { hasNodata = true; nodata = o.nodata; }
         epsg = o.epsg;
-        if (!epsg) { error = QStringLiteral("système de coordonnées absent du fichier"); return false; }
-        if (!Projection::fromEpsg(epsg, m_proj)) { error = QStringLiteral("EPSG:%1 non géré par le lecteur intégré").arg(epsg); return false; }
+        if (!epsg) { error = QCoreApplication::translate("Engine", "système de coordonnées absent du fichier"); return false; }
+        if (!Projection::fromEpsg(epsg, m_proj)) { error = QCoreApplication::translate("Engine", "EPSG:%1 non géré par le lecteur intégré").arg(epsg); return false; }
         return true;
     }
     /**
@@ -172,7 +173,7 @@ QSharedPointer<RasterFile> openRaster(const QString& path, const RasterOptions& 
     QSharedPointer<RasterFile> f;
     if (ext == QLatin1String("tif") || ext == QLatin1String("tiff")) f = openTiff(path, o, why);
     else if (ext == QLatin1String("asc")) f = openAsc(path, o, why);
-    else why = QStringLiteral("format .%1 non géré par le lecteur intégré").arg(ext);
+    else why = QCoreApplication::translate("Engine", "format .%1 non géré par le lecteur intégré").arg(ext);
 #ifdef GF_WITH_GDAL
     if (!f) { QString g; f = openGdal(path, o, g); if (!f) why += QStringLiteral(" ; GDAL : ") + g; }
 #endif

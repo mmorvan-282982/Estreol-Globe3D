@@ -80,11 +80,11 @@ public:
         QByteArray jpeg;
         QBuffer buffer(&jpeg);
         buffer.open(QIODevice::WriteOnly);
-        if (!image.save(&buffer, "JPG", 90)) return fail(QStringLiteral("Encodage JPEG impossible"));
+        if (!image.save(&buffer, "JPG", 90)) return fail(VideoRecorder::tr("Encodage JPEG impossible"));
         for (int i = 0; i < repeat; ++i) {
             if (m_avi.bytes() + jpeg.size() > gf::AviWriter::kMaxBytes && (!m_avi.close() || !next())) return false;
             if (!m_avi.addFrame(jpeg))
-                return fail(QStringLiteral("Écriture impossible (disque plein ?)"));
+                return fail(VideoRecorder::tr("Écriture impossible (disque plein ?)"));
         }
         return true;
     }
@@ -95,7 +95,7 @@ public:
      *
      * @return faux en cas d'échec ; error est alors renseigné
      */
-    bool close() override { return m_avi.close() || fail(QStringLiteral("Finalisation du fichier impossible")); }
+    bool close() override { return m_avi.close() || fail(VideoRecorder::tr("Finalisation du fichier impossible")); }
 
 private:
     /**
@@ -119,7 +119,7 @@ private:
     bool next() {   // un nouveau fichier environ tous les 1,9 Go
         const QString file = m_part++ ? QStringLiteral("%1_%2.avi").arg(m_base).arg(m_part) : m_base + QStringLiteral(".avi");
         if (path.isEmpty()) path = file;
-        return m_avi.open(file, m_size.width(), m_size.height(), m_fps) || fail(QStringLiteral("Création impossible : %1").arg(file));
+        return m_avi.open(file, m_size.width(), m_size.height(), m_fps) || fail(VideoRecorder::tr("Création impossible : %1").arg(file));
     }
     gf::AviWriter m_avi;
     QString m_base;
@@ -155,7 +155,7 @@ public:
                  << QStringLiteral("-crf") << QStringLiteral("19");
         args << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p") << QStringLiteral("-movflags") << QStringLiteral("+faststart") << path;
         m_process.start(VideoRecorder::ffmpegPath(), args);
-        if (!m_process.waitForStarted(5000)) error = QStringLiteral("ffmpeg ne démarre pas : %1").arg(m_process.errorString());
+        if (!m_process.waitForStarted(5000)) error = VideoRecorder::tr("ffmpeg ne démarre pas : %1").arg(m_process.errorString());
     }
     /**
      * @brief Envoie les pixels bruts à ffmpeg.
@@ -267,16 +267,16 @@ void VideoRecorder::join() {
  * @return faux si le dossier ou le format n'est pas utilisable
  */
 bool VideoRecorder::start(const QString& directory, Format format, int fps, int width, int height, QString& error) {
-    if (isBusy()) { error = QStringLiteral("L'enregistrement précédent se termine, réessaie dans un instant."); return false; }
-    if (directory.isEmpty() || !QDir().mkpath(directory)) { error = QStringLiteral("Dossier inutilisable : %1").arg(directory); return false; }
+    if (isBusy()) { error = VideoRecorder::tr("L'enregistrement précédent se termine, réessaie dans un instant."); return false; }
+    if (directory.isEmpty() || !QDir().mkpath(directory)) { error = VideoRecorder::tr("Dossier inutilisable : %1").arg(directory); return false; }
     const QString base = QDir(directory).absoluteFilePath(
         QStringLiteral("EstreolGlobe3D_") + QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss")));
     // Un essai d'écriture est le seul test fiable des droits sous Windows.
     QFile probe(base + QStringLiteral(".tmp"));
-    if (!probe.open(QIODevice::WriteOnly)) { error = QStringLiteral("Écriture refusée dans %1").arg(directory); return false; }
+    if (!probe.open(QIODevice::WriteOnly)) { error = VideoRecorder::tr("Écriture refusée dans %1").arg(directory); return false; }
     probe.close();
     probe.remove();
-    if (format != AviMjpeg && ffmpegPath().isEmpty()) { error = QStringLiteral("ffmpeg est introuvable dans le PATH."); return false; }
+    if (format != AviMjpeg && ffmpegPath().isEmpty()) { error = VideoRecorder::tr("ffmpeg est introuvable dans le PATH."); return false; }
 
     m_queue.clear();
     m_stop = false;
@@ -380,7 +380,7 @@ void VideoRecorder::run(QString base, Format format, int fps, QSize size) {
             QStorageInfo now(disk);
             now.refresh();
             if (now.isValid() && now.bytesAvailable() < (qint64(500) << 20)) {
-                sink->error = QStringLiteral("Moins de 500 Mo libres : enregistrement interrompu.");
+                sink->error = VideoRecorder::tr("Moins de 500 Mo libres : enregistrement interrompu.");
                 ok = false;
             }
         }

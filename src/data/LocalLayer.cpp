@@ -3,6 +3,7 @@
  * @brief Rendu des fichiers locaux : recalage, mosaïque et fondu des bords.
  */
 #include "LocalLayer.h"
+#include <QCoreApplication>
 #include <algorithm>
 
 namespace gf {
@@ -73,7 +74,7 @@ bool LocalLayer::add(const QString& path, const RasterOptions& o, float feather,
             const double t = i / 16.0;
             double lon, lat;
             if (!lonLat(s == 0 ? 0 : s == 1 ? w : t * w, s == 2 ? 0 : s == 3 ? h : t * h, lon, lat)) {
-                error = QStringLiteral("%1 : emprise incohérente avec le système de coordonnées").arg(path);
+                error = QCoreApplication::translate("Engine", "%1 : emprise incohérente avec le système de coordonnées").arg(path);
                 return false;
             }
             const double x = lonToTile(lon, 0), y = latToTile(lat, 0);
@@ -82,12 +83,12 @@ bool LocalLayer::add(const QString& path, const RasterOptions& o, float feather,
         }
     double a, b, c, d, e, g;
     if (!lonLat(w * 0.5, h * 0.5, a, b) || !lonLat(w * 0.5 + 1, h * 0.5, c, d) || !lonLat(w * 0.5, h * 0.5 + 1, e, g)) {
-        error = QStringLiteral("%1 : géoréférencement invalide").arg(path);
+        error = QCoreApplication::translate("Engine", "%1 : géoréférencement invalide").arg(path);
         return false;
     }
     auto dist = [&](double lo, double la) { return kWgsA * qHypot((lo - a) * qCos(b), la - b); };
     it.resolution = qSqrt(dist(c, d) * dist(e, g));
-    if (!(it.resolution > 1e-3) || !qIsFinite(it.resolution)) { error = QStringLiteral("%1 : taille de pixel invalide").arg(path); return false; }
+    if (!(it.resolution > 1e-3) || !qIsFinite(it.resolution)) { error = QCoreApplication::translate("Engine", "%1 : taille de pixel invalide").arg(path); return false; }
 
     const double native = std::log2(2 * kPi * kWgsA * qCos(b) / (256 * it.resolution));
     it.cover.maxLevel = qBound(0, qCeil(native - 0.2), kMaxLevel);
@@ -192,7 +193,7 @@ double LocalLayer::finestResolution() const { return m_groups.isEmpty() ? 0 : m_
 QString LocalLayer::describe() const {
     QStringList s;
     for (const Group& g : m_groups)
-        s << QStringLiteral("%1 fichier(s) à %2 m, niveaux %3 à %4").arg(g.items.size()).arg(g.resolution, 0, 'g', 3)
+        s << QCoreApplication::translate("Engine", "%1 fichier(s) à %2 m, niveaux %3 à %4").arg(g.items.size()).arg(g.resolution, 0, 'g', 3)
                  .arg(g.items[0].cover.minLevel).arg(g.items[0].cover.maxLevel);
     return s.join(QStringLiteral(" ; "));
 }

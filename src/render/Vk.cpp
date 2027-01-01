@@ -3,6 +3,7 @@
  * @brief Implémentation du socle Vulkan.
  */
 #include "Vk.h"
+#include <QCoreApplication>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -45,13 +46,13 @@ bool Context::createInstance(const QStringList& libraries, const QList<QByteArra
         GetDeviceProcAddr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(m_library.resolve("vkGetDeviceProcAddr"));
         if (GetInstanceProcAddr) break;
     }
-    if (!GetInstanceProcAddr) { error = QStringLiteral("Bibliothèque Vulkan introuvable : installer ou mettre à jour le pilote de la carte graphique."); return false; }
+    if (!GetInstanceProcAddr) { error = QCoreApplication::translate("Engine", "Bibliothèque Vulkan introuvable : installer ou mettre à jour le pilote de la carte graphique."); return false; }
 #define X(name) name = reinterpret_cast<PFN_vk##name>(GetInstanceProcAddr(nullptr, "vk" #name));
     GF_VK_GLOBAL(X)
 #undef X
     quint32 version = 0;
     if (!CreateInstance || !EnumerateInstanceVersion || EnumerateInstanceVersion(&version) != VK_SUCCESS || version < VK_API_VERSION_1_3) {
-        error = QStringLiteral("Vulkan 1.3 requis, version installée : %1.%2").arg(VK_API_VERSION_MAJOR(version)).arg(VK_API_VERSION_MINOR(version));
+        error = QCoreApplication::translate("Engine", "Vulkan 1.3 requis, version installée : %1.%2").arg(VK_API_VERSION_MAJOR(version)).arg(VK_API_VERSION_MINOR(version));
         return false;
     }
 
@@ -77,12 +78,12 @@ bool Context::createInstance(const QStringList& libraries, const QList<QByteArra
     info.enabledLayerCount = quint32(layers.size());
     info.ppEnabledLayerNames = layers.constData();
     if (const VkResult r = CreateInstance(&info, nullptr, &instance); r != VK_SUCCESS) {
-        error = QStringLiteral("Création de l'instance Vulkan impossible (code %1)").arg(int(r));
+        error = QCoreApplication::translate("Engine", "Création de l'instance Vulkan impossible (code %1)").arg(int(r));
         return false;
     }
 #define X(name) \
     name = reinterpret_cast<PFN_vk##name>(GetInstanceProcAddr(instance, "vk" #name)); \
-    if (!name) { error = QStringLiteral("Fonction Vulkan absente : vk" #name); return false; }
+    if (!name) { error = QCoreApplication::translate("Engine", "Fonction Vulkan absente : %1").arg(QStringLiteral("vk" #name)); return false; }
     GF_VK_INSTANCE(X)
 #undef X
 #define X(name) name = reinterpret_cast<PFN_vk##name>(GetInstanceProcAddr(instance, "vk" #name));
@@ -118,11 +119,11 @@ bool Context::createDevice(VkSurfaceKHR surface, QString& error) {
         VkPhysicalDeviceProperties p = {};
         GetPhysicalDeviceProperties(card, &p);
         const auto refuse = [&](const QString& why) { reasons += QStringLiteral("\n- %1 : %2").arg(QString::fromUtf8(p.deviceName), why); };
-        if (p.apiVersion < VK_API_VERSION_1_3) { refuse(QStringLiteral("Vulkan 1.3 absent, mettre à jour le pilote")); continue; }
+        if (p.apiVersion < VK_API_VERSION_1_3) { refuse(QCoreApplication::translate("Engine", "Vulkan 1.3 absent, mettre à jour le pilote")); continue; }
         VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         VkPhysicalDeviceFeatures2 f = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f13};
         GetPhysicalDeviceFeatures2(card, &f);
-        if (!f13.dynamicRendering || !f13.synchronization2 || !f.features.shaderSampledImageArrayDynamicIndexing) { refuse(QStringLiteral("fonctions requises absentes")); continue; }
+        if (!f13.dynamicRendering || !f13.synchronization2 || !f.features.shaderSampledImageArrayDynamicIndexing) { refuse(QCoreApplication::translate("Engine", "fonctions requises absentes")); continue; }
         quint32 k = 0;
         GetPhysicalDeviceQueueFamilyProperties(card, &k, nullptr);
         QList<VkQueueFamilyProperties> families(k);
@@ -135,7 +136,7 @@ bool Context::createDevice(VkSurfaceKHR surface, QString& error) {
             if (surface && (!GetPhysicalDeviceSurfaceSupportKHR || GetPhysicalDeviceSurfaceSupportKHR(card, i, surface, &shows) != VK_SUCCESS)) shows = VK_FALSE;
             if (shows) chosen = int(i);
         }
-        if (chosen < 0) { refuse(QStringLiteral("ne peut pas afficher dans cette fenêtre")); continue; }
+        if (chosen < 0) { refuse(QCoreApplication::translate("Engine", "ne peut pas afficher dans cette fenêtre")); continue; }
         const int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : 1;
         if (score <= best) continue;
         best = score;
@@ -145,7 +146,7 @@ bool Context::createDevice(VkSurfaceKHR surface, QString& error) {
         canWireframe = f.features.fillModeNonSolid;
         anisotropy = f.features.samplerAnisotropy ? qMin(8.f, p.limits.maxSamplerAnisotropy) : 1.f;
     }
-    if (best < 0) { error = QStringLiteral("Aucune carte graphique utilisable.") + reasons; return false; }
+    if (best < 0) { error = QCoreApplication::translate("Engine", "Aucune carte graphique utilisable.") + reasons; return false; }
 
     const float priority = 1.f;
     VkDeviceQueueCreateInfo q = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -166,12 +167,12 @@ bool Context::createDevice(VkSurfaceKHR surface, QString& error) {
     info.enabledExtensionCount = surface ? 1 : 0;
     info.ppEnabledExtensionNames = &swapchain;
     if (const VkResult r = CreateDevice(gpu, &info, nullptr, &device); r != VK_SUCCESS) {
-        error = QStringLiteral("Ouverture de la carte « %1 » impossible (code %2)").arg(QString::fromUtf8(properties.deviceName)).arg(int(r));
+        error = QCoreApplication::translate("Engine", "Ouverture de la carte « %1 » impossible (code %2)").arg(QString::fromUtf8(properties.deviceName)).arg(int(r));
         return false;
     }
 #define X(name) \
     name = reinterpret_cast<PFN_vk##name>(GetDeviceProcAddr(device, "vk" #name)); \
-    if (!name) { error = QStringLiteral("Fonction Vulkan absente : vk" #name); return false; }
+    if (!name) { error = QCoreApplication::translate("Engine", "Fonction Vulkan absente : %1").arg(QStringLiteral("vk" #name)); return false; }
     GF_VK_DEVICE(X)
     if (surface) { GF_VK_SWAPCHAIN(X) }
 #undef X

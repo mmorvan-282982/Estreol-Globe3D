@@ -3,6 +3,7 @@
  * @brief Implémentation du catalogue de couches.
  */
 #include "LayerCatalog.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -37,7 +38,7 @@ int addLocalFiles(QList<LayerSource>& sources, gf::LayerType type, const QString
         else if (type == gf::LayerType::Elevation && index < 0) index = i;
     }
     if (type == gf::LayerType::Imagery && imagery >= gf::GlobeRenderer::kMaxImagery) {
-        warnings << QStringLiteral("Au plus %1 couches d'imagerie").arg(gf::GlobeRenderer::kMaxImagery);
+        warnings << QCoreApplication::translate("LayerCatalog", "Au plus %1 couches d'imagerie").arg(gf::GlobeRenderer::kMaxImagery);
         return -1;
     }
     // Copie : l'ancien ensemble peut encore servir aux threads de décodage.
@@ -179,13 +180,13 @@ void linkDetails(QList<LayerSource>& sources) {
 QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList& warnings) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        error = QStringLiteral("Lecture impossible : %1").arg(path);
+        error = QCoreApplication::translate("LayerCatalog", "Lecture impossible : %1").arg(path);
         return {};
     }
     QJsonParseError parse;
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parse);
     if (parse.error != QJsonParseError::NoError) {
-        error = QStringLiteral("%1 : %2 (position %3)").arg(path, parse.errorString()).arg(parse.offset);
+        error = QCoreApplication::translate("LayerCatalog", "%1 : %2 (position %3)").arg(path, parse.errorString()).arg(parse.offset);
         return {};
     }
     QList<LayerSource> out;
@@ -200,7 +201,7 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         // Un catalogue plus récent que le programme : le dire clairement, au lieu de prendre la couche pour une image sans adresse.
         static const QStringList kTypes = {QString(), QStringLiteral("imagery"), QStringLiteral("elevation"), QStringLiteral("detail"), QStringLiteral("buildings"), QStringLiteral("vegetation"), QStringLiteral("rivers"), QStringLiteral("roads"), QStringLiteral("water")};
         if (!kTypes.contains(o.value(QStringLiteral("type")).toString())) {
-            warnings << QStringLiteral("« %1 » : type « %2 » inconnu de cette version. Le programme est plus ancien que son catalogue : recompilez tout.").arg(o.value(QStringLiteral("name")).toString(), o.value(QStringLiteral("type")).toString());
+            warnings << QCoreApplication::translate("LayerCatalog", "« %1 » : type « %2 » inconnu de cette version. Le programme est plus ancien que son catalogue : recompilez tout.").arg(o.value(QStringLiteral("name")).toString(), o.value(QStringLiteral("type")).toString());
             continue;
         }
         const bool water = o.value(QStringLiteral("type")).toString() == QLatin1String("water");
@@ -290,7 +291,7 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
             continue;
         }
         if (s.url.isEmpty() && s.tileJson.isEmpty()) {
-            warnings << QStringLiteral("« %1 » : ni « url » ni « files »").arg(s.desc.name);
+            warnings << QCoreApplication::translate("LayerCatalog", "« %1 » : ni « url » ni « files »").arg(s.desc.name);
             continue;
         }
         if (detail || buildings || plants || rivers) {
@@ -300,7 +301,7 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         int& count = relief ? elevation : imagery;
         const int limit = relief ? 20 : gf::GlobeRenderer::kMaxImagery;
         if (++count > limit) {
-            warnings << QStringLiteral("« %1 » : au plus %2 couches de ce type").arg(s.desc.name).arg(limit);
+            warnings << QCoreApplication::translate("LayerCatalog", "« %1 » : au plus %2 couches de ce type").arg(s.desc.name).arg(limit);
             continue;
         }
         out.push_back(s);
@@ -323,6 +324,6 @@ QList<LayerSource> loadCatalog(const QString& path, QString& error, QStringList&
         const QString credit = o.value(QStringLiteral("attribution")).toString();
         if (!credit.isEmpty()) s.attribution += (s.attribution.isEmpty() ? QString() : QStringLiteral("  |  ")) + credit;
     }
-    if (out.isEmpty()) error = QStringLiteral("%1 : aucune couche").arg(path);
+    if (out.isEmpty()) error = QCoreApplication::translate("LayerCatalog", "%1 : aucune couche").arg(path);
     return out;
 }

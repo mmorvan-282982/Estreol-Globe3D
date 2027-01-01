@@ -5,6 +5,7 @@
  * Écrit d'après les guides publics de Streamline 2.14 (ProgrammingGuide.md, ProgrammingGuideDLSS.md).
  */
 #include "Upscaler.h"
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <string>
 #include <type_traits>
@@ -140,9 +141,9 @@ QString Upscaler::start(const QString& directory) {
 #else
     const QString path = directory + QStringLiteral("/libsl.interposer.so");
 #endif
-    if (!QFileInfo::exists(path)) { m_status = QStringLiteral("DLSS : bibliothèques Streamline absentes du dossier streamline"); return {}; }
+    if (!QFileInfo::exists(path)) { m_status = QCoreApplication::translate("Engine", "DLSS : bibliothèques Streamline absentes du dossier streamline"); return {}; }
 #ifdef GF_CHECK_SIGNATURE
-    if (!sl::security::verifyEmbeddedSignature(path.toStdWString().c_str())) { m_status = QStringLiteral("DLSS : signature de sl.interposer.dll refusée"); return {}; }
+    if (!sl::security::verifyEmbeddedSignature(path.toStdWString().c_str())) { m_status = QCoreApplication::translate("Engine", "DLSS : signature de sl.interposer.dll refusée"); return {}; }
 #endif
     m_api = new Api;
     m_api->library.setFileName(path);
@@ -151,7 +152,7 @@ QString Upscaler::start(const QString& directory) {
     if (!read(m_api->init, "slInit") || !read(m_api->shutdown, "slShutdown") || !read(m_api->supported, "slIsFeatureSupported") ||
         !read(m_api->function, "slGetFeatureFunction") || !read(m_api->token, "slGetNewFrameToken") || !read(m_api->constants, "slSetConstants") ||
         !read(m_api->tag, "slSetTagForFrame") || !read(m_api->evaluate, "slEvaluateFeature") || !read(m_api->free, "slFreeResources")) {
-        m_status = QStringLiteral("DLSS : version de Streamline incompatible");
+        m_status = QCoreApplication::translate("Engine", "DLSS : version de Streamline incompatible");
         return {};
     }
     const std::wstring plugins = directory.toStdWString();
@@ -188,7 +189,7 @@ QString Upscaler::start(const QString& directory) {
     // Streamline can be installed without the optional neural-rendering plugin.
     if (r != sl::Result::eOk) { p.numFeaturesToLoad = 1; r = m_api->init(p, sl::kSDKVersion); }
 #endif
-    if (r != sl::Result::eOk) { m_status = QStringLiteral("DLSS : démarrage de Streamline refusé (code %1)").arg(int(r)); return {}; }
+    if (r != sl::Result::eOk) { m_status = QCoreApplication::translate("Engine", "DLSS : démarrage de Streamline refusé (code %1)").arg(int(r)); return {}; }
     m_started = true;
     return path;
 }
@@ -222,8 +223,8 @@ void Upscaler::probe(vk::Context& context) {
 #else
     m_neural = false;
 #endif
-    m_status = m_dlss ? QStringLiteral("DLSS actif") : QStringLiteral("DLSS indisponible sur cette carte (code %1)").arg(int(r));
-    m_status += m_neural ? QStringLiteral(" ; rendu neuronal DLSS-NR disponible") : QStringLiteral(" ; rendu neuronal DLSS-NR indisponible");
+    m_status = m_dlss ? QCoreApplication::translate("Engine", "DLSS actif") : QCoreApplication::translate("Engine", "DLSS indisponible sur cette carte (code %1)").arg(int(r));
+    m_status += m_neural ? QCoreApplication::translate("Engine", " ; rendu neuronal DLSS-NR disponible") : QCoreApplication::translate("Engine", " ; rendu neuronal DLSS-NR indisponible");
 }
 
 void Upscaler::renderSize(Upscale mode, int& width, int& height) {
@@ -281,7 +282,7 @@ bool Upscaler::evaluateNeural(const UpscaleFrame& f) {
         const sl::Result tokenResult = m_api->token(m_api->frame, nullptr);
         if (tokenResult != sl::Result::eOk) {
             m_neuralFailed = true;
-            m_status = QStringLiteral("DLSS-NR frame token failed (code %1)").arg(int(tokenResult));
+            m_status = QCoreApplication::translate("Engine", "DLSS-NR frame token failed (code %1)").arg(int(tokenResult));
             return false;
         }
         m_api->frameReady = true;
@@ -289,7 +290,7 @@ bool Upscaler::evaluateNeural(const UpscaleFrame& f) {
     if (!setFrameConstants(f)) {
         m_api->frameReady = false;
         m_neuralFailed = true;
-        m_status = QStringLiteral("DLSS-NR frame constants were rejected");
+        m_status = QCoreApplication::translate("Engine", "DLSS-NR frame constants were rejected");
         return false;
     }
     sl::Resource color = resource(*f.color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -307,7 +308,7 @@ bool Upscaler::evaluateNeural(const UpscaleFrame& f) {
     if (tagResult != sl::Result::eOk) {
         m_api->frameReady = false;
         m_neuralFailed = true;
-        m_status = QStringLiteral("DLSS-NR resource tagging failed (code %1)").arg(int(tagResult));
+        m_status = QCoreApplication::translate("Engine", "DLSS-NR resource tagging failed (code %1)").arg(int(tagResult));
         return false;
     }
     const sl::BaseStructure* inputs[] = {&m_api->viewport};
@@ -315,7 +316,7 @@ bool Upscaler::evaluateNeural(const UpscaleFrame& f) {
     m_api->frameReady = false;
     if (r == sl::Result::eOk) return true;
     m_neuralFailed = true;
-    m_status = QStringLiteral("Rendu neuronal DLSS-NR refusé par Streamline (code %1)").arg(int(r));
+    m_status = QCoreApplication::translate("Engine", "Rendu neuronal DLSS-NR refusé par Streamline (code %1)").arg(int(r));
     return false;
 #else
     Q_UNUSED(f);

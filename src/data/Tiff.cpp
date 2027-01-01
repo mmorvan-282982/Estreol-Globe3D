@@ -6,6 +6,7 @@
  * les prédicteurs 1 à 3, les entiers et les flottants.
  */
 #include "Raster.h"
+#include <QCoreApplication>
 #include <QCache>
 #include <QFile>
 #include <QMap>
@@ -249,22 +250,22 @@ bool TiffFile::toIfd(const Tags& t, Ifd& d, QString& error) {
         d.blockW = d.w; d.blockH = qMin(d.h, quint32(qMin(num(278, 4294967295.0), 4294967295.0)));
         d.offsets = list(273); d.sizes = list(279);
     }
-    if (!d.w || !d.h || d.w > 1u << 30 || d.h > 1u << 30 || !d.blockW || !d.blockH || !d.spp || d.spp > 64) { error = QStringLiteral("structure TIFF invalide"); return false; }
+    if (!d.w || !d.h || d.w > 1u << 30 || d.h > 1u << 30 || !d.blockW || !d.blockH || !d.spp || d.spp > 64) { error = QCoreApplication::translate("Engine", "structure TIFF invalide"); return false; }
     const auto bps = t.find(258);
-    if (bps != t.end()) for (double b : *bps) if (b != d.bits) { error = QStringLiteral("profondeurs de canaux différentes"); return false; }
-    if (d.bits != 8 && d.bits != 16 && d.bits != 32 && d.bits != 64) { error = QStringLiteral("%1 bits par canal non géré").arg(d.bits); return false; }
-    if (d.format < 1 || d.format > 3 || (d.format == 3 && d.bits < 32)) { error = QStringLiteral("type de valeurs non géré"); return false; }
+    if (bps != t.end()) for (double b : *bps) if (b != d.bits) { error = QCoreApplication::translate("Engine", "profondeurs de canaux différentes"); return false; }
+    if (d.bits != 8 && d.bits != 16 && d.bits != 32 && d.bits != 64) { error = QCoreApplication::translate("Engine", "%1 bits par canal non géré").arg(d.bits); return false; }
+    if (d.format < 1 || d.format > 3 || (d.format == 3 && d.bits < 32)) { error = QCoreApplication::translate("Engine", "type de valeurs non géré"); return false; }
     if (d.compression != 1 && d.compression != 5 && d.compression != 8 && d.compression != 32946) {
-        error = QStringLiteral("compression TIFF %1 non gérée par le lecteur intégré").arg(d.compression); return false;
+        error = QCoreApplication::translate("Engine", "compression TIFF %1 non gérée par le lecteur intégré").arg(d.compression); return false;
     }
-    if (d.predictor < 1 || d.predictor > 3 || (d.predictor == 3 && d.format != 3)) { error = QStringLiteral("prédicteur TIFF non géré"); return false; }
+    if (d.predictor < 1 || d.predictor > 3 || (d.predictor == 3 && d.format != 3)) { error = QCoreApplication::translate("Engine", "prédicteur TIFF non géré"); return false; }
     const quint64 nx = (quint64(d.w) + d.blockW - 1) / d.blockW, ny = (quint64(d.h) + d.blockH - 1) / d.blockH;
     const quint64 need = nx * ny * (d.planar == 2 ? d.spp : 1);
-    if (quint64(d.offsets.size()) < need || quint64(d.sizes.size()) < need) { error = QStringLiteral("table de blocs incomplète"); return false; }
+    if (quint64(d.offsets.size()) < need || quint64(d.sizes.size()) < need) { error = QCoreApplication::translate("Engine", "table de blocs incomplète"); return false; }
     const quint64 raw = quint64(d.blockW) * d.blockH * (d.bits / 8) * (d.planar == 2 ? 1 : d.spp);
-    if (raw > kMaxBlockBytes) { error = QStringLiteral("blocs trop grands (réécrire le fichier en tuiles)"); return false; }
+    if (raw > kMaxBlockBytes) { error = QCoreApplication::translate("Engine", "blocs trop grands (réécrire le fichier en tuiles)"); return false; }
     if (d.photometric == 3) for (quint64 v : list(320)) d.palette.push_back(quint16(v));
-    if (d.photometric == 3 && (d.bits != 8 || d.spp != 1 || d.palette.size() < 768)) { error = QStringLiteral("palette non gérée"); return false; }
+    if (d.photometric == 3 && (d.bits != 8 || d.spp != 1 || d.palette.size() < 768)) { error = QCoreApplication::translate("Engine", "palette non gérée"); return false; }
     const auto extra = list(338);
     d.alpha = !extra.isEmpty() && (extra[0] == 1 || extra[0] == 2);
     return true;
@@ -285,16 +286,16 @@ bool TiffFile::toIfd(const Tags& t, Ifd& d, QString& error) {
  */
 bool TiffFile::open(const RasterOptions& o, QString& error) {
     m_file.setFileName(path);
-    if (m_data.isEmpty() && !m_file.open(QIODevice::ReadOnly)) { error = QStringLiteral("fichier illisible"); return false; }
+    if (m_data.isEmpty() && !m_file.open(QIODevice::ReadOnly)) { error = QCoreApplication::translate("Engine", "fichier illisible"); return false; }
     m_size = quint64(m_data.isEmpty() ? m_file.size() : m_data.size());
     QByteArray h;
-    if (!bytes(0, 8, h) || !(h.startsWith("II") || h.startsWith("MM"))) { error = QStringLiteral("ce n'est pas un fichier TIFF"); return false; }
+    if (!bytes(0, 8, h) || !(h.startsWith("II") || h.startsWith("MM"))) { error = QCoreApplication::translate("Engine", "ce n'est pas un fichier TIFF"); return false; }
     m_big = h[0] == 'M';
     const quint64 magic = uintAt(raw(h) + 2, 2);
-    if (magic != 42 && magic != 43) { error = QStringLiteral("ce n'est pas un fichier TIFF"); return false; }
+    if (magic != 42 && magic != 43) { error = QCoreApplication::translate("Engine", "ce n'est pas un fichier TIFF"); return false; }
     m_bigTiff = magic == 43;
     quint64 off = uintAt(raw(h) + 4, 4);
-    if (m_bigTiff) { if (!bytes(8, 8, h)) { error = QStringLiteral("BigTIFF tronqué"); return false; } off = uintAt(raw(h), 8); }
+    if (m_bigTiff) { if (!bytes(8, 8, h)) { error = QCoreApplication::translate("Engine", "BigTIFF tronqué"); return false; } off = uintAt(raw(h), 8); }
 
     Tags main;
     QByteArray nodataText;
@@ -302,7 +303,7 @@ bool TiffFile::open(const RasterOptions& o, QString& error) {
         Tags t;
         QByteArray ascii;
         quint64 next = 0;
-        if (!parseIfd(off, t, ascii, next)) { error = QStringLiteral("répertoire TIFF corrompu"); return false; }
+        if (!parseIfd(off, t, ascii, next)) { error = QCoreApplication::translate("Engine", "répertoire TIFF corrompu"); return false; }
         Ifd d;
         QString why;
         const bool ok = toIfd(t, d, why);
@@ -316,7 +317,7 @@ bool TiffFile::open(const RasterOptions& o, QString& error) {
         }
         off = next;
     }
-    if (m_ifds.isEmpty()) { error = QStringLiteral("aucune image"); return false; }
+    if (m_ifds.isEmpty()) { error = QCoreApplication::translate("Engine", "aucune image"); return false; }
     for (const Ifd& d : m_ifds) levels.push_back({int(d.w), int(d.h)});
     const Ifd& d = m_ifds[0];
     format = QStringLiteral("GeoTIFF");
@@ -338,7 +339,7 @@ bool TiffFile::open(const RasterOptions& o, QString& error) {
     else if (scale.size() >= 2 && tie.size() >= 6) {
         const double g[6] = {tie[3] - tie[0] * scale[0], scale[0], 0, tie[4] + tie[1] * scale[1], 0, -scale[1]};
         std::copy(g, g + 6, geo);
-    } else { error = QStringLiteral("pas de géoréférencement dans le fichier"); return false; }
+    } else { error = QCoreApplication::translate("Engine", "pas de géoréférencement dans le fichier"); return false; }
     int model = 0, code = 0;
     for (qsizetype i = 4; i + 3 < keys.size(); i += 4) {
         const int key = int(keys[i]), loc = int(keys[i + 1]), val = int(keys[i + 3]);
@@ -350,8 +351,8 @@ bool TiffFile::open(const RasterOptions& o, QString& error) {
     }
     (void)model;
     epsg = o.epsg ? o.epsg : code;
-    if (!epsg || epsg == 32767) { error = QStringLiteral("système de coordonnées absent du fichier"); return false; }
-    if (!Projection::fromEpsg(epsg, m_proj)) { error = QStringLiteral("EPSG:%1 non géré par le lecteur intégré").arg(epsg); return false; }
+    if (!epsg || epsg == 32767) { error = QCoreApplication::translate("Engine", "système de coordonnées absent du fichier"); return false; }
+    if (!Projection::fromEpsg(epsg, m_proj)) { error = QCoreApplication::translate("Engine", "EPSG:%1 non géré par le lecteur intégré").arg(epsg); return false; }
     if (o.hasNodata) { hasNodata = true; nodata = o.nodata; }
     else readNodata();
     return true;
@@ -527,7 +528,7 @@ QSharedPointer<RasterFile> openTiff(const QString& path, const RasterOptions& o,
 }
 
 QSharedPointer<RasterFile> openTiffData(const QByteArray& bytes, QString& error) {
-    if (bytes.size() < 8) { error = QStringLiteral("ce n'est pas un fichier TIFF"); return nullptr; }
+    if (bytes.size() < 8) { error = QCoreApplication::translate("Engine", "ce n'est pas un fichier TIFF"); return nullptr; }
     auto f = QSharedPointer<TiffFile>::create();
     f->setData(bytes);
     if (!f->open({}, error)) return nullptr;

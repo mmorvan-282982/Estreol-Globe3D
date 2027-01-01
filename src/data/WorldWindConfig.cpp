@@ -3,6 +3,7 @@
  * @brief Implémentation de la lecture de worldwind.xml.
  */
 #include "WorldWindConfig.h"
+#include <QCoreApplication>
 #include <QFile>
 #include <QXmlStreamReader>
 #include <QtGlobal>
@@ -24,7 +25,7 @@ namespace gf {
 bool WorldWindConfig::load(const QString& path, QString& error) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        error = QStringLiteral("Lecture impossible : %1").arg(path);
+        error = QCoreApplication::translate("Engine", "Lecture impossible : %1").arg(path);
         return false;
     }
     WorldWindConfig c;
@@ -56,7 +57,7 @@ bool WorldWindConfig::load(const QString& path, QString& error) {
         return false;
     }
     if (!recognised) {
-        error = QStringLiteral("%1 : ce n'est pas un fichier de configuration WorldWind").arg(path);
+        error = QCoreApplication::translate("Engine", "%1 : ce n'est pas un fichier de configuration WorldWind").arg(path);
         return false;
     }
     *this = c;
