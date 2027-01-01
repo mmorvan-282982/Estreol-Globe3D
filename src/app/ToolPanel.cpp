@@ -298,7 +298,7 @@ QWidget* ToolPanel::buildQuality() {
     f->addRow(check(tr("Lissage des contours"), tr("Supprime l'effet d'escalier sur les toits, les murs et les crêtes"), s.smoothEdges));
     f->addRow(check(tr("Ombres de contact"), tr("Assombrit le pied des murs, les cours et les rues étroites, en vue proche"), s.contactShadows));
     f->addRow(check(tr("Photo aérienne sur les toits"), tr("Remplace la teinte arbitraire des toits par la photo affichée au sol, si elle est assez détaillée"), s.roofPhotos));
-    f->addRow(check(tr("Grands monuments et ponts visibles de loin"), tr("Tour Eiffel, viaduc de Millau, Golden Gate... restent affichés quand les bâtiments voisins ne le sont plus"), s.farMonuments));
+    f->addRow(check(tr("Grands monuments et ponts visibles de loin"), tr("Tour Eiffel, Taj Mahal, Golden Gate, Stonehenge... restent affichés quand les bâtiments voisins ne le sont plus"), s.farMonuments));
     auto* facades = new QCheckBox(tr("Vraies photos sur les façades"));
     facades->setChecked(s.facadePhotos);
     facades->setToolTip(tr("De près, cherche des photos libres sur Panoramax et Wikimedia Commons pour habiller les façades et corriger hauteurs et toits. Les coordonnées de la zone "

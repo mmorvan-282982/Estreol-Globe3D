@@ -140,7 +140,7 @@ struct RenderSettings {
     bool roofPhotos = true;      ///< Photo aérienne sur les toits
     bool bestLayer = true;       ///< À chaque endroit, la photo du sol la plus fine passe devant les autres
     bool facadePhotos = true;    ///< Photos de rue sur les murs
-    bool farMonuments = true;    ///< Tour Eiffel, grands ponts... dessinés de loin
+    bool farMonuments = true;    ///< Tour Eiffel, grands ponts, patrimoine mondial... dessinés de loin
     bool wallTextures = true;    ///< Façades en relief selon le type de bâtiment et le lieu
     float windStrength = 0.35f;  ///< Force du vent dans les arbres, de 0 (immobiles) à 1 (tempête)
     float treeDensity = 1.f;     ///< Part des arbres dessinés, de 0 à 1

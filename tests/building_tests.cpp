@@ -213,6 +213,7 @@ static void monuments() {
     const auto known = [](double lat, double lon, double height) { const LandmarkSite* s = knownLandmark(lat * kDeg, lon * kDeg, height, 5000); return s ? s->kind : Landmark::None; };
     CHECK(known(48.8530, 2.3499, 35) == Landmark::Gothic && known(41.8902, 12.4922, 48) == Landmark::Arena && known(48.8583, 2.2945, 300) == Landmark::Iron);
     CHECK(known(-13.1633, -72.5456, 5) == Landmark::Ruin && known(39.9163, 116.3972, 5) == Landmark::Imperial && known(48.8604, 2.3385, 28) == Landmark::Palace && known(29.9792, 31.1342, 138) == Landmark::Pyramid);
+    CHECK(known(47.0822, 2.3993, 37) == Landmark::Gothic && known(19.8876, 86.0945, 30) == Landmark::Khmer && known(40.5892, -4.1477, 20) == Landmark::Palace && !knownLandmark(47.0822 * kDeg, 2.3993 * kDeg, 9, 120));   // autres biens du patrimoine mondial ; une maison voisine n'en est pas un
     CHECK(known(48.8530, 2.3499, 4) == Landmark::None && known(48.8570, 2.3499, 35) == Landmark::None && known(0, 0, 50) == Landmark::None);
 
     // Une tour de cathédrale haute de 69 m, sans autre attribut que sa hauteur, n'est pas un immeuble de verre.
@@ -387,6 +388,29 @@ static void openModels() {
     CHECK(hits(tower, {0.3, -90, 20}, {0.3, 90, 20}) == 0 && hits(tower, {-90, 0.3, 30}, {90, 0.3, 30}) == 0 && hits(tower, {-50, -90, 9}, {-50, -20, 9}) == 0 && hits(tower, {0.7, 0.4, 330}, {0.7, 0.4, 200}) > 0);
     find("Pont du Gard").build(gard);
     CHECK(hits(gard, {-20, 8 - 142.35 / 12, 5}, {20, 8 - 142.35 / 12, 5}) == 0 && hits(gard, {-20, 0, 30}, {20, 0, 30}) == 0 && hits(gard, {-20, 0, 45}, {20, 0, 45}) == 0 && hits(gard, {-20, 0, 40.9}, {20, 0, 40.9}) > 0);
+
+    // Patrimoine mondial : les vides qui font le monument sont ouverts, la matière est là où il faut.
+    QList<ModelVertex> gate, stones, tower2, temple, bridge;
+    find("Torii d'Itsukushima").build(gate);
+    CHECK(hits(gate, {0.1, -20, 5}, {0.1, 20, 5}) == 0 && hits(gate, {5.45, -20, 5}, {5.45, 20, 5}) >= 2 && hits(gate, {0.1, 0.1, 30}, {0.1, 0.1, 14}) >= 1);
+    find("Stonehenge").build(stones);
+    const auto ring = [](double stone, double r, double h) { const double a = kPi / 2 - (stone - 0.5) * 2 * kPi / 30; return Vec3d{r * qCos(a), r * qSin(a), h}; };
+    CHECK(hits(stones, ring(0.5, 13, 2), ring(0.5, 18, 2)) == 0 && hits(stones, ring(0.5, 13, 4.5), ring(0.5, 18, 4.5)) >= 2);   // entre les pierres 30 et 1 : on passe, sous un linteau
+    CHECK(hits(stones, ring(1, 14, 2), ring(1, 17, 2)) >= 2 && hits(stones, ring(13, 14, 2), ring(13, 17, 2)) == 0);   // pierre 1 debout, pierre 13 disparue
+    find("Tour de Pise").build(tower2);
+    double least[2] = {1e9, 1e9}, last[2] = {-1e9, -1e9};   // étendue au pied, puis au sommet
+    for (const ModelVertex& v : std::as_const(tower2)) { const int k = v.h > 54 ? 1 : v.h > -1 && v.h < 2 ? 0 : -1; if (k >= 0) { least[k] = qMin(least[k], v.y); last[k] = qMax(last[k], v.y); } }
+    CHECK(qAbs((least[1] + last[1] - least[0] - last[0]) / 2 - 3.8) < 0.3 && find("Tour de Pise").bearing == 180);   // environ 3,9 m de dévers, vers le sud
+    find("Parthénon").build(temple);
+    CHECK(hits(temple, {0.3, 0.3, 60}, {0.3, 0.3, 3}) == 0 && hits(temple, {-30, 33.7 / 16 * 1.0, 6}, {-12, 33.7 / 16 * 1.0, 6}) == 0);   // pas de toit ; jour entre deux colonnes
+    find("Vieux pont de Mostar").build(bridge);
+    CHECK(hits(bridge, {-10, 0.2, 12}, {10, 0.2, 12}) == 0 && hits(bridge, {-10, 0.2, 19.3}, {10, 0.2, 19.3}) >= 2);
+    for (const ModelSite& s : modelSites()) {   // chaque ouvrage apparaît dans sa tuile, même vide, une seule fois
+        const TileId t{15, int(lonToTile(s.lon * kDeg, 15)), int(latToTile(s.lat * kDeg, 15))};
+        BuildingMesh alone;
+        CHECK(decodeBuildings({}, t, BuildingSchema(), alone) && alone.onlyModels && !alone.outlines.isEmpty() && alone.vertices.size() > 500);
+        for (qsizetype k = 0; k < modelSites().size(); ++k) if (&modelSites()[k] == &s) { int seen = 0; for (const BuildingOutline& o : std::as_const(alone.outlines)) seen += o.traits.model == k + 1; CHECK(seen == 1); }
+    }
 
     // Dans une tuile : la boîte de la carte laisse la place au modèle, le voisin reste ; refaire l'opération ne change rien.
     const auto tileOf = [&](const ModelSite& s) { return TileId{15, int(lonToTile(s.lon * kDeg, 15)), int(latToTile(s.lat * kDeg, 15))}; };

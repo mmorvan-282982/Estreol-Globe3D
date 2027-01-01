@@ -174,7 +174,7 @@ Chaque mur prend la meilleure source disponible :
 
 **Monuments.** Quatorze familles ont leur relief propre, profond de 1,2 m au lieu de 0,45, et un couronnement au dernier étage : gothique, arcades romaines, pagode, colonnade antique, arcs persans et
 ottomans, forteresse, treillis de fer, palais impérial, palais classique, ruine, pyramide, grès sculpté khmer ou indien, basilique, marbres de Toscane. L'architecture vient, dans l'ordre, des attributs OSM (`building:architecture`, `religion`, `historic:civilization`, `castle_type`, `start_date`...), puis d'une liste
-d'une centaine de lieux célèbres reconnus à leur position (`knownLandmark` dans `src/core/Facades.cpp`), qui marche avec toutes les sources et hors ligne. Les parties OSM d'un monument, qui ne portent
+d'environ cent cinquante lieux célèbres reconnus à leur position (`knownLandmark` dans `src/core/Facades.cpp`), qui marche avec toutes les sources et hors ligne. Les parties OSM d'un monument, qui ne portent
 souvent qu'une hauteur, héritent de son aspect. Sur un mur courbe, les travées se suivent sans coupure d'un point du contour à l'autre.
 
 **Formes des monuments.** Un monument n'est plus une boîte : toits de tuiles débordants aux angles relevés et étages en retrait pour une pagode ou un palais impérial, combles d'ardoise pour un palais,
@@ -195,7 +195,7 @@ Saint-Paul de Londres et le Capitole ont leurs cotes propres (`domeSites`) ; leu
 
 **Monuments et ponts ajourés.** Une carte décrit un volume plein : la tour Eiffel devenait une pyramide, l'Arc de triomphe un immeuble, et un pont n'existait pas. Quinze ouvrages sont maintenant construits en mètres
 d'après leurs cotes (`src/data/OpenModels.cpp`) et remplacent les volumes de la carte : tour Eiffel, tour de Tokyo, arcs de l'Étoile et du Carrousel, Grande Arche, porte de Brandebourg, Gateway Arch, Golden Gate, ponts de
-Brooklyn et du 25-Avril, Tower Bridge, Harbour Bridge de Sydney, viaduc de Millau, pont du Gard, pont Alexandre-III. S'y ajoutent, sans liste : tout bâtiment rectangulaire que la BD TOPO ou OSM nomme « arc de triomphe », percé d'un passage
+Brooklyn et du 25-Avril, Tower Bridge, Harbour Bridge de Sydney, viaduc de Millau, pont du Gard, pont Alexandre-III. Quinze biens du patrimoine mondial suivent la même règle, voir plus bas. S'y ajoutent, sans liste : tout bâtiment rectangulaire que la BD TOPO ou OSM nomme « arc de triomphe », percé d'un passage
 voûté ; tout amphithéâtre d'un seul tenant, creusé de gradins ; toute tour de fer d'un seul contour, à jour.
 
 - **Transparence** : le vide n'est pas une texture translucide, qu'il faudrait trier. `shaders/lattice.glsl` calcule la part de chaque pixel couverte par une barre et écarte les autres (`discard`), donc ce qui est derrière se voit
@@ -212,6 +212,21 @@ Les sculptures de l'Étoile et les quadriges sont des volumes simplifiés. Les h
 ![Monuments et ponts ajourés, avant et après](docs/monuments-ajoures.jpg)
 
 *Géométrie et shaders du projet (`building.vert`, `building.frag`, `building_shadow.frag`), exécutés par un pilote OpenGL logiciel hors de l'application, sans atmosphère ni passes finales. Emprises d'origine simplifiées.*
+
+**Patrimoine mondial de l'UNESCO.** Un contour et une hauteur ne décrivent ni une statue, ni un cercle de pierres levées, ni une coque. Quinze biens sont donc construits en mètres (`src/data/HeritageModels.cpp`) :
+Taj Mahal, opéra de Sydney, statue de la Liberté, Christ rédempteur de Rio, pyramide de Kukulcán, moai d'Ahu Tongariki, Stonehenge, pont du Forth, tour de Pise, Parthénon, vieux pont de Mostar, temple du Ciel, torii
+d'Itsukushima, Angkor Vat, Borobudur. Ils ont les mêmes propriétés que les ouvrages ajourés : présents même si la carte ne connaît aucun bâtiment à cet endroit (Stonehenge, moai, torii en mer), visibles de loin, ombres exactes,
+place et cap à corriger dans `data/monuments.json`. Une cinquantaine d'autres biens (Bourges, Alhambra, Karnak, Konarak, Hué, Potala, Tikal...) reçoivent l'architecture qui leur convient par leur position.
+
+![Patrimoine mondial](docs/patrimoine-mondial.jpg)
+
+*Géométrie du projet, dessinée hors de l'application par un programme de contrôle : éclairage, sol et joints de pierre simplifiés, sans les textures ni les shaders du moteur.*
+
+- **Cotes** : Wikipédia et Structurae (Taj Mahal, Sydney, Kukulcán, Forth, Mostar, Borobudur, Parthénon, Pise, Christ), National Park Service (Liberté), English Heritage (Stonehenge), ville de Pékin (temple du Ciel), office de
+  tourisme de Miyajima (torii). Le détail et ce qui est estimé sont écrits en tête de chaque fonction.
+- **À vérifier sur la photo aérienne** : les caps, sauf Kukulcán ; la position d'Ahu Tongariki, écrite de mémoire ; celle du pont du Forth, incertaine d'une centaine de mètres dans l'axe ; les positions de la cinquantaine d'autres biens, écrites de mémoire.
+- **Simplifié** : sculptures en volumes, place des coques de Sydney, taille de chaque moai, pierres bleues et pierres couchées de Stonehenge, lacunes du Parthénon.
+- La Liste compte plus de mille biens. Les autres gardent les règles générales ; les sites naturels et les centres historiques n'ont pas de forme propre.
 
 - Les positions de la liste ont été écrites de mémoire : à vérifier. Une forme déduite est plausible, pas relevée : coupole centrale, étages d'une pagode ou hauteur de murs en ruine peuvent différer de la réalité. Terrasses de Machu Picchu : ce sont celles du relief et de la photo aérienne.
 

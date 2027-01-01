@@ -282,9 +282,28 @@ const LandmarkSite* knownLandmark(double latRad, double lonRad, double height, d
         {39.6548, 66.9757, 100, L::Islamic}, {32.6546, 51.6777, 80, L::Islamic}, {31.6239, -7.9936, 50, L::Islamic}, {37.8789, -4.7794, 90, L::Islamic},   // Registan, Ispahan, Koutoubia, Cordoue
         {51.5081, -0.0761, 100, L::Fortress}, {43.2064, 2.3646, 90, L::Fortress}, {55.9486, -3.1999, 100, L::Fortress},   // Tour de Londres, Carcassonne, Édimbourg
         {41.9031, 12.4663, 55, L::Fortress}, {43.9509, 4.8075, 70, L::Fortress}, {47.4701, -0.5600, 90, L::Fortress}, {40.9525, -4.1325, 45, L::Fortress},   // château Saint-Ange, palais des Papes, Angers, Ségovie
-        {48.8583, 2.2945, 75, L::Iron}, {35.6586, 139.7454, 45, L::Iron}};   // tours Eiffel et de Tokyo
+        {48.8583, 2.2945, 75, L::Iron}, {35.6586, 139.7454, 45, L::Iron},   // tours Eiffel et de Tokyo
+        // Autres biens du patrimoine mondial ; l'emprise minimale écarte les maisons voisines.
+        {48.6360, -1.5114, 45, L::Gothic, 300}, {47.0822, 2.3993, 70, L::Gothic, 1000}, {51.2798, 1.0830, 85, L::Gothic, 600}, {50.7747, 6.0839, 40, L::Gothic, 300},   // Mont-Saint-Michel, Bourges, Canterbury, Aix-la-Chapelle
+        {39.8571, -4.0236, 65, L::Gothic, 1500}, {39.6592, -8.8260, 80, L::Gothic, 800}, {38.6979, -9.2068, 120, L::Gothic, 1500}, {38.6916, -9.2160, 25, L::Fortress, 150},   // Tolède, Batalha, Jerónimos et tour de Belém à Lisbonne
+        {42.8806, -8.5447, 65, L::Basilica, 1500}, {19.4344, -99.1332, 65, L::Basilica, 1500},   // Saint-Jacques-de-Compostelle, Mexico
+        {40.5892, -4.1477, 140, L::Palace, 3000}, {49.7928, 9.9389, 100, L::Palace, 2000}, {52.4042, 13.0385, 60, L::Palace, 800}, {52.4014, 13.0157, 80, L::Palace, 2000},   // Escurial, Wurtzbourg, Sanssouci et Nouveau Palais à Potsdam
+        {51.8414, -1.3610, 90, L::Palace, 1500}, {59.3217, 17.8864, 80, L::Palace, 1000}, {56.0390, 12.6215, 75, L::Palace, 1000, 0xC8B694, 0x6E9C8C},   // Blenheim, Drottningholm, Kronborg
+        {50.9663, 10.3065, 90, L::Fortress, 200}, {37.1770, -3.5899, 110, L::Islamic, 200, 0xC4936C, 0xA86E4C},   // Wartburg, Alhambra
+        {40.4200, 15.0053, 50, L::Temple, 500}, {37.2896, 13.5920, 35, L::Temple, 300}, {34.0061, 36.2042, 45, L::Temple, 800},   // Paestum, Agrigente, Baalbek
+        {25.7188, 32.6573, 180, L::Temple, 400, 0xC8A878}, {25.6995, 32.6391, 110, L::Temple, 400, 0xC8A878}, {24.0252, 32.8844, 50, L::Temple, 200, 0xC8AE86},   // Karnak, Louxor, Philae
+        {29.8713, 31.2165, 60, L::Pyramid, 4000}, {29.8086, 31.2061, 90, L::Pyramid, 15000}, {29.7903, 31.2093, 80, L::Pyramid, 12000}, {16.9383, 33.7492, 220, L::Pyramid, 60, 0x8E6E52},   // Saqqarah, Dahchour, Méroé
+        {20.3596, -89.7714, 35, L::Pyramid, 800}, {17.4838, -92.0464, 35, L::Pyramid, 600}, {17.2221, -89.6234, 30, L::Pyramid, 400},   // Uxmal, Palenque, Tikal
+        {35.6815, 10.1040, 75, L::Islamic, 1500, 0xD8BE92}, {36.4339, 48.7967, 35, L::Islamic, 300}, {39.7758, 64.4147, 90, L::Islamic, 500},   // Kairouan, Soltaniyeh, Boukhara
+        {28.5933, 77.2507, 50, L::Islamic, 800, 0xA85A42, 0xECE6DA}, {27.1795, 78.0211, 230, L::Fortress, 400, 0xA5563E},   // tombeau de Humayun, fort d'Agra
+        {19.8876, 86.0945, 50, L::Khmer, 200}, {24.8530, 79.9197, 30, L::Khmer, 150, 0xB89870}, {10.7828, 79.1318, 60, L::Khmer, 200, 0xB08A66}, {12.6164, 80.1993, 25, L::Khmer, 60}, {24.6960, 84.9914, 30, L::Khmer, 150},   // Konarak, Khajuraho, Thanjavur, Mahabalipuram, Bodh-Gaya
+        {13.4350, 103.8893, 90, L::Khmer}, {13.4619, 103.8715, 110, L::Khmer}, {15.7640, 108.1240, 120, L::Khmer, 20, 0xA0664A},   // Ta Prohm, Preah Khan, Mi Son
+        {16.4698, 107.5773, 200, L::Imperial, 100, 0, 0xD29A34}, {39.9998, 116.2737, 45, L::Imperial, 100, 0, 0xC8963C}, {37.5794, 126.9910, 150, L::Imperial, 60, 0, 0x5A605E}, {35.7900, 129.3320, 90, L::Imperial, 60, 0, 0x5A605E},   // Hué, palais d'Été, Changdeokgung, Bulguksa
+        {29.6578, 91.1169, 130, L::Fortress, 400, 0xE6DED0, 0x8A3A2C},   // Potala
+        {36.7581, 139.5989, 90, L::Pagoda, 60}, {34.8893, 135.8077, 35, L::Pagoda, 60, 0xA8442E}, {34.6830, 135.8315, 50, L::Pagoda, 60, 0x6E4A34}};   // Nikko, Byodo-in, Kofuku-ji
+    const double shrink = 6371000.0 * qCos(latRad);
     for (const auto& s : kSites) {
-        const double north = (latRad - s.lat * kDeg) * 6371000.0, east = (lonRad - s.lon * kDeg) * 6371000.0 * qCos(latRad);
+        const double north = (latRad - s.lat * kDeg) * 6371000.0, east = (lonRad - s.lon * kDeg) * shrink;
         if (north * north + east * east < s.radius * s.radius && area >= s.area && (height >= 6 || s.kind == L::Ruin || s.kind == L::Khmer || s.kind == L::Imperial || s.glass)) return &s;
     }
     return nullptr;

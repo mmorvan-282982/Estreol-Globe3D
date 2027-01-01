@@ -58,7 +58,7 @@ A semi-transparent panel over the 3D view; its opacity can be adjusted and is re
   - *Antialiasing*: reduces jagged edges.
   - *Contact shadows*: darkens wall bases, courtyards and narrow streets; fades out at roughly 2–5 km.
   - *Aerial imagery on roofs*: uses the ground image when it is at least zoom level 15. Walls keep an approximate tint.
-  - *Large monuments and bridges visible from afar*: the Eiffel Tower, Golden Gate and 13 other open structures are built from their real dimensions, with see-through lattices and matching shadows. Positions and bearings can be corrected in `data/monuments.json`; several bearings are estimates.
+  - *Large monuments and bridges visible from afar*: the Eiffel Tower, Golden Gate, 13 other open structures and 15 UNESCO World Heritage sites (Taj Mahal, Sydney Opera House, Stonehenge, Angkor Wat, Borobudur...) are built from their published dimensions, with some parts estimated, with see-through lattices and matching shadows. Positions and bearings can be corrected in `data/monuments.json`; several bearings are estimates.
   - *Street photos on buildings*: see “Street photos”.
   - *Sharpening*: enhances existing detail across the image.
 - **Vegetation**: wind strength, proportion of trees drawn, and grass and crop draw distances.
