@@ -414,6 +414,18 @@ static void openModels() {
     QList<ModelVertex> palace;
     find("Potala").build(palace);
     CHECK(hits(palace, {0, -200, 85}, {0, 200, 85}) >= 2 && hits(palace, {-200, 9.7, 106.5}, {200, 9.7, 106.5}) >= 2 && hits(palace, {70, -200, 108}, {70, 200, 108}) == 0);   // le palais Rouge domine le palais Blanc
+    QList<ModelVertex> giza, petra, wall;
+    find("Grande pyramide de Gizeh").build(giza);
+    find("Trésor de Pétra").build(petra);
+    find("Grande Muraille de Mutianyu").build(wall);
+    const auto bounds = [](const QList<ModelVertex>& m, int axis) {
+        double low = 1e9, high = -1e9;
+        for (const ModelVertex& v : m) { const double p = axis == 0 ? v.x : axis == 1 ? v.y : v.h; low = qMin(low, p); high = qMax(high, p); }
+        return qMakePair(low, high);
+    };
+    CHECK(qAbs(bounds(giza, 0).first + bounds(giza, 0).second) < 0.1 && qAbs(bounds(giza, 2).second - 138.8) < 0.1);
+    CHECK(bounds(petra, 0).second - bounds(petra, 0).first > 30 && qAbs(bounds(petra, 2).second - 39.5) < 0.1);
+    CHECK(bounds(wall, 1).second - bounds(wall, 1).first > 450 && qAbs(bounds(wall, 2).second - 11.5) < 0.1);
     for (const ModelSite& s : modelSites()) {   // chaque ouvrage apparaît dans sa tuile, même vide, une seule fois
         const TileId t{15, int(lonToTile(s.lon * kDeg, 15)), int(latToTile(s.lat * kDeg, 15))};
         BuildingMesh alone;

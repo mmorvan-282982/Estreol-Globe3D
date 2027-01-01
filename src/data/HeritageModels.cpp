@@ -6,6 +6,7 @@
  */
 #include "HeritageModels.h"
 #include "ModelShaper.h"
+#include <iterator>
 #include <numeric>
 #include <tuple>
 #include <vector>
@@ -463,6 +464,86 @@ void kukulkan(QList<ModelVertex>& out) {
     m.block(-7.3, 7.3, -6.9, 6.9, 28.2, 28.6, edge, 0, true);
     m.block(-7.0, 7.0, -6.6, 6.6, 28.6, 29.5, stone, 0.1);
     m.block(-7.2, 7.2, -6.8, 6.8, 29.5, 30.0, edge, 0, true);
+}
+
+// ---- Égypte ----
+
+void greatPyramid(QList<ModelVertex>& out) {
+    // Base de 230,3 m et hauteur actuelle de 138,8 m ; les assises sont regroupées en 96 bandes régulières.
+    Shaper m{out};
+    constexpr double half = 115.15, base = -2.0, top = 138.8;
+    const Skin limestone = masonry({198, 180, 148}, FacadeStyle::Pyramid), course = masonry({185, 164, 131}, FacadeStyle::Pyramid);
+    constexpr int bands = 96;
+    for (int k = 0; k < bands; ++k) {
+        const double h0 = base + (top - base) * k / bands, h1 = base + (top - base) * (k + 1) / bands;
+        const double r0 = half * (1 - qMax(0.0, h0) / top), r1 = half * (1 - h1 / top);
+        const P low[4] = {{-r0, -r0, h0}, {r0, -r0, h0}, {r0, r0, h0}, {-r0, r0, h0}};
+        const P high[4] = {{-r1, -r1, h1}, {r1, -r1, h1}, {r1, r1, h1}, {-r1, r1, h1}};
+        const Skin& stone = k % 8 == 7 ? course : limestone;
+        for (int side = 0; side < 4; ++side) {
+            const int next = (side + 1) % 4;
+            const P face = (low[side] + low[next]) * 0.5;
+            m.quad(low[side], low[next], high[next], high[side], face, stone);
+        }
+    }
+}
+
+void petraTreasury(QList<ModelVertex>& out) {
+    // Façade d'environ 25 m sur 39,5 m ; la paroi rocheuse et les sculptures sont schématiques.
+    Shaper m{out};
+    const Skin rock = masonry({168, 91, 67}, FacadeStyle::Ruin), sandstone = masonry({202, 125, 92}, FacadeStyle::Classical);
+    const Skin trim = plain({185, 103, 74}), shadow = plain({62, 42, 37});
+    const Front front{0, -8, 0};
+    m.block(-15.5, 15.5, -8.5, 8.5, -2, 28, rock);
+    m.block(-14, 14, -8.9, -8.2, -1.5, 1.1, sandstone, 0.3);
+    m.block(-2.2, 2.2, -9.05, -8.92, 0, 6.4, shadow);
+
+    for (double x : {-10.8, -5.3, 5.3, 10.8}) {
+        m.lathe(x, -8.8, {{0.72, 0}, {0.72, 0.7}, {0.43, 1.0}, {0.43, 9.7}, {0.72, 10.0}, {0.72, 10.8}, {0.96, 11.0}}, sandstone, 12);
+        m.block(x - 1.1, x + 1.1, -9.4, -8.4, 10.8, 11.6, trim, 0.15);
+    }
+    m.beam(front(-13.5, 1.0, 12), front(13.5, 1.0, 12), 1.0, 1.1, trim);
+    m.beam(front(-12.7, 1.0, 13.3), front(12.7, 1.0, 13.3), 0.55, 0.45, sandstone);
+
+    for (double x : {-7.6, -2.5, 2.5, 7.6}) {
+        m.lathe(x, -8.9, {{0.53, 14.0}, {0.53, 14.6}, {0.36, 14.9}, {0.36, 22.8}, {0.56, 23.1}, {0.56, 24.0}, {0.8, 24.2}}, sandstone, 12);
+        m.block(x - 0.9, x + 0.9, -9.4, -8.4, 23.9, 24.7, trim, 0.12);
+    }
+    m.beam(front(-10.2, 1.0, 25.0), front(10.2, 1.0, 25.0), 0.9, 0.8, trim);
+    const RingPoint pedimentCells[3] = {{0, 0}, {1, 0}, {0.5, 1}};
+    m.triangle(front(-10.0, 1.0, 25.4), front(10.0, 1.0, 25.4), front(0, 1.0, 34.0), front(0, -1, 0), sandstone, pedimentCells);
+    m.lathe(0, -8.8, {{0.9, 34.0}, {1.6, 34.4}, {1.6, 35.0}, {1.2, 35.3}, {1.2, 36.0}, {0.9, 36.4}, {0.9, 37.7}, {0.45, 38.3}, {0.02, 39.5}}, trim, 16);
+}
+
+// ---- Grande Muraille ----
+
+void mutianyuWall(QList<ModelVertex>& out) {
+    // Tronçon courbe d'environ 500 m ; chemin, créneaux et tours sont une restitution simplifiée.
+    Shaper m{out};
+    const Skin stone = masonry({184, 171, 148}, FacadeStyle::Ruin), cap = masonry({201, 188, 163}, FacadeStyle::Ruin);
+    const P path[] = {{-38, -240, 3.2}, {-16, -176, 3.2}, {18, -108, 3.2}, {43, -38, 3.2}, {30, 34, 3.2}, {5, 105, 3.2}, {-28, 174, 3.2}, {-45, 240, 3.2}};
+    for (qsizetype i = 0; i + 1 < qsizetype(std::size(path)); ++i) {
+        m.beam(path[i], path[i + 1], 6.4, 6.4, stone);
+        P a = path[i], b = path[i + 1];
+        a.h = b.h = 6.8;
+        m.beam(a, b, 7.1, 0.8, cap);
+        const double length = norm(b - a);
+        for (double d = 8; d < length - 4; d += 11) {
+            const P p = mix(a, b, d / length);
+            m.block(p.x - 0.55, p.x + 0.55, p.y - 0.55, p.y + 0.55, 7.2, 8.1, cap);
+        }
+    }
+    for (int i : {0, 2, 4, 6, 7}) {
+        const P& p = path[i];
+        m.block(p.x - 7.5, p.x + 7.5, p.y - 8.5, p.y + 8.5, -0.5, 9.2, stone, 0.6);
+        m.block(p.x - 8.0, p.x + 8.0, p.y - 9.0, p.y + 9.0, 9.2, 10.0, cap);
+        for (double x : {-5.6, -2.8, 0.0, 2.8, 5.6})
+            for (double y : {-6.3, 6.3})
+                m.block(p.x + x - 0.55, p.x + x + 0.55, p.y + y - 0.6, p.y + y + 0.6, 10.0, 11.5, cap);
+        for (double y : {-3.2, 0.0, 3.2})
+            for (double x : {-6.3, 6.3})
+                m.block(p.x + x - 0.6, p.x + x + 0.6, p.y + y - 0.55, p.y + y + 0.55, 10.0, 11.5, cap);
+    }
 }
 
 void tongariki(QList<ModelVertex>& out) {
@@ -1571,7 +1652,10 @@ QList<ModelSite> heritageSites() {
         {"Angkor Vat", 13.412500, 103.866670, 90, 196, 262, 65, 0, {{-85, -115}, {85, -115}, {85, 80}, {-85, 80}}, angkor},
         {"Borobudur", -7.607950, 110.203810, 0, 130, 130, 35, 0, {{-55, -55}, {55, -55}, {55, 55}, {-55, 55}}, borobudur},
         {"Mont-Saint-Michel", 48.636030, -1.511390, 0, 330, 330, 151.6, 0, {{-155, -70}, {-95, 105}, {120, 115}, {40, -165}}, montSaintMichel},
-        {"Potala", 29.657780, 91.116940, 0, 430, 224, 117, 0, {{-150, -110}, {-50, -110}, {50, -110}, {150, -110}}, potala}};
+        {"Potala", 29.657780, 91.116940, 0, 430, 224, 117, 0, {{-150, -110}, {-50, -110}, {50, -110}, {150, -110}}, potala},
+        {"Grande pyramide de Gizeh", 29.979200, 31.134200, 0, 231, 231, 138.8, 0, {{-115.5, -115.5}, {115.5, -115.5}, {115.5, 115.5}, {-115.5, 115.5}}, greatPyramid},
+        {"Trésor de Pétra", 30.322000, 35.451700, 0, 34, 24, 39.5, 0, {{-17, -12}, {17, -12}, {17, 12}, {-17, 12}}, petraTreasury},
+        {"Grande Muraille de Mutianyu", 40.431900, 116.570400, 0, 140, 520, 11.5, 0, {{-65, -250}, {65, -250}, {65, 250}, {-65, 250}}, mutianyuWall}};
 }
 
 } // namespace gf

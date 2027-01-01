@@ -213,18 +213,19 @@ Les sculptures de l'Étoile et les quadriges sont des volumes simplifiés. Les h
 
 *Géométrie et shaders du projet (`building.vert`, `building.frag`, `building_shadow.frag`), exécutés par un pilote OpenGL logiciel hors de l'application, sans atmosphère ni passes finales. Emprises d'origine simplifiées.*
 
-**Patrimoine mondial de l'UNESCO.** Un contour et une hauteur ne décrivent ni une statue, ni un cercle de pierres levées, ni une coque. Quinze biens sont donc construits en mètres (`src/data/HeritageModels.cpp`) :
+**Patrimoine mondial de l'UNESCO.** Un contour et une hauteur ne décrivent ni une statue, ni un cercle de pierres levées, ni une coque. Vingt biens sont donc construits en mètres (`src/data/HeritageModels.cpp`) :
 Taj Mahal, opéra de Sydney, statue de la Liberté, Christ rédempteur de Rio, pyramide de Kukulcán, moai d'Ahu Tongariki, Stonehenge, pont du Forth, tour de Pise, Parthénon, vieux pont de Mostar, temple du Ciel, torii
-d'Itsukushima, Angkor Vat, Borobudur. Ils ont les mêmes propriétés que les ouvrages ajourés : présents même si la carte ne connaît aucun bâtiment à cet endroit (Stonehenge, moai, torii en mer), visibles de loin, ombres exactes,
-place et cap à corriger dans `data/monuments.json`. Une cinquantaine d'autres biens (Bourges, Alhambra, Karnak, Konarak, Hué, Potala, Tikal...) reçoivent l'architecture qui leur convient par leur position.
+d'Itsukushima, Angkor Vat, Borobudur, Mont-Saint-Michel, Potala, grande pyramide de Gizeh, Trésor de Pétra et tronçon de la Grande Muraille à Mutianyu. Ils ont les mêmes propriétés que les ouvrages ajourés : présents même si la carte ne connaît aucun bâtiment à cet endroit (Stonehenge, moai, torii en mer), visibles de loin, ombres exactes,
+place et cap à corriger dans `data/monuments.json`. Les nouvelles formes ajoutent des assises à la pyramide, une façade sculptée au Trésor et des tours, créneaux et un tracé courbe à la Muraille ; leurs dimensions et positions restent des approximations à recaler.
+Une cinquantaine d'autres biens (Bourges, Alhambra, Karnak, Konarak, Hué, Tikal...) reçoivent l'architecture qui leur convient par leur position. Les modèles uniques sont ajoutés par lots ; ce lot ne remplace aucun modèle personnalisé existant, mais remplace les volumes génériques de la carte dans son emprise.
 
 ![Patrimoine mondial](docs/patrimoine-mondial.jpg)
 
 *Géométrie du projet, dessinée hors de l'application par un programme de contrôle : éclairage, sol et joints de pierre simplifiés, sans les textures ni les shaders du moteur.*
 
-- **Cotes** : Wikipédia et Structurae (Taj Mahal, Sydney, Kukulcán, Forth, Mostar, Borobudur, Parthénon, Pise, Christ), National Park Service (Liberté), English Heritage (Stonehenge), ville de Pékin (temple du Ciel), office de
+- **Cotes** : Wikipédia et Structurae (Taj Mahal, Sydney, Kukulcán, Forth, Mostar, Borobudur, Parthénon, Pise, Christ, pyramide de Gizeh, Trésor de Pétra), National Park Service (Liberté), English Heritage (Stonehenge), ville de Pékin (temple du Ciel), office de
   tourisme de Miyajima (torii). Le détail et ce qui est estimé sont écrits en tête de chaque fonction.
-- **À vérifier sur la photo aérienne** : les caps, sauf Kukulcán ; la position d'Ahu Tongariki, écrite de mémoire ; celle du pont du Forth, incertaine d'une centaine de mètres dans l'axe ; les positions de la cinquantaine d'autres biens, écrites de mémoire.
+- **À vérifier sur la photo aérienne** : les caps, sauf Kukulcán ; la position d'Ahu Tongariki, écrite de mémoire ; celle du pont du Forth, incertaine d'une centaine de mètres dans l'axe ; le tracé du tronçon de Mutianyu ; les positions de la cinquantaine d'autres biens, écrites de mémoire.
 - **Simplifié** : sculptures en volumes, place des coques de Sydney, taille de chaque moai, pierres bleues et pierres couchées de Stonehenge, lacunes du Parthénon.
 - La Liste compte plus de mille biens. Les autres gardent les règles générales ; les sites naturels et les centres historiques n'ont pas de forme propre.
 
