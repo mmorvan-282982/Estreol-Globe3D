@@ -59,7 +59,10 @@ jobs:
           New-Item -ItemType Directory -Force $licenseDestination | Out-Null
           $licenseFile = Join-Path $licenseDestination 'LGPL-3.0.txt'
           Invoke-WebRequest -Uri 'https://www.gnu.org/licenses/lgpl-3.0.txt' -OutFile $licenseFile
-          if (-not (Test-Path $licenseFile) -or (Get-Item $licenseFile).Length -lt 10000) {
+          $licenseText = Get-Content -LiteralPath $licenseFile -Raw
+          if ($licenseText -notmatch 'GNU LESSER GENERAL PUBLIC LICENSE' -or
+              $licenseText -notmatch 'Version 3, 29 June 2007' -or
+              $licenseText -notmatch 'Library\.\s*$') {
             throw 'Qt LGPLv3 license text download failed'
           }
 
