@@ -405,6 +405,15 @@ static void openModels() {
     CHECK(hits(temple, {0.3, 0.3, 60}, {0.3, 0.3, 3}) == 0 && hits(temple, {-30, 33.7 / 16 * 1.0, 6}, {-12, 33.7 / 16 * 1.0, 6}) == 0);   // pas de toit ; jour entre deux colonnes
     find("Vieux pont de Mostar").build(bridge);
     CHECK(hits(bridge, {-10, 0.2, 12}, {10, 0.2, 12}) == 0 && hits(bridge, {-10, 0.2, 19.3}, {10, 0.2, 19.3}) >= 2);
+    QList<ModelVertex> mont;
+    find("Mont-Saint-Michel").build(mont);
+    double peak = 0, off = 0;
+    for (const ModelVertex& v : std::as_const(mont)) if (v.h > peak) { peak = v.h; off = qHypot(v.x, v.y); }
+    CHECK(qAbs(peak - 151.6) < 0.2 && off < 1.5);   // l'archange, à l'aplomb de la croisée
+    CHECK(hits(mont, {0.3, -300, 130}, {0.3, 300, 130}) >= 2 && hits(mont, {-300, 0.3, 50}, {300, 0.3, 50}) >= 2 && hits(mont, {-160, 0.3, 90}, {-60, 0.3, 90}) == 0);
+    QList<ModelVertex> palace;
+    find("Potala").build(palace);
+    CHECK(hits(palace, {0, -200, 85}, {0, 200, 85}) >= 2 && hits(palace, {-200, 9.7, 106.5}, {200, 9.7, 106.5}) >= 2 && hits(palace, {70, -200, 108}, {70, 200, 108}) == 0);   // le palais Rouge domine le palais Blanc
     for (const ModelSite& s : modelSites()) {   // chaque ouvrage apparaît dans sa tuile, même vide, une seule fois
         const TileId t{15, int(lonToTile(s.lon * kDeg, 15)), int(latToTile(s.lat * kDeg, 15))};
         BuildingMesh alone;
