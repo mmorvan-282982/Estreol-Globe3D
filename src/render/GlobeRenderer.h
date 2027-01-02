@@ -152,6 +152,9 @@ struct RenderSettings {
     bool clusteredVegetation = false;   ///< Regroupement spatial des arbres et cultures au loin
     Upscale upscale = Upscale::Auto;   ///< Taille de rendu et cumul des images
     bool neural = false;         ///< Rendu neuronal de DLSS 5, s'il est disponible
+    bool rayTracing = true;      ///< Ombres, rebonds et reflets par lancer de rayons, si la carte sait le faire
+    bool fineTextures = true;    ///< Photos du sol affinées par un petit réseau de neurones, de près
+    bool lighthouses = true;     ///< Feux tournants des phares, la nuit
     bool sharpen = true;         ///< Accentuation de l'image
     float sharpness = 0.4f;      ///< Force de l'accentuation, de 0 à 1
     /** @brief Taille maximale d'un texel à l'écran (pixels) ; plus grand = moins de tuiles. */
@@ -206,6 +209,7 @@ struct RenderStats {
     int baseLayer = -1;   ///< Photo du sol montrée au point visé, -1 si aucune
     double baseResolution = 0;   ///< Finesse de ce qui est montré au point visé (m par pixel)
     int renderWidth = 0, renderHeight = 0;   ///< Taille de calcul de la scène
+    int raySolids = 0;   ///< Objets donnés aux rayons, 0 sans lancer de rayons
 };
 
 /**
@@ -323,6 +327,8 @@ public:
      * @return vrai s'il faut dessiner en continu
      */
     bool animated() const { return m_animated; }
+    /** @brief Dit si la carte graphique sait lancer des rayons. */
+    bool canTraceRays() const { return m_vk && m_vk->rays && m_rayPipelines; }
 
     /**
      * @brief Remet une tuile au moteur ; peut être appelé depuis tout thread.
@@ -373,6 +379,8 @@ public:
 private:
     /** @brief Jeu de liaisons, avec sa réserve pour pouvoir le rendre. */
     struct DescriptorSet { VkDescriptorSet handle = VK_NULL_HANDLE; VkDescriptorPool pool = VK_NULL_HANDLE; };
+    /** @brief Sommet de bâtiment gardé pour le lancer de rayons. */
+    struct RayCorner { float pos[3], height, index; };
     /** @brief Carré d'herbe ou de culture posé sur le relief. */
     struct SownTuft { Tuft tuft; float pos[3]; float ground; float slope[2]; };   ///< Position à l'altitude 0, relative au centre de la tuile ; altitude ; pente vers l'est et le nord
     /** @brief Semis d'un carré de végétation. */
@@ -392,6 +400,11 @@ private:
         double retryAt = 0;   ///< Date du prochain essai après un échec (s)
         int baked = 0;   ///< Relief : arbres et bâtiments qu'il contient déjà, selon VegetationMesh::Baked
         QSharedPointer<BuildingMesh> mesh;   ///< Bâtiments, sans leurs sommets une fois transférés
+        QList<RayCorner> corners;   ///< Sommets gardés pour le lancer de rayons, sans les treillis
+        QList<quint32> cornerFaces;   ///< Orientation et teinte de chaque triangle
+        QList<int> cornerFirst;   ///< Premier de ces sommets dans chaque cellule, puis la fin
+        QList<bool> open;   ///< Cellules qui contiennent un treillis
+        QList<float> ground;   ///< Altitude sous chaque bâtiment (m)
         vk::Buffer vertices, bases;   ///< Tampons : sommets, altitude du sol de chaque bâtiment
         qsizetype bytes = 0;   ///< Mémoire graphique des bâtiments (octets)
         quint64 epoch = 0;   ///< Version du relief sur laquelle les bâtiments sont posés, 0 si aucune
@@ -406,6 +419,7 @@ private:
     /** @brief Chaînes de traitement, dans l'ordre de buildPipelines(). */
     enum Pipeline {
         Terrain, TerrainWire, TerrainShadow, Building, BuildingWire, BuildingShadow, Tree, TreeWire, TreeShadow, Contact, Indirect, Haze, Mirror, Glow, Composite, Smooth, Sharpen, Temporal,
+        TerrainRays, BuildingRays, TreeRays, IndirectRays, MirrorRays,   ///< Variantes compilées avec GF_RAYS, absentes si la carte ne lance pas de rayons
         Transmittance, OceanSpectrum, OceanFft, OceanMaps, kPipelines
     };
     /**
@@ -544,11 +558,13 @@ private:
         float foam, clarity, waveBlend, shadowSoftness, padding, waveScale[2], time, windAngle, foamThreshold, foamKeep;
         qint32 columns, shadowCount, atmosphere, stars, contactShadows, roofPhoto, facades, temporal, history, wallTextures;
         float indirect, haze, mirror, glow, wetness, ground, nightLights, spare;
+        float lampPlace[8][4], lampLight[8][4], lampBeams[8][4];
+        qint32 lampCount, rays, fineTexture, rayFrame;
     };
     // Règle std140 : un vec2 commence à un multiple de 8 octets, un vec3 ou un vec4 à un multiple de 16. Un champ ajouté sans en tenir compte décale tous
     // les suivants : le shader lirait alors le vent à la place de l'heure, et l'eau serait figée, sans aucun message.
     static_assert(offsetof(FrameData, sunDir) % 16 == 0 && offsetof(FrameData, camKm) % 16 == 0 && offsetof(FrameData, tan) % 8 == 0, "FrameData : voir common.glsl");
-    static_assert(offsetof(FrameData, waveScale) == 528 && offsetof(FrameData, time) == 536 && offsetof(FrameData, spare) == 620 && sizeof(FrameData) == 624, "FrameData : voir common.glsl");
+    static_assert(offsetof(FrameData, waveScale) == 528 && offsetof(FrameData, time) == 536 && offsetof(FrameData, spare) == 620 && offsetof(FrameData, lampPlace) == 624 && sizeof(FrameData) == 1024, "FrameData : voir common.glsl");
     /** @brief Données d'une tuile de terrain, celles de terrain_draw.glsl ; les images suivent. */
     struct TerrainDraw {
         float offset[3], skirt, heightUv[4];
@@ -828,6 +844,8 @@ private:
     struct Block {
         TileKey key;   ///< Tuile de bâtiments
         int first = 0, count = 0;   ///< Sommets de la cellule
+        TileId cell;   ///< Cellule
+        int place = 0;   ///< Son rang dans la tuile
         bool visible = true;   ///< Faux pour une cellule hors champ, dessinée seulement dans les ombres
     };
     /**
@@ -854,7 +872,42 @@ private:
      * @param origin origine des coordonnées de rendu (m, ECEF)
      * @param box volume d'ombre, ou nullptr pour la vue
      */
-    void drawBlocks(const Vec3d& origin, const ShadowBox* box);
+    void drawBlocks(const Vec3d& origin, const ShadowBox* box, bool openOnly = false);
+    // --- Lancer de rayons, dans GlobeRays.cpp -----------------------------------------
+    /** @brief Objet touché par les rayons, tel que rays.glsl le lit. */
+    struct RaySolid { quint32 faces[2]; quint32 kind, unused; float tint[4]; };
+    /** @brief Structure d'une cellule de bâtiments ou d'une tuile de relief. */
+    struct RaySolidMesh {
+        vk::Buffer shape, store;   ///< Triangles et leurs attributs ; structure
+        VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+        VkDeviceAddress address = 0, faces = 0;   ///< Adresses de la structure et des attributs
+        quint64 epoch = 0, lastUse = 0;   ///< Version du relief ; dernière image où elle a servi
+        float exaggeration = 1;
+        const void* mesh = nullptr;   ///< Données d'origine, seulement comparées
+        TileId source{-1, 0, 0};   ///< Tuile d'altitudes, pour le relief
+    };
+    /** @brief Structure haute d'une image. */
+    struct RayTop { vk::Buffer instances, solids, store; VkAccelerationStructureKHR handle = VK_NULL_HANDLE; };
+    /**
+     * @brief Prépare la géométrie proche de la caméra pour les rayons.
+     * @param tiles tuiles de terrain visibles
+     */
+    void buildRays(const QList<VisibleTile>& tiles);
+    bool buildSolid(RaySolidMesh& s, const QList<float>& corners, const QList<quint32>& faces);
+    bool raise(const VkAccelerationStructureGeometryKHR& g, quint32 count, VkAccelerationStructureTypeKHR type, VkBuildAccelerationStructureFlagsKHR flags, vk::Buffer& store, VkAccelerationStructureKHR& handle, VkDeviceAddress& address);
+    void dropSolid(RaySolidMesh& s);
+    void freeRays();
+    void keepCorners(Texture& t, const BuildingMesh& m);
+    /**
+     * @brief Choisit les phares allumés et oriente leur optique.
+     * @param sun direction vers le Soleil
+     */
+    void placeLamps(const Vec3d& sun);
+    QHash<TileKey, RaySolidMesh> m_solids;   ///< Structures gardées ; source -1 pour le relief
+    RayTop m_rayTops[kInFlight];
+    bool m_rayPipelines = false;   ///< Vrai si les variantes GF_RAYS sont prêtes
+    bool m_raysOn = false, m_raysComplete = false;   ///< Rayons utilisables dans cette image ; tous les bâtiments proches y sont
+    QList<Beacon> m_beacons;   ///< Feux des phares connus
     /** @brief Case de la table des photos, lue par building.frag. */
     struct Photo {
         quint32 tile = 0;   ///< Réserve + 1, puis place à partir du bit 8 ; 0 si la case est vide

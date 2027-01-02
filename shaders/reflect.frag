@@ -1,5 +1,10 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifdef GF_RAYS                           // variante compilée avec -DGF_RAYS, pour les cartes qui lancent des rayons
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#endif
 #include "common.glsl"
 // REFLETS DE LA SCÈNE, suivis à l'écran
 //
@@ -17,16 +22,17 @@ BIND(2, 3) uniform sampler2D uMatter;
 BIND(2, 4) uniform sampler2D uNormal;
 
 #include "screen.glsl"
+#ifdef GF_RAYS
+BIND(0, 1) uniform sampler2D uTransmittance;
+#include "atmosphere.glsl"
+#include "rays.glsl"
+#include "raylight.glsl"
+#endif
 
 const int STEPS = 40;
 
-void main() {
-    oMirror = vec4(0.0);
-    ivec2 px = ivec2(gl_FragCoord.xy), size = textureSize(uDepth, 0);
-    float share = texelFetch(uMatter, px, 0).a, depth = texelFetch(uDepth, px, 0).r;
-    if (share < 0.015 || depth <= 0.0) return;
-    vec3 p = placeAt((vec2(px) + 0.5) / vec2(size), depth), view = normalize(p), n = toCamera(unpackNormal(texelFetch(uNormal, px, 0).rg)), r = reflect(view, n);
-    if (dot(r, n) < 0.0) return;
+// Suit le rayon à l'écran ; sans effet sur oMirror s'il ne rencontre rien.
+void follow(ivec2 px, ivec2 size, vec3 p, vec3 n, vec3 r) {
     float far = min(p.z * 2.0 + 60.0, 4000.0), before = 0.0, start = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     p += n * p.z * 0.0006;              // décollé de sa propre surface
     for (int i = 0; i < STEPS; ++i) {
@@ -57,4 +63,22 @@ void main() {
         }
         before = t;
     }
+}
+
+void main() {
+    oMirror = vec4(0.0);
+    ivec2 px = ivec2(gl_FragCoord.xy), size = textureSize(uDepth, 0);
+    float share = texelFetch(uMatter, px, 0).a, depth = texelFetch(uDepth, px, 0).r;
+    if (share < 0.015 || depth <= 0.0) return;
+    vec3 p = placeAt((vec2(px) + 0.5) / vec2(size), depth), view = normalize(p), n = toCamera(unpackNormal(texelFetch(uNormal, px, 0).rg)), r = reflect(view, n);
+    if (dot(r, n) < 0.0) return;
+    follow(px, size, p, n, r);
+#ifdef GF_RAYS
+    // Ce que l'écran ne montre pas : façade vue de dos, immeuble hors du cadre. L'écran garde la priorité, car lui seul a les arbres.
+    if (oMirror.a < 0.98) {
+        vec3 up = normalize(uCamKm), from = liftOff(toWorld(p), toWorld(n)), dir = normalize(toWorld(r));
+        Hit h;
+        if (meet(from, dir, 3000.0, HOUSES | GROUND, h)) oMirror = vec4(mix(min(radianceAt(from, dir, h, up), vec3(4.0)), oMirror.rgb, oMirror.a), 1.0);
+    }
+#endif
 }

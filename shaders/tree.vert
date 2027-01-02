@@ -59,7 +59,8 @@ void main() {
     vTint = aTint.rgb * aTint.rgb * 0.6;
     vLight = vec2(aPart.w, z);
     vRel = aBase + p;
+    if (layer > 25.5 && (dot(aSlope, aSlope) > 0.0012 || uShift != vec3(0.0))) vRel -= uUp * 2.0;   // l'eau d'une rizière est horizontale : rien sur une pente, et pas d'ombre
     // Une herbe rase est plus basse que l'erreur du relief affiché : son point est avancé vers l'œil, ce qui ne le déplace pas à l'écran.
-    float ahead = (1.0 - smoothstep(0.5, 1.6, height)) * min(1.2, 0.04 * length(vRel)) * (dot(uShift, uShift) > 0.0 ? 0.0 : 1.0);
+    float ahead = (1.0 - smoothstep(0.5, 1.6, height)) * min(1.6, 0.14 + 0.08 * length(vRel)) * (dot(uShift, uShift) > 0.0 ? 0.0 : 1.0);
     gl_Position = uViewProj * vec4(vRel * (1.0 - ahead / max(length(vRel), 1.0)) + uShift, 1.0);
 }

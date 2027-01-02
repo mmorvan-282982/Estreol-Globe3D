@@ -148,24 +148,54 @@ bool Context::createDevice(VkSurfaceKHR surface, QString& error) {
     }
     if (best < 0) { error = QCoreApplication::translate("Engine", "Aucune carte graphique utilisable.") + reasons; return false; }
 
+    // Lancer de rayons : facultatif. GF_RAYONS=0 dans l'environnement l'écarte, pour comparer ou contourner un pilote défaillant.
+    rays = false;
+    if (qgetenv("GF_RAYONS") != QByteArray("0")) {
+        quint32 k = 0;
+        EnumerateDeviceExtensionProperties(gpu, nullptr, &k, nullptr);
+        QList<VkExtensionProperties> offered(k);
+        EnumerateDeviceExtensionProperties(gpu, nullptr, &k, offered.data());
+        const auto has = [&](const char* name) { for (const VkExtensionProperties& e : std::as_const(offered)) if (std::strcmp(e.extensionName, name) == 0) return true; return false; };
+        if (has(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) && has(VK_KHR_RAY_QUERY_EXTENSION_NAME) && has(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME)) {
+            VkPhysicalDeviceRayQueryFeaturesKHR query = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+            VkPhysicalDeviceAccelerationStructureFeaturesKHR structure = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, &query};
+            VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &structure};
+            VkPhysicalDeviceFeatures2 f = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f12};
+            GetPhysicalDeviceFeatures2(gpu, &f);
+            rays = query.rayQuery && structure.accelerationStructure && f12.bufferDeviceAddress;
+            VkPhysicalDeviceAccelerationStructurePropertiesKHR limits = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+            VkPhysicalDeviceProperties2 p = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &limits};
+            GetPhysicalDeviceProperties2(gpu, &p);
+            scratchAlign = qMax(quint32(1), limits.minAccelerationStructureScratchOffsetAlignment);
+        }
+    }
     const float priority = 1.f;
     VkDeviceQueueCreateInfo q = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     q.queueFamilyIndex = family;
     q.queueCount = 1;
     q.pQueuePriorities = &priority;
+    VkPhysicalDeviceRayQueryFeaturesKHR query = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    query.rayQuery = VK_TRUE;
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR structure = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, &query};
+    structure.accelerationStructure = VK_TRUE;
+    VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &structure};
+    f12.bufferDeviceAddress = VK_TRUE;
     VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    if (rays) f13.pNext = &f12;
     f13.dynamicRendering = VK_TRUE;
     f13.synchronization2 = VK_TRUE;
     VkPhysicalDeviceFeatures2 f = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f13};
     f.features.shaderSampledImageArrayDynamicIndexing = VK_TRUE;
     f.features.samplerAnisotropy = anisotropy > 1.f;
     f.features.fillModeNonSolid = canWireframe;
-    const char* swapchain = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    QList<const char*> extensions;
+    if (surface) extensions.append(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    if (rays) for (const char* e : {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME}) extensions.append(e);
     VkDeviceCreateInfo info = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f};
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &q;
-    info.enabledExtensionCount = surface ? 1 : 0;
-    info.ppEnabledExtensionNames = &swapchain;
+    info.enabledExtensionCount = quint32(extensions.size());
+    info.ppEnabledExtensionNames = extensions.constData();
     if (const VkResult r = CreateDevice(gpu, &info, nullptr, &device); r != VK_SUCCESS) {
         error = QCoreApplication::translate("Engine", "Ouverture de la carte « %1 » impossible (code %2)").arg(QString::fromUtf8(properties.deviceName)).arg(int(r));
         return false;
@@ -175,6 +205,11 @@ bool Context::createDevice(VkSurfaceKHR surface, QString& error) {
     if (!name) { error = QCoreApplication::translate("Engine", "Fonction Vulkan absente : %1").arg(QStringLiteral("vk" #name)); return false; }
     GF_VK_DEVICE(X)
     if (surface) { GF_VK_SWAPCHAIN(X) }
+#undef X
+#define X(name) \
+    name = reinterpret_cast<PFN_vk##name>(GetDeviceProcAddr(device, "vk" #name)); \
+    if (!name) rays = false;
+    if (rays) { GF_VK_RAYS(X) }
 #undef X
     GetDeviceQueue(device, family, 0, &queue);
     GetPhysicalDeviceMemoryProperties(gpu, &m_types);
@@ -252,6 +287,9 @@ bool Context::allocate(const VkMemoryRequirements& need, VkMemoryPropertyFlags w
     VkMemoryAllocateInfo info = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     info.allocationSize = block.size;
     info.memoryTypeIndex = block.type;
+    VkMemoryAllocateFlagsInfo reachable = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};   // les shaders lisent certains tampons par leur adresse
+    reachable.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    if (rays && !images) info.pNext = &reachable;
     if (AllocateMemory(device, &info, nullptr, &block.memory) != VK_SUCCESS) {
         block.size = info.allocationSize = need.size;   // mémoire presque pleine : juste ce qu'il faut
         if (AllocateMemory(device, &info, nullptr, &block.memory) != VK_SUCCESS) return false;
@@ -307,6 +345,12 @@ Buffer Context::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, bool h
     b.size = info.size;
     b.mapped = host ? block.mapped + b.memory.offset : nullptr;
     return b;
+}
+
+VkDeviceAddress Context::address(const Buffer& b) const {
+    VkBufferDeviceAddressInfo info = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+    info.buffer = b.handle;
+    return GetBufferDeviceAddress(device, &info);
 }
 
 Image Context::createImage(const ImageDesc& d) {

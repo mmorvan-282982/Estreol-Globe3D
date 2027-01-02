@@ -1,5 +1,10 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifdef GF_RAYS                           // variante compilée avec -DGF_RAYS, pour les cartes qui lancent des rayons
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#endif
 #include "common.glsl"
 // LUMIÈRE INDIRECTE, un rebond en espace écran
 //
@@ -16,11 +21,38 @@ BIND(2, 1) uniform sampler2D uDepth;
 BIND(2, 4) uniform sampler2D uNormal;
 
 #include "screen.glsl"
+#ifdef GF_RAYS
+BIND(0, 1) uniform sampler2D uTransmittance;
+#include "atmosphere.glsl"
+#include "rays.glsl"
+#include "raylight.glsl"
+#endif
 
 const float REACH = 45.0;               // portée (m) : une rue et les étages qui la bordent
 const float MAX_SHARE = 0.55;           // portée maximale, en part de la hauteur de l'écran
 const int SAMPLES = 28;
 const float GAIN = 2.4;                 // tient lieu des rebonds suivants et de ce qui est hors de l'écran
+
+#ifdef GF_RAYS
+// Avec le lancer de rayons, chaque pixel envoie trois rayons dans l'hémisphère qu'il voit. Le terrain et les façades ont déjà été éclairés comme si tout le ciel était visible : un rayon
+// qui touche quelque chose remplace donc la lumière du ciel par celle de ce qu'il a touché. Le résultat peut être négatif : c'est l'assombrissement d'une cour.
+const int RAYS = 3;
+vec3 traced(vec3 p, vec3 n, ivec2 px, vec3 up) {
+    vec3 a, b, from = liftOff(p, n), sum = vec3(0.0), sky = skyLight(up);
+    axesOf(n, a, b);
+    // Seize tirages répartis sur un motif de 4 × 4 pixels : composite.frag en fait la moyenne.
+    float base = pattern(px), spin = uTemporal == 1 ? float(uRayFrame & 15) * 0.61803 : 0.0;
+    for (int i = 0; i < RAYS; ++i) {
+        float k = base * float(RAYS) + float(i) + 0.5, u = fract(k / (16.0 * float(RAYS)) + spin), t = 6.2831853 * fract(k * 0.61803399 + spin * 1.7), r = sqrt(u);
+        vec3 dir = a * (r * cos(t)) + b * (r * sin(t)) + n * sqrt(max(1.0 - u, 0.0));
+        Hit h;
+        if (!meet(from, dir, 120.0, HOUSES | GROUND, h)) continue;
+        // Les rebonds suivants ne sont pas tracés : un gain fixe en tient lieu. Le ciel n'est retiré qu'au-dessus de l'horizon, car une façade n'a jamais reçu que celui-là.
+        sum += min(radianceAt(from, dir, h, up), vec3(3.0)) * 1.6 - sky * 0.6 * step(0.0, dot(dir, up));
+    }
+    return sum / float(RAYS);
+}
+#endif
 
 void main() {
     oLight = vec4(0.0);
@@ -32,6 +64,11 @@ void main() {
     if (strength <= 0.0) return;
     vec3 n = toCamera(unpackNormal(texelFetch(uNormal, at, 0).rg));
     reach = min(reach, MAX_SHARE * float(size.y));
+#ifdef GF_RAYS
+    vec3 place = toWorld(p), high = normalize(uCamKm);
+    float dusk = 1.0 - smoothstep(-0.12, 0.02, dot(high, uSunDir));
+    if (dusk < 0.5) { oLight = vec4(traced(place, toWorld(n), px, high) * strength, 1.0); return; }   // la nuit, les fenêtres visibles éclairent mieux la rue
+#endif
 
     float turn = pattern(px) * 6.2831853 / 16.0, start = fract(pattern(px) * 0.61803);
     vec3 sum = vec3(0.0);

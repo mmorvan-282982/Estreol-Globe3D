@@ -53,4 +53,10 @@ BLOCK(0, 0, std140) uniform Frame {
     // Lumière avancée, de 0 (sans) à 1 : rebond, brume, reflets, éclat, sol mouillé, grain du sol, fenêtres la nuit.
     float uIndirect, uHaze, uMirror, uGlow;
     float uWetness, uGround, uNightLights, uSpare;
+    // Phares : place par rapport à la caméra (m) et force du faisceau ; couleur ; éclats par groupe, écart entre eux (rad), groupes, orientation (rad).
+    vec4 uLampPlace[8], uLampLight[8], uLampBeams[8];
+    int uLampCount;
+    int uRays;                          // 1 si cette image se sert du lancer de rayons
+    int uFineTexture;                   // 1 pour affiner les photos par réseau de neurones
+    int uRayFrame;                      // numéro d'image pour les tirages, 0 sans cumul
 };

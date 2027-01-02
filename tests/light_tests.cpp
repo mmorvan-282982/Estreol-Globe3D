@@ -168,6 +168,17 @@ int main(int argc, char** argv) {
     CHECK(mean(lamps, 0, 0, kW, kH) > mean(night, 0, 0, kW, kH) + 1);
     CHECK(change(night, with(&RenderSettings::glow, 1.f, -20)) >= 0);
 
+    // Rayons : sans carte compatible, l'image reste la même ; avec elle, ils changent la lumière sans la dérégler.
+    s.r.settings.indirectLight = 1;
+    s.r.settings.rayTracing = false;
+    const QByteArray maps = s.draw(35);
+    s.r.settings.rayTracing = true;
+    const QByteArray rays = s.draw(35);
+    std::printf("rayons %s : clarté %.1f sans, %.1f avec, %d volumes\n", s.r.canTraceRays() ? "possibles" : "impossibles", mean(maps, 0, 0, kW, kH), mean(rays, 0, 0, kW, kH), int(s.r.stats.raySolids));
+    CHECK(s.r.canTraceRays() ? change(maps, rays) > 0.05 && s.r.stats.raySolids > 0 : change(maps, rays) < 0.01);
+    CHECK(std::abs(mean(maps, 0, 0, kW, kH) - mean(rays, 0, 0, kW, kH)) < 20);
+    s.off();
+
     // Trente lieux, dont les images ont trente tailles différentes : plus que de réserves. Les anciennes laissent leur place, et la photo reste visible.
     s.layers(15);
     const double home = s.cam.lon;

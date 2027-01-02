@@ -104,6 +104,21 @@ mouvement, et applique le rendu neuronal après l'agrandissement à la résoluti
 
 Le rendu neuronal peut modifier ou inventer de la lumière et des détails. Il ne convient pas pour interpréter une image ou faire des mesures.
 
+### Rendu avancé (NVIDIA RTX)
+
+Panneau *Paramètres*, carte « Rendu avancé (NVIDIA RTX) ». Les trois options sont cochées au départ et mémorisées (`rayons`, `textures_ia`, `phares`).
+
+![Rue, avant et après les rayons](docs/rayons-avant-apres.jpg)
+
+- **Éclairage par lancer de rayons** : ombres du soleil exactes, lumière renvoyée par les façades et le sol, reflets des bâtiments hors de l'écran. Il faut une carte et un pilote qui offrent `VK_KHR_ray_query`
+  et `VK_KHR_acceleration_structure` (GeForce RTX, et cartes AMD ou Intel équivalentes). Sinon la case est grisée et les cartes d'ombre servent comme avant. `GF_RAYONS=0` (variable d'environnement) l'interdit, pour comparer ou isoler une panne.
+  Les arbres et les treillis ne sont pas dans la scène des rayons : leurs ombres viennent toujours des cartes d'ombre. Voir `src/render/GlobeRays.cpp`, `shaders/rays.glsl`, `shaders/raylight.glsl`.
+- **Textures affinées par IA** : quand on est plus près que la finesse de la photo aérienne, un petit réseau (`shaders/finetexture.glsl`) redresse les contours au lieu de les étaler. Mesure sur des captures qu'il n'a jamais vues :
+  33,6 dB, contre 32,4 dB en lecture linéaire et 32,9 dB en bicubique. Le gain est donc visible sur les bords, mais modeste. Il n'ajoute aucune information : ne pas l'utiliser pour mesurer. Pour l'entraîner sur d'autres images : `tools/train_fine_texture.py`.
+- **Faisceaux des phares** : voir « Ports et phares ».
+
+Le principe s'inspire de RTX Kit (rayons, *neural shaders*), mais **aucune bibliothèque NVIDIA n'est ajoutée** : tout repose sur des extensions Vulkan standard et du GLSL ordinaire. DLSS reste une option séparée, voir ci-dessus.
+
 ## Panneau des données
 
 Les panneaux sont empilés à gauche de la vue. Un seul peut être ouvert à la fois : en ouvrir un replie les autres ; cliquer sur celui qui est
@@ -220,6 +235,23 @@ Les sculptures de l'Étoile et les quadriges sont des volumes simplifiés. Les h
 
 *Géométrie et shaders du projet (`building.vert`, `building.frag`, `building_shadow.frag`), exécutés par un pilote OpenGL logiciel hors de l'application, sans atmosphère ni passes finales. Emprises d'origine simplifiées.*
 
+**Grande Muraille.** Le tronçon de Mutianyu est construit sur 2 250 m, avec 23 tours dont la triple tour de Zhengguantai, un double rang de créneaux et un chemin de ronde en marches. Chaque morceau suit le relief.
+Les deux bouts et la longueur viennent de sources publiques ; **le tracé entre les deux est estimé**. Pour le caler sur la photo aérienne, ajouter dans `data/monuments.json`, à l'entrée « Grande Muraille de Mutianyu »,
+`"trace": [[lat, lon], [lat, lon], …]` : les tours se répartissent le long de ce tracé.
+
+![Grande Muraille](docs/grande-muraille.jpg)
+
+**Ports et phares.** (`src/data/HarbourModels.cpp`)
+
+- **Quais** : un appontement (`man_made=pier` dans OSM, classe `pier` d'OpenMapTiles) devient un tablier de bois sur pieux, avec bittes et échelles ; un quai, une jetée ou un bassin devient un ouvrage de pierre avec défenses.
+  Les noms lus dans la BD TOPO (`construction_lineaire`, `construction_surfacique` ; « Quai », « Jetée », « Ponton ») ont été écrits de mémoire : à vérifier avec l'édition utilisée. Un quai absent de la carte n'est pas inventé.
+- **Phares** : 32 phares célèbres (Créac'h, Cordouan, Île Vierge, Eckmühl, Ar-Men, Hatteras, Gênes…), et tout `man_made=lighthouse` d'OSM quand Overpass répond. La lampe s'allume quand le soleil est couché ; son faisceau tourne, éclaire la brume, le sol et les murs. Au plus huit feux à la fois.
+  Les rythmes, certaines hauteurs et les silhouettes sont de mémoire, à vérifier. **Ne pas utiliser pour la navigation.**
+
+![Port et phare](docs/ports-phares.jpg)
+
+*Images du moteur sur des terrains d'essai inventés, calculées par un pilote Vulkan logiciel.*
+
 **Patrimoine mondial de l'UNESCO.** Un contour et une hauteur ne décrivent ni une statue, ni un cercle de pierres levées, ni une coque. Vingt biens sont donc construits en mètres (`src/data/HeritageModels.cpp`) :
 Taj Mahal, opéra de Sydney, statue de la Liberté, Christ rédempteur de Rio, pyramide de Kukulcán, moai d'Ahu Tongariki, Stonehenge, pont du Forth, tour de Pise, Parthénon, vieux pont de Mostar, temple du Ciel, torii
 d'Itsukushima, Angkor Vat, Borobudur, Mont-Saint-Michel, Potala, grande pyramide de Gizeh, Trésor de Pétra et tronçon de la Grande Muraille à Mutianyu. Ils ont les mêmes propriétés que les ouvrages ajourés : présents même si la carte ne connaît aucun bâtiment à cet endroit (Stonehenge, moai, torii en mer), visibles de loin, ombres exactes,
@@ -327,6 +359,9 @@ une culture, selon l'indice le plus sûr :
 
 La teinte vient de la photo. Une terre nue reste nue, une moisson faite devient un chaume, une culture n'est en fleur que si la photo le montre. La barre d'état donne la
 culture de la parcelle visée, avec « déclarée » ou « estimée ». La distance d'affichage se règle dans le panneau *Végétation* ; au-delà, la photo suffit.
+
+Le blé et le riz mûr ont des épis et des panicules en volume et une lisière franche ; le riz en herbe pousse dans une rizière inondée, qui reflète le ciel ; le maïs a des feuilles arquées, des épis et des panicules mâles.
+Les pelouses sont un gazon serré, tondu en bandes ; les prairies sont plus hautes et fleuries.
 
 - **Une culture estimée est une hypothèse, pas un relevé.** Les règles viennent de connaissances générales, à faire valider par un agronome pour un usage technique.
 - Les correspondances des codes de cultures (français et néerlandais) ont été écrites de mémoire : à vérifier avec les nomenclatures de l'édition utilisée.
@@ -597,6 +632,7 @@ premier affichage relit tout le fichier. `gf_rasterinfo fichier.tif` indique ce 
 
 ## Limites connues
 
+- Lancer de rayons, textures affinées, quais et phares (2.1.0) : essayés avec un pilote Vulkan logiciel seulement, pas encore sur une carte NVIDIA ; vitesse non mesurée.
 - TIFF compressés en JPEG, ZSTD ou LERC : passer par GDAL ou les convertir.
 - Au plus 7 résolutions de relief local superposées par tuile ; une seule source mondiale de relief.
 - WGS84, ETRS89 et RGF93 sont confondus : affichage seulement, pas de mesure topographique.
