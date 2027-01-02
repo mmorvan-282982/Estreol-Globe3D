@@ -271,6 +271,15 @@ static void crops() {
     CHECK(part(38, 139, FieldTone::FreshGreen, {Crop::Rice}) > 0.7 && part(52.2, 4.8, FieldTone::FreshGreen, {Crop::Meadow}) > 0.6);
     CHECK(part(48.5, 2.5, FieldTone::FreshGreen, {Crop::Rice, Crop::Cotton, Crop::SugarCane, Crop::Lavender}) == 0 && part(-21.1, 55.5, FieldTone::FreshGreen, {Crop::SugarCane}) > 0.6);
     CHECK(estimateCrop(0.8, 0, FieldTone::Mineral, 0.5) == Crop::None);
+    // Le riz : dans un bassin rizicole et dans un champ de la carte, nulle part ailleurs.
+    static const double kPaddies[][2] = {{43.3, 141.8}, {35.8, 126.9}, {47.2, 132}, {30.5, 114.5}, {30.6, 104.2}, {14.5, 100.3}, {20.5, 106.3}, {23.8, 90.3}, {16.5, 81}, {15.6, 120.8}};
+    for (const auto& p : kPaddies) CHECK(riceGrows(p[0] * kDeg, p[1] * kDeg) && part(p[0], p[1], FieldTone::FreshGreen, {Crop::Rice}) > 0.7);
+    CHECK(part(34.6, -91.3, FieldTone::FreshGreen, {Crop::Rice}) > 0.05);   // Arkansas
+    static const double kDry[][2] = {{47.9, 107}, {43, 143.2}, {36.5, 104}, {37.5, 115.5}, {30, 91}, {18.5, 76}, {33.5, -84}, {28.5, -81.5}, {45, 5}, {43.6, 4.5}, {52, 5}, {-33.8, 148}, {25, 20}};
+    for (const auto& p : kDry)
+        for (int t = 0; t <= int(FieldTone::Mineral); ++t) CHECK(!riceGrows(p[0] * kDeg, p[1] * kDeg) && part(p[0], p[1], FieldTone(t), {Crop::Rice}) == 0);
+    for (int i = 0; i <= 100; ++i)
+        for (int t = 0; t <= int(FieldTone::Mineral); ++t) CHECK(estimateCrop(38 * kDeg, 139 * kDeg, FieldTone(t), i / 100.0, false) != Crop::Rice);
     CHECK(declaredCrop("BTH", "1") == Crop::Wheat && declaredCrop("ZZZ", "2") == Crop::Maize && declaredCrop("VRC", "21") == Crop::None && declaredCrop("", "") == Crop::None);
     CHECK(declaredCrop("Aardappelen, consumptie", "") == Crop::Potato && declaredCrop("Grasland, blijvend", "") == Crop::Meadow);
     for (int c = 1; c < int(Crop::Count); ++c)

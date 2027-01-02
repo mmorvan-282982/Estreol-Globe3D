@@ -23,7 +23,7 @@ Crop draw(std::initializer_list<Share> list, double r) {
 }
 
 /** @brief Région agricole. */
-enum class Farm { NorthPlain, Lowlands, West, SouthWest, Mediterranean, Mountain, CornBelt, GreatPlains, CottonSouth, FarWest, Japan, AsianRice, Tropics, SugarIsland, Dry, Temperate };
+enum class Farm { NorthPlain, Lowlands, West, SouthWest, Mediterranean, Mountain, CornBelt, GreatPlains, CottonSouth, FarWest, Japan, AsianRice, AsianDry, Tropics, SugarIsland, Dry, Temperate };
 
 Farm farmRegion(double latRad, double lonRad) {
     const double lat = latRad / kDeg, lon = lonRad / kDeg;
@@ -49,6 +49,31 @@ Farm farmRegion(double latRad, double lonRad) {
 
 } // namespace
 
+/**
+ * @details Rectangles tracés à grands traits d'après des connaissances générales, à vérifier avec une carte rizicole. Ils laissent dehors les déserts, les steppes,
+ * les hautes montagnes et les plaines à blé. Un massif peut rester dans un rectangle : là, seul un champ de la carte peut porter du riz.
+ */
+bool riceGrows(double latRad, double lonRad) {
+    static const struct { double w, s, e, n; } kBasins[] = {
+        // Japon et Corée
+        {129.5, 31, 142.2, 41.6}, {140.2, 41.6, 142.9, 44.4},   // de Kyushu à Honshu ; ouest de Hokkaido
+        {126, 34.2, 129.5, 38.5}, {124.3, 38.5, 127.8, 40.2},
+        // Chine et Taïwan
+        {121.5, 40.7, 124, 42.5}, {123.5, 43, 127.8, 47.3}, {129.5, 45, 133.8, 48},   // Liao, Songnen, Sanjiang
+        {110, 24, 122.3, 33.2}, {117, 33.2, 121, 35}, {103.2, 28.3, 110, 32.2},   // Yangtsé, nord du Jiangsu, Sichuan
+        {97.5, 21.2, 110, 27.5}, {110, 21.2, 120, 24}, {108.5, 18, 111.2, 20.3}, {120, 21.9, 122.1, 25.4},   // sud-ouest, côte sud, Hainan, Taïwan
+        // Asie du Sud-Est
+        {94, 10, 109.5, 21.2}, {92.2, 17, 94, 21.2}, {94, 21.2, 97.5, 25.5}, {119.7, 10, 122, 18.7},   // péninsule indochinoise, Birmanie, Philippines
+        // Inde, Népal, Bangladesh, Sri Lanka
+        {74, 28.5, 77.5, 32}, {77.5, 27, 81, 29}, {80, 24, 88.5, 27.5}, {85.5, 21.5, 96, 27.5},   // Pendjab, Gange, Bengale et Assam
+        {80, 18, 87.5, 24}, {78, 13.5, 84.5, 19}, {77.5, 8, 80.4, 13.5}, {74, 10.5, 76.4, 15}, {76, 8, 77.5, 10.5}, {72.7, 15, 74.2, 20}, {79.6, 5.9, 82, 9.9},
+        // États-Unis : basse vallée du Mississippi, côte du golfe du Mexique
+        {-92.6, 32.5, -89.6, 36.8}, {-96.8, 28.7, -91.5, 31.2}};
+    const double lat = latRad / kDeg, lon = lonRad / kDeg;
+    for (const auto& b : kBasins) if (lon >= b.w && lon <= b.e && lat >= b.s && lat <= b.n) return true;
+    return false;
+}
+
 const char* cropName(Crop crop) {
     static const char* const kNames[] = {"terrain nu", "pelouse", "prairie", "blé", "orge", "maïs", "colza", "tournesol", "soja", "betterave", "pomme de terre", "riz", "lavande", "coton",
                                          "canne à sucre", "légumes", "lin", "jachère"};
@@ -72,10 +97,12 @@ FieldTone fieldTone(double r, double g, double b) {
 
 /**
  * @details La couleur écarte d'abord l'impossible : un champ doré n'est pas du maïs en herbe, un champ jaune vif au nord est du colza en fleur.
- * La région pondère ensuite ce qui reste.
+ * La région pondère ensuite ce qui reste. Le riz demande à la fois un champ de la carte et un bassin rizicole.
  */
-Crop estimateCrop(double lat, double lon, FieldTone tone, double r) {
-    const Farm farm = farmRegion(lat, lon);
+Crop estimateCrop(double lat, double lon, FieldTone tone, double r, bool farmland) {
+    Farm farm = farmRegion(lat, lon);
+    const bool rice = farmland && riceGrows(lat, lon);
+    if (!rice && (farm == Farm::Japan || farm == Farm::AsianRice)) farm = Farm::AsianDry;
     if (tone == FieldTone::Mineral) return Crop::None;
     if (tone == FieldTone::Violet) return farm == Farm::Mediterranean || farm == Farm::Mountain ? Crop::Lavender : Crop::Fallow;
     if (tone == FieldTone::BrightYellow) return farm == Farm::Mediterranean || farm == Farm::SouthWest ? draw({{Crop::Rapeseed, 3}, {Crop::Sunflower, 5}}, r) : Crop::Rapeseed;
@@ -83,6 +110,7 @@ Crop estimateCrop(double lat, double lon, FieldTone tone, double r) {
     if (ripe) {
         switch (farm) {
             case Farm::Japan: case Farm::AsianRice: return draw({{Crop::Rice, 8}, {Crop::Wheat, 2}}, r);
+            case Farm::AsianDry: return draw({{Crop::Wheat, 6}, {Crop::Maize, 3}, {Crop::Barley, 1}}, r);
             case Farm::CottonSouth: return draw({{Crop::Cotton, 4}, {Crop::Wheat, 3}, {Crop::Maize, 2}}, r);
             case Farm::CornBelt: return draw({{Crop::Maize, 5}, {Crop::Soybean, 4}, {Crop::Wheat, 2}}, r);
             case Farm::Tropics: case Farm::SugarIsland: return draw({{Crop::Maize, 4}, {Crop::SugarCane, 3}, {Crop::Fallow, 3}}, r);
@@ -99,9 +127,10 @@ Crop estimateCrop(double lat, double lon, FieldTone tone, double r) {
         case Farm::Mountain: return draw({{Crop::Meadow, 9}, {Crop::Wheat, deep ? 0.2 : 1.0}, {Crop::Maize, deep ? 1.0 : 0.2}}, r);
         case Farm::CornBelt: return deep ? draw({{Crop::Maize, 5}, {Crop::Soybean, 4}}, r) : draw({{Crop::Soybean, 5}, {Crop::Maize, 3}, {Crop::Meadow, 2}}, r);
         case Farm::GreatPlains: return deep ? draw({{Crop::Maize, 4}, {Crop::Soybean, 2}, {Crop::Meadow, 2}}, r) : draw({{Crop::Wheat, 6}, {Crop::Meadow, 3}}, r);
-        case Farm::CottonSouth: return deep ? draw({{Crop::Cotton, 4}, {Crop::Soybean, 3}, {Crop::Maize, 2}}, r) : draw({{Crop::Meadow, 4}, {Crop::Soybean, 2}, {Crop::Cotton, 2}, {Crop::Rice, 1}}, r);
+        case Farm::CottonSouth: return deep ? draw({{Crop::Cotton, 4}, {Crop::Soybean, 3}, {Crop::Maize, 2}}, r) : draw({{Crop::Rice, rice ? 1.0 : 0.0}, {Crop::Meadow, 4}, {Crop::Soybean, 2}, {Crop::Cotton, 2}}, r);
         case Farm::FarWest: return deep ? draw({{Crop::Vegetables, 4}, {Crop::Maize, 2}, {Crop::Meadow, 3}}, r) : draw({{Crop::Meadow, 5}, {Crop::Wheat, 2}, {Crop::Vegetables, 2}}, r);
         case Farm::Japan: case Farm::AsianRice: return deep ? draw({{Crop::Rice, 6}, {Crop::Vegetables, 3}, {Crop::Soybean, 1}}, r) : draw({{Crop::Rice, 8}, {Crop::Vegetables, 1.5}}, r);
+        case Farm::AsianDry: return deep ? draw({{Crop::Maize, 4}, {Crop::Vegetables, 3}, {Crop::Soybean, 2}, {Crop::Meadow, 2}}, r) : draw({{Crop::Meadow, 5}, {Crop::Wheat, 3}, {Crop::Vegetables, 2}}, r);
         case Farm::Tropics: return draw({{Crop::Maize, 4}, {Crop::SugarCane, 2}, {Crop::Soybean, 2}, {Crop::Meadow, 2}}, r);
         case Farm::SugarIsland: return draw({{Crop::SugarCane, 8}, {Crop::Meadow, 1}, {Crop::Vegetables, 1}}, r);
         case Farm::Dry: return draw({{Crop::Vegetables, 3}, {Crop::Wheat, 3}, {Crop::Meadow, 2}}, r);

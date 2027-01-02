@@ -217,7 +217,7 @@ The status bar names the tree species under the cursor.
 Nearby, grass and crops are drawn in 3D and move in the wind. A tile is divided into parcels (`src/data/Fields.cpp`), then each parcel is assigned a crop using the strongest evidence:
 
 1. **Declared parcel**: the graphical parcel registry (France) or BRP (Netherlands).
-2. **Estimate** (`src/core/Crops.cpp`): parcel color rules out implausible crops, then region determines the likely choice. Bright yellow suggests rapeseed; purple in Provence suggests lavender; dark green in the Midwest suggests maize or soy; in Japan, rice.
+2. **Estimate** (`src/core/Crops.cpp`): parcel color rules out implausible crops, then region determines the likely choice. Bright yellow suggests rapeseed; purple in Provence suggests lavender; dark green in the Midwest suggests maize or soy; in Japan, rice. A rice paddy is estimated only where the map shows a field (`farmland`) inside a rice-growing basin (`riceGrows`); these basins are rough outlines and should be checked against a rice map.
 
 Color comes from imagery. Bare soil stays bare, harvested fields become stubble, and a crop flowers only when the image shows it. The status bar reports the crop under the cursor as “declared” or “estimated”. Draw distance is set in the *Vegetation* panel; beyond it, imagery is sufficient.
 

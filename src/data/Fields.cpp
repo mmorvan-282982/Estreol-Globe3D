@@ -69,9 +69,9 @@ FieldMap findFields(const QList<quint8>& use, int side, const QByteArray& built,
 
     // Couleur moyenne d'une parcelle, sans les points les plus sombres : ombres et haies.
     struct Sum { double c[3] = {}, n = 0; };
-    const auto finish = [&](Parcel& p, const Sum& s, const Moments& shape, double draw_) {
+    const auto finish = [&](Parcel& p, const Sum& s, const Moments& shape, double draw_, bool farmland) {
         const FieldTone tone = s.n > 0 ? fieldTone(s.c[0] / s.n, s.c[1] / s.n, s.c[2] / s.n) : FieldTone::Unknown;
-        if (!p.declared && p.crop == Crop::None) p.crop = estimateCrop(lat, lon, tone == FieldTone::Unknown ? FieldTone::FreshGreen : tone, draw_);
+        if (!p.declared && p.crop == Crop::None) p.crop = estimateCrop(lat, lon, tone == FieldTone::Unknown ? FieldTone::FreshGreen : tone, draw_, farmland);
         p.look = qint16(cropLook(p.crop, tone));
         if (p.look >= 0) {
             const Species& e = species(p.look);
@@ -98,7 +98,7 @@ FieldMap findFields(const QList<quint8>& use, int side, const QByteArray& built,
             }
         });
         if (!shape.n) continue;
-        finish(p, sum, shape, 0);
+        finish(p, sum, shape, 0, true);
         out.parcels.append(p);
     }
 
@@ -160,7 +160,7 @@ FieldMap findFields(const QList<quint8>& use, int side, const QByteArray& built,
         } else if (kind == quint8(GroundUse::Park)) p.crop = Crop::Lawn;
         else if (kind == quint8(GroundUse::Grass) || area < 1500) p.crop = nearby > 0.10 ? Crop::Lawn : Crop::Meadow;
         p.angle = float(shape.angle());
-        finish(p, sum, shape, chance(seed ^ quint32(start) * 2654435761u));
+        finish(p, sum, shape, chance(seed ^ quint32(start) * 2654435761u), kind == quint8(GroundUse::Farmland));
         if (p.crop == Crop::None) continue;
         out.parcels.append(p);
         for (int i : std::as_const(patch)) out.index[i] = quint16(out.parcels.size());

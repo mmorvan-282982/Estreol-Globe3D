@@ -323,7 +323,8 @@ une culture, selon l'indice le plus sûr :
 
 1. **Parcelle déclarée** : registre parcellaire graphique (France) ou BRP (Pays-Bas).
 2. **Estimation** (`src/core/Crops.cpp`) : la couleur de la parcelle élimine l'impossible, la région choisit ensuite. Jaune vif : colza ; violet en Provence : lavande ; vert
-   sombre dans le Midwest : maïs ou soja ; au Japon : riz.
+   sombre dans le Midwest : maïs ou soja ; au Japon : riz. Une rizière n'est estimée que si la carte indique un champ (`farmland`) et si le lieu est dans un bassin
+   rizicole (`riceGrows`) ; ces bassins sont tracés à grands traits, à vérifier avec une carte rizicole.
 
 La teinte vient de la photo. Une terre nue reste nue, une moisson faite devient un chaume, une culture n'est en fleur que si la photo le montre. La barre d'état donne la
 culture de la parcelle visée, avec « déclarée » ou « estimée ». La distance d'affichage se règle dans le panneau *Végétation* ; au-delà, la photo suffit.

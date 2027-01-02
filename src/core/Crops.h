@@ -33,15 +33,24 @@ const char* cropName(Crop crop);
  */
 FieldTone fieldTone(double r, double g, double b);
 /**
+ * @brief Dit si le riz est couramment cultivé dans un lieu, parmi les régions où l'estimation peut en proposer : Asie et sud des États-Unis.
+ *
+ * @param lat latitude (rad)
+ * @param lon longitude (rad)
+ * @return vrai dans une plaine, un delta ou un bassin rizicole
+ */
+bool riceGrows(double lat, double lon);
+/**
  * @brief Estime la culture d'une parcelle non déclarée.
  *
  * @param lat latitude (rad)
  * @param lon longitude (rad)
  * @param tone teinte
  * @param random tirage de 0 à 1 propre à la parcelle
+ * @param farmland vrai si la carte dit que c'est un champ ; sinon, jamais de riz
  * @return une culture plausible à cet endroit
  */
-Crop estimateCrop(double lat, double lon, FieldTone tone, double random);
+Crop estimateCrop(double lat, double lon, FieldTone tone, double random, bool farmland = true);
 /**
  * @brief Culture déclarée dans un registre parcellaire.
  *
