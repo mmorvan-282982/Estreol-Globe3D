@@ -43,6 +43,10 @@ namespace gf::vk {
     X(CmdPipelineBarrier2) X(CmdCopyBuffer) X(CmdCopyBufferToImage) X(CmdCopyImageToBuffer) X(CmdBlitImage) X(CmdClearColorImage) \
     X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdBindVertexBuffers) X(CmdBindIndexBuffer) X(CmdSetViewport) X(CmdSetScissor) \
     X(CmdDraw) X(CmdDrawIndexed) X(CmdDispatch) X(CmdBeginRendering) X(CmdEndRendering)
+/** @brief Fonctions du lancer de rayons, facultatives. */
+#define GF_VK_RAYS(X) \
+    X(GetBufferDeviceAddress) X(CreateAccelerationStructureKHR) X(DestroyAccelerationStructureKHR) X(GetAccelerationStructureBuildSizesKHR) \
+    X(GetAccelerationStructureDeviceAddressKHR) X(CmdBuildAccelerationStructuresKHR)
 /** @brief Fonctions de la chaîne d'images présentées à l'écran. */
 #define GF_VK_SWAPCHAIN(X) X(CreateSwapchainKHR) X(DestroySwapchainKHR) X(GetSwapchainImagesKHR) X(AcquireNextImageKHR) X(QueuePresentKHR)
 
@@ -190,7 +194,7 @@ public:
     PFN_vkGetInstanceProcAddr GetInstanceProcAddr = nullptr;   ///< Lecture des fonctions de l'instance
     PFN_vkGetDeviceProcAddr GetDeviceProcAddr = nullptr;   ///< Lecture des fonctions de la carte
 #define X(name) PFN_vk##name name = nullptr;
-    GF_VK_GLOBAL(X) GF_VK_INSTANCE(X) GF_VK_SURFACE(X) GF_VK_DEVICE(X) GF_VK_SWAPCHAIN(X)
+    GF_VK_GLOBAL(X) GF_VK_INSTANCE(X) GF_VK_SURFACE(X) GF_VK_DEVICE(X) GF_VK_SWAPCHAIN(X) GF_VK_RAYS(X)
 #undef X
 
     VkInstance instance = VK_NULL_HANDLE;
@@ -201,6 +205,10 @@ public:
     VkPhysicalDeviceProperties properties = {};
     bool canWireframe = false;   ///< Mode fil de fer possible
     float anisotropy = 1.f;   ///< Filtrage anisotrope maximal, 1 s'il est absent
+    bool rays = false;   ///< Lancer de rayons possible : VK_KHR_ray_query et VK_KHR_acceleration_structure
+    quint32 scratchAlign = 256;   ///< Alignement du tampon de travail d'une structure d'accélération (octets)
+    /** @brief Adresse d'un tampon créé avec VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT. */
+    VkDeviceAddress address(const Buffer& b) const;
     int validationErrors = 0;   ///< Erreurs signalées par la couche de contrôle
 
 private:

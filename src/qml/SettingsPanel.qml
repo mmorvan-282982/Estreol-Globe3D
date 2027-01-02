@@ -67,6 +67,32 @@ Column {
         Note { text: "Estreol Globe 3D " + panel.app.version }
     }
     Card {
+        title: qsTr("Rendu avancé (NVIDIA RTX)")
+        Toggle {
+            text: qsTr("Éclairage par lancer de rayons")
+            hint: qsTr("Ombres exactes au pied des murs, lumière renvoyée d'une façade à l'autre, reflets de ce qui est hors de l'écran. Les arbres gardent leurs ombres habituelles.")
+            enabled: panel.app.rays
+            checked: panel.app.settings.rayons
+            onToggled: panel.app.settings.rayons = checked
+        }
+        Note {
+            visible: panel.app.device !== "" && !panel.app.rays
+            text: qsTr("Cette carte ou son pilote ne sait pas lancer de rayons : il faut une GeForce RTX, une Radeon RX 6000 ou une Arc, avec un pilote récent.")
+        }
+        Toggle {
+            text: qsTr("Textures affinées par IA")
+            hint: qsTr("De près, un petit réseau de neurones redresse les contours des photos du sol. C'est une estimation : à décocher pour analyser une image.")
+            checked: panel.app.settings.textures_ia
+            onToggled: panel.app.settings.textures_ia = checked
+        }
+        Toggle {
+            text: qsTr("Faisceaux des phares")
+            hint: qsTr("La nuit, les phares s'allument et leurs faisceaux tournent. Rythmes approchés : ne pas s'en servir pour naviguer.")
+            checked: panel.app.settings.phares
+            onToggled: panel.app.settings.phares = checked
+        }
+    }
+    Card {
         title: qsTr("Cache disque")
         Choice {
             id: disk

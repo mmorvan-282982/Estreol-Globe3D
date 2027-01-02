@@ -1530,6 +1530,38 @@ Espacio: vista vertical</translation>
 <context>
     <name>SettingsPanel</name>
     <message>
+        <source>Rendu avancé (NVIDIA RTX)</source>
+        <translation>Renderizado avanzado (NVIDIA RTX)</translation>
+    </message>
+    <message>
+        <source>Éclairage par lancer de rayons</source>
+        <translation>Iluminación por trazado de rayos</translation>
+    </message>
+    <message>
+        <source>Ombres exactes au pied des murs, lumière renvoyée d&apos;une façade à l&apos;autre, reflets de ce qui est hors de l&apos;écran. Les arbres gardent leurs ombres habituelles.</source>
+        <translation>Sombras exactas al pie de los muros, luz reflejada entre fachadas y reflejos de lo que queda fuera de la pantalla. Los árboles conservan sus sombras habituales.</translation>
+    </message>
+    <message>
+        <source>Cette carte ou son pilote ne sait pas lancer de rayons : il faut une GeForce RTX, une Radeon RX 6000 ou une Arc, avec un pilote récent.</source>
+        <translation>Esta tarjeta o su controlador no admite el trazado de rayos: se necesita una GeForce RTX, una Radeon RX 6000 o una Arc con un controlador reciente.</translation>
+    </message>
+    <message>
+        <source>Textures affinées par IA</source>
+        <translation>Texturas mejoradas por IA</translation>
+    </message>
+    <message>
+        <source>De près, un petit réseau de neurones redresse les contours des photos du sol. C&apos;est une estimation : à décocher pour analyser une image.</source>
+        <translation>De cerca, una pequeña red neuronal perfila los contornos de las fotos del suelo. Es una estimación: desactívela para analizar una imagen.</translation>
+    </message>
+    <message>
+        <source>Faisceaux des phares</source>
+        <translation>Haces de los faros</translation>
+    </message>
+    <message>
+        <source>La nuit, les phares s&apos;allument et leurs faisceaux tournent. Rythmes approchés : ne pas s&apos;en servir pour naviguer.</source>
+        <translation>De noche, los faros se encienden y sus haces giran. Ritmos aproximados: no usar para navegar.</translation>
+    </message>
+    <message>
         <source>Cache disque</source>
         <translation>Caché en disco</translation>
     </message>

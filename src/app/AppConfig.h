@@ -94,4 +94,7 @@ void eachSetting(gf::RenderSettings& s, Number&& number, Flag&& flag) {
     flag("meilleure_couche", s.bestLayer);
     flag("dlss5_neuronal", s.neural);
     flag("nettete", s.sharpen);
+    flag("rayons", s.rayTracing);
+    flag("textures_ia", s.fineTextures);
+    flag("phares", s.lighthouses);
 }

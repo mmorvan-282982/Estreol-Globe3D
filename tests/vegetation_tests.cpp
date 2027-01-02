@@ -407,7 +407,9 @@ static void shapes() {
         double cover = 0;
         for (qsizetype i = 3; i < image.size(); i += 4) cover += uchar(image.constData()[i]) / 255.0;
         cover /= double(image.size() / 4);
-        CHECK(k == 0 ? cover > 0.99 : cover > 0.15 && cover < 0.75);
+        const LeafKind kind = LeafKind(k);
+        const bool solid = kind == LeafKind::Bark || kind == LeafKind::Blade || kind == LeafKind::Water, turf = kind == LeafKind::Turf || kind == LeafKind::TurfTop;   // pleins par nature, ou serrés comme un gazon
+        CHECK(solid ? cover > 0.99 : cover > 0.15 && cover < (turf ? 0.90 : 0.75));
     }
 }
 

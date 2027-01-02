@@ -94,6 +94,26 @@ Upscaling uses DLSS when available; otherwise `temporal.frag` works on any GPU.
 
 Neural rendering can alter or invent lighting and detail. Do not use it to interpret imagery or make measurements.
 
+### Advanced rendering (NVIDIA RTX)
+
+*Settings* panel, "Advanced rendering (NVIDIA RTX)" card. All three options are on by default and saved (`rayons`, `textures_ia`, `phares`).
+
+- **Ray-traced lighting**: exact sun shadows, light bounced by walls and ground, off-screen reflections of buildings. Needs `VK_KHR_ray_query` and `VK_KHR_acceleration_structure` (GeForce RTX, and equivalent AMD or Intel cards).
+  Otherwise the option is greyed out and shadow maps are used as before. Set `GF_RAYONS=0` to forbid it. Trees and lattices are not in the ray scene: they keep their shadow maps.
+- **Neural photo refinement**: when closer than the aerial photo's resolution, a small network (`shaders/finetexture.glsl`) straightens edges. On captures it never saw: 33.6 dB, against 32.4 dB (linear) and 32.9 dB (bicubic).
+  A visible but modest gain; it adds no information, so do not measure on it. Retrain with `tools/train_fine_texture.py`.
+- **Lighthouse beams**: see below.
+
+Inspired by RTX Kit, but **no NVIDIA library is added**: only standard Vulkan extensions and plain GLSL. DLSS remains a separate option.
+
+**Great Wall.** The Mutianyu section is built over 2,250 m with 23 towers and follows the terrain. Both ends and the length come from public sources; **the path in between is estimated**. To align it, add
+`"trace": [[lat, lon], …]` to its entry in `data/monuments.json`.
+
+**Harbours and lighthouses** (`src/data/HarbourModels.cpp`). Mapped piers become timber decks on piles; quays and jetties become stone walls with fenders. BD TOPO names were written from memory: to be checked. 32 famous lighthouses, plus any OSM
+`man_made=lighthouse` when Overpass answers, light up after sunset with a rotating beam (eight at most). Rhythms, some heights and shapes are from memory. **Not for navigation.**
+
+These features were tried on a software Vulkan driver only, not yet on an NVIDIA card; speed is unmeasured.
+
 ## Data panel
 
 Opens from the first icon in the left bar. Click a layer name for its details, transparency and order.

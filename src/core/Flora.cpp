@@ -66,19 +66,20 @@ const Species kTable[kSpecies] = {
     {"Arbuste de désert", "Tamarix", F::Bush, L::Scale, 1, 3, 1.20f, 0.0f, {0.112f, 0.120f, 0.074f}, {0.24f, 0.20f, 0.16f}},
     {"Saule nain", "Salix herbacea", F::Bush, L::Small, 0.4f, 1.1f, 1.80f, 0.0f, {0.080f, 0.110f, 0.044f}, {0.18f, 0.15f, 0.12f}},
     // Herbes et cultures : largeur d'un carré rapportée à sa hauteur ; la seconde couleur est celle des épis, des fleurs ou des capsules.
-    {"Pelouse", "Lolium perenne", F::Patch, L::Grass, 0.05f, 0.09f, 18.0f, 0, {0.070f, 0.135f, 0.026f}, {0.16f, 0.17f, 0.07f}},
-    {"Prairie", "Poaceae", F::Patch, L::Grass, 0.22f, 0.45f, 6.0f, 0, {0.090f, 0.145f, 0.034f}, {0.24f, 0.21f, 0.11f}},
+    {"Pelouse", "Lolium perenne", F::Patch, L::Turf, 0.06f, 0.10f, 18.0f, 0, {0.070f, 0.135f, 0.026f}, {0.62f, 0.60f, 0.52f}},
+    {"Prairie", "Poaceae", F::Patch, L::Grass, 0.22f, 0.45f, 6.0f, 0, {0.090f, 0.145f, 0.034f}, {0.60f, 0.47f, 0.05f}},
     {"Céréale", "Triticum aestivum", F::Patch, L::Ears, 0.65f, 0.95f, 2.8f, 0, {0.110f, 0.165f, 0.040f}, {0.40f, 0.29f, 0.12f}},
     {"Chaume", "Poaceae", F::Patch, L::Grass, 0.12f, 0.20f, 12.0f, 0, {0.330f, 0.260f, 0.130f}, {0.36f, 0.28f, 0.14f}},
-    {"Maïs", "Zea mays", F::Furrows, L::Corn, 1.9f, 2.7f, 1.0f, 0, {0.056f, 0.120f, 0.022f}, {0.21f, 0.18f, 0.07f}},
+    {"Maïs", "Zea mays", F::Furrows, L::Corn, 1.9f, 2.7f, 1.0f, 0, {0.056f, 0.120f, 0.022f}, {0.235f, 0.185f, 0.075f}},
     {"Colza en fleur", "Brassica napus", F::Patch, L::Blossom, 1.1f, 1.5f, 1.8f, 0, {0.085f, 0.140f, 0.036f}, {0.62f, 0.50f, 0.020f}},
     {"Tournesol", "Helianthus annuus", F::Furrows, L::Sunflower, 1.4f, 1.9f, 1.4f, 0, {0.066f, 0.120f, 0.028f}, {0.66f, 0.40f, 0.015f}},
-    {"Riz", "Oryza sativa", F::Furrows, L::Ears, 0.60f, 0.95f, 3.0f, 0, {0.090f, 0.170f, 0.030f}, {0.36f, 0.29f, 0.09f}},
+    {"Riz", "Oryza sativa", F::Furrows, L::Rice, 0.60f, 0.95f, 3.0f, 0, {0.090f, 0.170f, 0.030f}, {0.36f, 0.29f, 0.09f}},
     {"Culture feuillue", "Beta vulgaris, Glycine max", F::Furrows, L::Broad, 0.40f, 0.70f, 4.2f, 0, {0.056f, 0.130f, 0.022f}, {0.20f, 0.18f, 0.06f}},
     {"Lavande", "Lavandula", F::Furrows, L::Spikes, 0.45f, 0.65f, 4.2f, 0, {0.120f, 0.150f, 0.090f}, {0.20f, 0.11f, 0.42f}},
     {"Coton", "Gossypium hirsutum", F::Furrows, L::Bolls, 0.70f, 1.1f, 2.6f, 0, {0.066f, 0.115f, 0.030f}, {0.70f, 0.68f, 0.62f}},
     {"Canne à sucre", "Saccharum officinarum", F::Furrows, L::Corn, 2.2f, 3.4f, 0.85f, 0, {0.086f, 0.155f, 0.032f}, {0.30f, 0.25f, 0.12f}},
-    {"Céréale en herbe", "Triticum aestivum", F::Patch, L::Grass, 0.35f, 0.60f, 4.8f, 0, {0.085f, 0.165f, 0.032f}, {0.16f, 0.20f, 0.06f}}};
+    {"Céréale en herbe", "Triticum aestivum", F::Patch, L::Grass, 0.35f, 0.60f, 4.8f, 0, {0.085f, 0.165f, 0.032f}, {0.16f, 0.20f, 0.06f}},
+    {"Riz en herbe", "Oryza sativa", F::Furrows, L::Paddy, 0.30f, 0.50f, 6.0f, 0, {0.085f, 0.180f, 0.030f}, {0.20f, 0.22f, 0.07f}}};
 
 /** @brief Essence et sa fréquence. */
 struct Share { int id; double weight; };

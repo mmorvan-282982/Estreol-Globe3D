@@ -53,7 +53,7 @@ struct Sculptor {
             }
     }
     /** @brief Ajoute un tronc ou une branche, le long d'une ligne brisée. */
-    void tube(const QList<Vec3d>& line, double r0, double r1, double branch0, double branch1, double phase) {
+    void tube(const QList<Vec3d>& line, double r0, double r1, double branch0, double branch1, double phase, LeafKind layer = LeafKind::Bark) {
         const int sides = detail == 0 ? 7 : detail == 1 ? 4 : 3, from = int(out.vertices.size());
         for (qsizetype i = 0; i < line.size(); ++i) {
             const Vec3d dir = normalize(line[qMin(i + 1, line.size() - 1)] - line[qMax(i - 1, qsizetype(0))]);
@@ -62,7 +62,7 @@ struct Sculptor {
             for (int k = 0; k <= sides; ++k) {
                 const double a = 2 * kPi * k / sides;
                 const Vec3d n = x * qCos(a) + y * qSin(a);
-                vertex(line[i] + n * r, n, double(k) / sides, 1 - t, LeafKind::Bark, branch0 + (branch1 - branch0) * t, phase, 0.75, 0);
+                vertex(line[i] + n * r, n, double(k) / sides, 1 - t, layer, branch0 + (branch1 - branch0) * t, phase, 0.75, 0);
             }
         }
         strip(from, sides + 1, int(line.size()));
@@ -91,6 +91,109 @@ struct Sculptor {
             }
         }
         strip(start, 2, segments + 1);
+    }
+
+    /**
+     * @brief Longue feuille de graminée : une lame étroite qui s'élève, puis retombe sous son poids.
+     *
+     * @param root attache
+     * @param turn direction (rad)
+     * @param length longueur
+     * @param lift angle de départ au-dessus de l'horizontale (rad)
+     * @param sag affaissement du bout, rapporté à la longueur
+     * @param wide largeur
+     */
+    void lamina(const Vec3d& root, double turn, double length, double lift, double sag, double wide, int segments, LeafKind layer, double light0, double light1, double phase) {
+        const int start = int(out.vertices.size());
+        const Vec3d flat{qCos(turn), qSin(turn), 0}, side{-qSin(turn), qCos(turn), 0};
+        for (int i = 0; i <= segments; ++i) {
+            const double t = double(i) / segments, w = layer == LeafKind::Blade ? wide * 0.5 * qPow(qSin(kPi * (0.14 + 0.84 * t)), 0.7) : wide * 0.5, slope = qSin(lift) - 2 * sag * t;
+            const Vec3d p = root + flat * (length * qCos(lift) * t) + Vec3d{0, 0, length * (qSin(lift) * t - sag * t * t)};
+            const Vec3d n = normalize(flat * -slope + Vec3d{0, 0, qCos(lift) + 0.35});
+            for (int k = 0; k < 2; ++k) vertex(p + side * (k ? w : -w), normalize(n + side * (k ? 0.35 : -0.35)), k, 1 - t, layer, 0.05 + 0.25 * t, phase, light0 + (light1 - light0) * t, t);
+        }
+        strip(start, 2, segments + 1);
+    }
+    /** @brief Petit panneau dressé face à une direction : épi, panicule, fleur. */
+    void card(const Vec3d& foot, const Vec3d& up, double turn, double wide, LeafKind layer, double light, double phase) {
+        const int start = int(out.vertices.size());
+        const Vec3d side = Vec3d{qCos(turn), qSin(turn), 0} * (wide * 0.5);
+        for (int i = 0; i < 2; ++i) for (int k = 0; k < 2; ++k) vertex(foot + up * double(i) + side * (k ? 1.0 : -1.0), normalize(Vec3d{-qSin(turn) * 0.4, qCos(turn) * 0.4, 1}), k, 1 - i, layer, 0.2, phase, light, 0.6);
+        strip(start, 2, 2);
+    }
+
+    /** @brief Trois rangs de maïs ou de canne, plant par plant : tige, feuilles alternes, épi dans ses spathes, panicule. */
+    void maize() {
+        const bool cane = sp.spread < 0.9f;
+        const double wide = double(sp.spread);
+        const int plants = detail == 0 ? 10 : 7, leaves = detail == 0 ? 9 : 5, bends = detail == 0 ? 3 : 2;
+        for (int j = 0; j < 3; ++j)
+            for (int i = 0; i < plants; ++i) {
+                const Vec3d foot{((i + 0.5 + random(-0.22, 0.22)) / plants - 0.5) * wide, ((j + 0.5) / 3 - 0.5) * wide + random(-0.015, 0.015), 0};
+                const double tall = random(0.82, 0.93), lean = random(-0.03, 0.03), across = kPi / 2 + random(-0.55, 0.55), phase = random();
+                const auto stalk = [&](double z) { return foot + Vec3d{lean * z * z, lean * 0.7 * z * z, z}; };
+                tube({stalk(-0.02), stalk(tall * 0.5), stalk(tall)}, cane ? 0.0075 : 0.0062, 0.003, 0, 0.05, phase, LeafKind::Blade);
+                for (int k = 0; k < leaves; ++k) {
+                    const double t = (k + 0.5) / leaves, z = tall * (0.10 + 0.84 * t), size = (cane ? 0.46 : 0.40) * (0.45 + 0.75 * qSin(kPi * (0.18 + 0.66 * t))) * random(0.88, 1.12) * (detail ? 1.15 : 1.0);
+                    lamina(stalk(z), across + (k % 2 ? kPi : 0) + random(-0.28, 0.28), size, random(0.85, 1.10) + 0.18 * t, 0.62 - 0.20 * t, (cane ? 0.026 : 0.041) * (detail ? 1.5 : 1.0), bends, LeafKind::Blade, 0.35 + 0.55 * t, 0.55 + 0.45 * t, phase + k * 0.13);
+                }
+                if (!cane && detail == 0) {   // épi, à mi-hauteur
+                    const double a = across + (i % 2 ? 0.3 : kPi + 0.3), z = tall * random(0.40, 0.47);
+                    const Vec3d at = stalk(z), dir{qCos(a) * 0.45, qSin(a) * 0.45, 1};
+                    lamina(at, a, 0.15, 1.25, 0.05, 0.034, 1, LeafKind::Blade, 0.7, 0.8, phase);
+                    card(at + dir * 0.06, dir * 0.055, a + kPi / 2, 0.022, LeafKind::Panicle, 0.85, phase);   // soies
+                }
+                if (!cane || i % 4 == 0)
+                    for (int k = 0; k < (detail == 0 ? 2 : 1); ++k) card(stalk(tall - 0.01), {lean + random(-0.02, 0.02), random(-0.02, 0.02), random(0.070, 0.095)}, phase * 6 + k * kPi / 2, cane ? 0.14 : 0.055, LeafKind::Panicle, 1, phase);
+            }
+    }
+    /** @brief Touffes de riz repiquées en lignes : lames arquées, et panicules qui pendent quand le riz est mûr. Le riz en herbe a les pieds dans l'eau. */
+    void paddy() {
+        const bool young = sp.leaf == LeafKind::Paddy;
+        const double wide = double(sp.spread), unit = wide / 2.4;   // hauteurs de plante par mètre
+        const int lines = detail == 0 ? 8 : 6, along = detail == 0 ? 11 : 7, blades = detail == 0 ? (young ? 7 : 8) : 5;
+        if (young) {   // nappe d'eau ; tree.vert l'enfouit si le sol est en pente
+            const int start = int(out.vertices.size());
+            for (int k = 0; k < 4; ++k) vertex({(k & 1 ? 0.5 : -0.5) * wide, (k & 2 ? 0.5 : -0.5) * wide, 0.10}, {0, 0, 1}, k & 1, k >> 1, LeafKind::Water, 0, 0, 1, 0);
+            strip(start, 2, 2);
+        }
+        for (int j = 0; j < lines; ++j)
+            for (int i = 0; i < along; ++i) {
+                const Vec3d foot{((i + 0.5 + random(-0.12, 0.12)) / along - 0.5) * wide, ((j + 0.5 + random(-0.08, 0.08)) / lines - 0.5) * wide, -0.02};
+                const double turn = random(0, 2 * kPi), phase = random(), vigour = random(0.86, 1.08);
+                for (int k = 0; k < blades; ++k) {
+                    const double a = turn + k * 2.39996, lift = random(young ? 1.12 : 1.02, 1.45);
+                    lamina(foot + Vec3d{qCos(a), qSin(a), 0} * (0.015 * unit), a, vigour * random(0.82, 1.08), lift, random(0.10, young ? 0.26 : 0.34), (detail ? 0.022 : 0.013) * unit * (young ? 1.0 : 1.15), detail == 0 ? 3 : 2, LeafKind::Blade, 0.35, 1.0, phase + k * 0.11);
+                }
+                for (int k = 0; !young && k < (detail == 0 ? 4 : 2); ++k) {   // la panicule pend au bout d'une tige courbée
+                    const double a = turn + 1.1 + k * 1.7, out_ = random(0.10, 0.20) * unit * 0.8, z = vigour * random(0.72, 0.90);
+                    const Vec3d top = foot + Vec3d{qCos(a) * out_, qSin(a) * out_, z};
+                    card(top + Vec3d{qCos(a) * 0.06 * unit, qSin(a) * 0.06 * unit, -0.20}, Vec3d{-qCos(a) * 0.06 * unit, -qSin(a) * 0.06 * unit, 0.24}, a + kPi / 2, 0.050 * unit * (detail ? 1.4 : 1.0), LeafKind::Panicle, 1, phase);
+                }
+            }
+    }
+    /** @brief Épis de blé dressés au-dessus de la masse du champ : ils donnent sa silhouette. */
+    void standingEars() {
+        const double wide = double(sp.spread), unit = wide / 2.4;
+        const int n = detail == 0 ? 280 : 60;
+        for (int i = 0; i < n; ++i) {
+            const double a = random(0, 2 * kPi), lean = random(0.02, 0.10), z = random(0.66, 0.84), tall = random(0.20, 0.25);
+            const Vec3d foot{(std::fmod(i * 0.7548777, 1.0) - 0.5) * wide, (std::fmod(i * 0.5698403, 1.0) - 0.5) * wide, z};
+            card(foot, {qCos(a) * lean * unit * 0.3, qSin(a) * lean * unit * 0.3, tall}, random(0, kPi), 0.060 * unit * (detail ? 1.7 : 1.0), LeafKind::Ear, 1, random());
+        }
+    }
+    /** @brief Petites fleurs : pâquerettes dans le gazon, boutons-d'or dans une prairie. */
+    void flowers(int count, double low, double high, double size) {
+        const double wide = double(sp.spread), unit = wide / 2.4;
+        for (int i = 0; i < count; ++i) {
+            const double z = random(low, high), x = random(-0.5, 0.5) * wide, y = random(-0.5, 0.5) * wide, h = size * 0.5 * unit, a = random(0, kPi);
+            const int start = int(out.vertices.size());
+            for (int k = 0; k < 4; ++k) {
+                const double u = k & 1 ? h : -h, v = k & 2 ? h : -h;
+                vertex({x + u * qCos(a) - v * qSin(a), y + u * qSin(a) + v * qCos(a), z + 0.15 * v / unit}, {0, 0, 1}, k & 1, k >> 1, LeafKind::Daisy, 0, a, 1, 0.4);
+            }
+            strip(start, 2, 2);
+        }
     }
 
     /** @brief Direction au hasard, sans préférence. */
@@ -241,9 +344,20 @@ struct Sculptor {
             }
             case TreeForm::Patch: case TreeForm::Furrows: {   // carré d'herbe, semé partout ou en trois rangs
                 const bool rows = sp.form == TreeForm::Furrows;
-                static const int kEven[3] = {8, 5, 3}, kAlong[3] = {11, 6, 3};
+                if (detail < 2 && sp.leaf == LeafKind::Corn) { maize(); break; }
+                if (detail < 2 && (sp.leaf == LeafKind::Rice || sp.leaf == LeafKind::Paddy)) { paddy(); break; }
+                if (sp.leaf == LeafKind::Paddy) {   // de loin aussi, l'eau brille entre les rangs
+                    const int start = int(out.vertices.size());
+                    for (int k = 0; k < 4; ++k) vertex({(k & 1 ? 0.5 : -0.5) * double(sp.spread), (k & 2 ? 0.5 : -0.5) * double(sp.spread), 0.10}, {0, 0, 1}, k & 1, k >> 1, LeafKind::Water, 0, 0, 1, 0);
+                    strip(start, 2, 2);
+                }
+                if (detail < 2 && sp.leaf == LeafKind::Ears) standingEars();
+                const bool turf = sp.leaf == LeafKind::Turf, meadow = sp.leaf == LeafKind::Grass && sp.barkColor[1] > 0.4f;
+                if (detail == 0 && turf) flowers(int(random(0, 7)), 1.05, 1.35, 0.028);
+                if (detail == 0 && meadow) flowers(int(random(3, 12)), 0.75, 1.05, 0.034);
+                static const int kEven[3] = {8, 5, 3}, kLawn[3] = {13, 7, 3}, kAlong[3] = {11, 6, 3};
                 static const double kBroad[3] = {0.21, 0.31, 0.52};
-                const int across = rows ? 3 : kEven[detail], along = rows ? kAlong[detail] : kEven[detail];
+                const int across = rows ? 3 : turf ? kLawn[detail] : kEven[detail], along = rows ? kAlong[detail] : turf ? kLawn[detail] : kEven[detail];
                 const double wide = double(sp.spread);
                 for (int j = 0; j < across; ++j)
                     for (int i = 0; i < along; ++i)
@@ -254,7 +368,10 @@ struct Sculptor {
                             const Vec3d side = Vec3d{qCos(turn), qSin(turn), 0} * half, lean = Vec3d{-qSin(turn), qCos(turn), 0} * tilt;
                             blade({x, y, -0.02}, lean + Vec3d{0, 0, top}, side, 0, 1, {x, y, -4}, 0.85, 0, random(), 0.92);
                         }
+                if (sp.leaf == LeafKind::Paddy) break;   // l'eau se voit d'en haut
                 // Vu d'en haut, un champ montre le dessus des plantes : le haut du dessin est posé à plat, par morceaux inclinés.
+                if (sp.leaf == LeafKind::Ears && detail == 0) break;   // de près, les épis dressés suffisent
+                const bool top = turf || sp.leaf == LeafKind::Grass;   // l'herbe a son propre dessin vu d'en haut
                 const int caps = detail == 0 ? 6 : detail == 1 ? 4 : 2, lanes = rows ? 3 : caps;
                 for (int j = 0; j < lanes; ++j)
                     for (int i = 0; i < caps; ++i) {
@@ -263,7 +380,7 @@ struct Sculptor {
                         const int start = int(out.vertices.size());
                         for (int k = 0; k < 4; ++k) {
                             const double a = k & 1 ? 1 : -1, b = k & 2 ? 1 : -1;
-                            vertex({x + a * half, y + b * deep, z + a * tx + b * ty}, {a * 0.12, b * 0.12, 1}, k & 1, from + (k & 2 ? 0.34 : 0.02), sp.leaf, 0, phase, 0.95, 0.5);
+                            vertex({x + a * half, y + b * deep, z + a * tx + b * ty}, {a * 0.12, b * 0.12, 1}, k & 1, top ? double(k >> 1) : from + (k & 2 ? 0.34 : 0.02), top ? LeafKind::TurfTop : sp.leaf, 0, phase, 0.95, 0.5);
                         }
                         strip(start, 2, 2);
                     }
@@ -467,12 +584,93 @@ QByteArray paintLeaves(LeafKind kind) {
                     if (!grass && k > 0 && k < 4 && random() < 0.75) c.stroke(nx, ny, nx + random(-26, 26), ny - random(4, 34), 2.6, 0.6, b * (0.5 + 0.5 * t), 0);
                     x = nx; y = ny;
                 }
+                if (ears) for (int k = 0; k < 7; ++k) c.stroke(x, y + 14 - 4 * k, x + (k % 2 ? 1 : -1) * random(5, 11), y - 20 - 4 * k, 0.9, 0.3, 0.95, 1);   // barbes
                 if (ears) c.leaf(x - bend * 0.03, y + 26, -kPi / 2 + bend * 0.012, 46, 11, 4, bright()), c.leaf(x - bend * 0.03, y + 24, -kPi / 2 + bend * 0.012, 42, 7, 4, -bright());
                 if (blossom) for (int k = 0; k < 26; ++k) c.leaf(x + random(-13, 13), y + random(-12, 40), random(0, 6.28), 9, 8, 0, -bright());
                 if (kind == LeafKind::Spikes) for (int k = 0; k < 14; ++k) c.leaf(x + random(-2, 2), y + 4 * k - 8, -kPi / 2 + (k % 2 ? 0.8 : -0.8), 10, 6, 0, -bright());
             }
             break;
         }
+        case LeafKind::Blade: {
+            // Une lame de graminée sur toute la largeur : nervure claire, stries fines, bord un peu plus sombre, pointe desséchée.
+            for (int y = 0; y < n; ++y)
+                for (int x = 0; x < n; ++x) {
+                    const double u = (x + 0.5) / n * 2 - 1, t = 1 - (y + 0.5) / n, rib = qExp(-u * u * 160), stripe = 0.5 + 0.5 * qCos(u * 46);
+                    c.blend(x, y, 1, (0.80 + 0.20 * t) * (1.0 + 0.30 * rib + 0.07 * stripe - 0.16 * u * u), 0.95 - 0.55 * rib, qMax(0.0, t - 0.93) * 6);
+                }
+            break;
+        }
+        case LeafKind::Ear: {
+            // Épi de blé barbu : tige, épillets en chevron, longues barbes.
+            c.stroke(128, 256, 128, 150, 5, 5, 0.9, 0.6);
+            for (int k = 0; k < 11; ++k) {
+                const double y = 168 - 11.5 * k;
+                for (int side : {-1, 1}) {
+                    c.stroke(128 + side * 10, y - 8, 128 + side * random(34, 58), y - random(70, 96), 2.4, 1.0, 1.05, 1);
+                    c.leaf(128 + side * 3, y, -kPi / 2 + side * 0.42, 34, 21, 0, -random(0.82, 1.08));
+                }
+            }
+            c.leaf(128, 52, -kPi / 2, 30, 18, 0, -1.0);
+            break;
+        }
+        case LeafKind::Panicle:
+            // Panicule lâche, chargée de grains. Le haut du dessin est l'attache pour le riz, qui pend, et la pointe pour le maïs, qui se dresse.
+            c.stroke(128, 256, 128, 6, 4, 2, 0.9, 1);
+            for (int k = 0; k < 26; ++k) {
+                const double y = 236 - 8.6 * k, l = 62 * qSin(kPi * (0.15 + 0.75 * k / 26.0)), a = -kPi / 2 + (k % 2 ? 1 : -1) * random(0.35, 0.75);
+                c.stroke(128, y, 128 + qCos(a) * l, y + qSin(a) * l, 2.2, 1.2, 0.9, 1);
+                for (double t = 0.2; t < 1.02; t += 0.15) c.leaf(128 + qCos(a) * l * t, y + qSin(a) * l * t, a + random(-0.7, 0.7), 17, 9, 0, -random(0.8, 1.12));
+            }
+            break;
+        case LeafKind::Rice: case LeafKind::Paddy: {
+            // Vus de loin : trois touffes côte à côte, lames en gerbe ; mûres, leurs panicules dorées retombent.
+            const bool ripe = kind == LeafKind::Rice;
+            for (int p = 0; p < 3; ++p) {
+                const double x0 = 43 + 85 * p + random(-5, 5);
+                for (int k = 0; k < 22; ++k) {
+                    const double s = random(-1, 1), high = random(150, 236), b = bright();
+                    double x = x0 + s * 8, y = 256;
+                    for (int q = 1; q <= 6; ++q) {
+                        const double t = q / 6.0, nx = x0 + s * (8 + 46 * t * t), ny = 256 - high * (t - 0.22 * qAbs(s) * t * t);
+                        c.stroke(x, y, nx, ny, 3.0 * (1.05 - 0.8 * (t - 1 / 6.0)), 3.0 * (1.05 - 0.9 * t), b * (0.42 + 0.62 * t), 0);
+                        x = nx; y = ny;
+                    }
+                }
+                for (int k = 0; ripe && k < 9; ++k) {
+                    const double s = random(-1, 1), x = x0 + s * 30, y = random(28, 78);
+                    for (int q = 0; q < 9; ++q) c.leaf(x + s * q * 2.6 + random(-3, 3), y + q * 6.5, kPi / 2 - s * 0.5 + random(-0.5, 0.5), 15, 8, 0, -random(0.85, 1.12));
+                }
+            }
+            break;
+        }
+        case LeafKind::Turf:
+            // Gazon tondu : brins courts, serrés, coupés net à la même hauteur, avec quelques tiges sèches au pied.
+            for (int i = 0; i < 210; ++i) {
+                const double x = 256.0 * (i * 0.6180340 - std::floor(i * 0.6180340)), high = random(120, 238), bend = random(-1, 1) * 30, b = bright(), w = random(2.4, 4.0);
+                double px = x, py = 256;
+                for (int q = 1; q <= 4; ++q) {
+                    const double t = q / 4.0, nx = x + bend * t * t, ny = 256 - high * t;
+                    c.stroke(px, py, nx, ny, w * (1 - 0.35 * (t - 0.25)), w * (1 - 0.45 * t), b * (0.40 + 0.66 * t), 0);
+                    px = nx; py = ny;
+                }
+            }
+            for (int i = 0; i < 16; ++i) { const double x = random(0, 256); c.stroke(x, 256, x + random(-40, 40), random(180, 225), 2.0, 1.0, 0.55, 0.5); }
+            break;
+        case LeafKind::TurfTop:
+            // Herbe vue d'en haut : pointes courtes dans tous les sens, plus sombres dessous. Le centre est plein, le bord ajouré : deux carrés voisins se fondent.
+            for (int i = 0; i < 2600; ++i) {
+                const double deep = double(i) / 2600, a = random(0, 2 * kPi), x = random(4, 252), y = random(4, 252), l = random(12, 30), edge = qMax(qAbs(x - 128), qAbs(y - 128)) / 128;
+                if (edge > random(0.70, 1.15)) continue;
+                c.stroke(x, y, x + qCos(a) * l, y + qSin(a) * l, 1.9, 0.5, (0.42 + 0.62 * deep) * bright(), 0);
+            }
+            break;
+        case LeafKind::Daisy:
+            for (int k = 0; k < 15; ++k) c.leaf(128, 128, 2 * kPi * k / 15 + random(-0.06, 0.06), 118, 42, 0, -random(0.92, 1.12));
+            for (int k = 0; k < 60; ++k) { const double a = k * 2.39996, d = 30 * qSqrt(k / 60.0); c.leaf(128 + d * qCos(a), 128 + d * qSin(a), a, 9, 9, 0, 0.9); }
+            break;
+        case LeafKind::Water:
+            for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) c.blend(x, y, 1, 0.5, 0, 0);
+            break;
         case LeafKind::Corn:
             for (int p = 0; p < 5; ++p) {   // plants entiers : tige, longues feuilles arquées, panicule
                 const double x = 26 + 51 * p + random(-9, 9), top = random(20, 46), b = random(0.85, 1.05);

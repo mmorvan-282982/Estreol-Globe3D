@@ -25,6 +25,7 @@ BIND(2, 10) uniform sampler2D uGlowC;
 
 #include "atmosphere.glsl"
 #include "screen.glsl"
+#include "lamps.glsl"
 
 // Nombre pseudo-aléatoire de 0 à 1, toujours le même pour un même point.
 float hash(vec3 p) {
@@ -124,6 +125,7 @@ void main() {
     if (ground && uContactShadows == 1) {
         // Un creux clair se renvoie sa lumière : il s'assombrit moins qu'un creux sombre (ajustement de Jimenez et al., 2016).
         float open = contact(px, depth);
+        if (uRays == 1) open = mix(1.0, open, 0.5);   // les rayons mesurent déjà le ciel caché
         vec3 root = texelFetch(uMatter, px, 0).rgb, own = root * root, a = 2.0404 * own - 0.3324, b = -4.7951 * own + 0.6417, c = 2.7552 * own + 0.6903;
         color *= uIndirect > 0.0 ? mix(vec3(open), max(vec3(open), ((open * a + b) * open + c) * open), uIndirect) : vec3(open);
     }
@@ -146,7 +148,7 @@ void main() {
                 }
             color = mix(color, seen.rgb / max(seen.a, 1e-4), seen.a / count * matter.a * uMirror);
         }
-        if (uIndirect > 0.0) color += own * own * bounced * uIndirect;
+        if (uIndirect > 0.0) color = max(color + own * own * bounced * uIndirect, color * 0.2);   // avec des rayons, le rebond peut être négatif
     }
     if (!ground) {
         float c = dot(dir, uSunDir);
@@ -210,6 +212,12 @@ void main() {
             }
             color = color * trans + light;
         }
+    }
+
+    // 3 ter. Phares : la nuit, leurs faisceaux balaient l'air et la côte.
+    if (uLampCount > 0) {
+        vec3 own = ground ? texelFetch(uMatter, px, 0).rgb : vec3(0.0);
+        color += lampLight(dir, ground ? uNear / depth * length(ray) : 1e6, ground, own * own, ground ? unpackNormal(texelFetch(uNormal, px, 0).rg) : -dir, uDepth);
     }
 
     // 3 bis. Éclat des points trop clairs, sur trois largeurs.

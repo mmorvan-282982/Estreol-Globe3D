@@ -3,8 +3,10 @@
  * @brief Géométrie des monuments et des ponts ajourés.
  */
 #include "OpenModels.h"
+#include "HarbourModels.h"
 #include "HeritageModels.h"
 #include "ModelShaper.h"
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <algorithm>
@@ -609,7 +611,7 @@ QList<ModelSite>& sites() {
         {"Viaduc de Millau", 44.07944, 3.02222, 3, 40, 2460, 409, 275, {{0, 480}, {0, 513}, {0, 560}, {0, 420}}, millau},
         {"Pont du Gard", 43.94722, 4.53528, -10, 9, 280, 48.77, 41, {{0, -15}, {0, 0}, {0, 15}, {0, 30}}, pontDuGard},
         {"Pont Alexandre-III", 48.8639, 2.3136, 4.7, 48, 148, 25, 9, {{0, -40}, {0, -15}, {0, 15}, {0, 40}}, alexandre},
-        {"Pont du 25-Avril", 38.6896, -9.1771, 8, 26, 1979, 191, 78, {{0, -400}, {0, -150}, {0, 150}, {0, 400}}, lisbon}} + heritageSites();
+        {"Pont du 25-Avril", 38.6896, -9.1771, 8, 26, 1979, 191, 78, {{0, -400}, {0, -150}, {0, 150}, {0, 400}}, lisbon}} + heritageSites() + lighthouseSites();
     return list;
 }
 
@@ -628,6 +630,16 @@ int placeModels(const QByteArray& json) {
         s.lat = lat;
         s.lon = lon;
         s.bearing = cap;
+        if (s.posts) {   // tracé relevé sur une carte : [[lat, lon], ...], d'un bout à l'autre
+            QList<double> east, north;
+            for (const QJsonValue& p : o.value(QStringLiteral("trace")).toArray()) {
+                const QJsonArray q = p.toArray();
+                if (q.size() < 2) continue;
+                east.append((q.at(1).toDouble() - lon) * kDeg * kWgsA * qCos(lat * kDeg));
+                north.append((q.at(0).toDouble() - lat) * kDeg * kWgsA);
+            }
+            if (setWallTrace(east, north)) s.bearing = 0;
+        }
         ++changed;
     }
     return changed;

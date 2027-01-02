@@ -175,7 +175,7 @@ int cropLook(Crop crop, FieldTone tone) {
         case Crop::Rapeseed: return green ? int(LeafyPlant) : ripe ? int(StubbleField) : int(RapeseedPlant);
         case Crop::Sunflower: return green ? int(LeafyPlant) : ripe ? int(StubbleField) : int(SunflowerPlant);   // pas de fleurs si la photo n'en montre pas
         case Crop::Soybean: case Crop::Beet: case Crop::Potato: case Crop::Vegetables: return ripe ? int(StubbleField) : int(LeafyPlant);
-        case Crop::Rice: return tone == FieldTone::Pale ? int(StubbleField) : green ? int(YoungCereal) : int(RicePlant);
+        case Crop::Rice: return tone == FieldTone::Pale ? int(StubbleField) : green ? int(PaddyPlant) : int(RicePlant);
         case Crop::Lavender: return green ? int(LeafyPlant) : int(LavenderPlant);
         case Crop::Cotton: return green ? int(LeafyPlant) : int(CottonPlant);
         case Crop::SugarCane: return tone == FieldTone::Pale ? int(StubbleField) : int(CanePlant);

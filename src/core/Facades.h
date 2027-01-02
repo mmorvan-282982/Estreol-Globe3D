@@ -37,6 +37,8 @@ struct BuildingTraits {
     bool added = false;   ///< Coupole ajoutée par le programme : une vraie, venue de la carte, la remplace
     bool arch = false;   ///< Arc de triomphe : le volume est percé d'un passage
     qint8 model = 0;   ///< Ouvrage ajouré de modelSites(), rang + 1 ; 0 pour un bâtiment ordinaire
+    quint8 quay = 0;   ///< Quai ou appontement, une valeur de Quay ; 0 pour un bâtiment
+    bool lighthouse = false;   ///< Phare signalé par la carte : tour générique et feu tournant
     bool part = false;   ///< Partie d'un monument : elle ne reçoit que la forme de toit écrite dans la carte
 };
 

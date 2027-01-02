@@ -681,6 +681,7 @@ void TileFetcher::startBuildings(const gf::TileKey& key) {
             "nwr[\"name\"][\"historic\"~\"^(monument|castle|cathedral|fort|city_gate|palace|manor|ruins|archaeological_site)$\"]%1;"
             "nwr[\"name\"][\"tourism\"~\"^(museum|attraction)$\"]%1;"
             "nwr[\"name\"][\"amenity\"=\"place_of_worship\"]%1;"
+            "nwr[\"man_made\"=\"lighthouse\"]%1;"
             ");out geom;").arg(bbox);
         QUrl endpoint(QStringLiteral("https://overpass-api.de/api/interpreter"));
         QUrlQuery parameters;

@@ -5,6 +5,7 @@
 #include "AerialScene.h"
 #include "Check.h"
 #include "data/LidarRoof.h"
+#include "data/HarbourModels.h"
 #include "data/OpenModels.h"
 #include "Headless.h"
 #include "VectorTileWriter.h"
@@ -367,7 +368,7 @@ static void openModels() {
     for (const ModelSite& s : modelSites()) {
         QList<ModelVertex> m;
         s.build(m);
-        bool sane = !m.isEmpty() && m.size() % 3 == 0 && m.size() < 200000;
+        bool sane = !m.isEmpty() && m.size() % 3 == 0 && m.size() < (s.posts ? 400000 : 200000);
         double top = 0;
         for (const ModelVertex& v : m) {
             const double n = v.nx * v.nx + v.ny * v.ny + v.nh * v.nh;
@@ -425,7 +426,11 @@ static void openModels() {
     };
     CHECK(qAbs(bounds(giza, 0).first + bounds(giza, 0).second) < 0.1 && qAbs(bounds(giza, 2).second - 138.8) < 0.1);
     CHECK(bounds(petra, 0).second - bounds(petra, 0).first > 30 && qAbs(bounds(petra, 2).second - 39.5) < 0.1);
-    CHECK(bounds(wall, 1).second - bounds(wall, 1).first > 450 && qAbs(bounds(wall, 2).second - 11.5) < 0.1);
+    CHECK(bounds(wall, 1).second - bounds(wall, 1).first > 1700 && qAbs(bounds(wall, 2).second - 14.7) < 0.3);   // de la tour 1 à la tour 23
+    const ModelSite& muraille = find("Grande Muraille de Mutianyu");
+    bool held = muraille.posts != nullptr;
+    for (const ModelVertex& v : wall) held = held && v.post >= 0 && v.post < muraille.posts().size() && qHypot(v.x - muraille.posts()[v.post][0], v.y - muraille.posts()[v.post][1]) < 24;
+    CHECK(held);   // chaque sommet suit un point d'appui voisin
     for (const ModelSite& s : modelSites()) {   // chaque ouvrage apparaît dans sa tuile, même vide, une seule fois
         const TileId t{15, int(lonToTile(s.lon * kDeg, 15)), int(latToTile(s.lat * kDeg, 15))};
         BuildingMesh alone;
@@ -648,6 +653,51 @@ static void facades() {
     }
 }
 
+/** @brief Teste les quais, les phares et leurs feux, sans carte graphique. */
+static void harbours() {
+    // Un ponton et une darse de la carte mondiale ; un trottoir ne doit rien donner.
+    const TileId id{14, 8299, 5636};
+    VectorTileWriter w;
+    w.polygon({square(1000, 1000, 40)}, {{"class", 0, "pier"}});
+    w.polygon({square(2000, 1000, 40)}, {{"class", 0, "path"}});
+    w.line({{500, 3000}, {900, 3000}}, {{"class", 0, "pier"}});
+    QList<BuildingOutline> list;
+    readQuays(w.tile("transportation"), id, 4096, list);
+    CHECK(list.size() == 2);
+    for (const BuildingOutline& o : list) CHECK(Quay(o.traits.quay) == Quay::Pier && o.top > 1 && o.top < 4);
+
+    // Le tablier d'un quai reste dans son contour, à la hauteur annoncée, aux défenses près.
+    const QList<RingPoint> plan{{0, 0}, {60, 0}, {60, 8}, {0, 8}};
+    for (const Quay kind : {Quay::Pier, Quay::Mole}) {
+        QList<ModelVertex> out;
+        buildQuay(plan, kind, out);
+        CHECK(!out.isEmpty() && out.size() % 3 == 0 && out.size() < 40000);
+        bool inside = true;
+        for (const ModelVertex& v : out) inside = inside && v.x > -1.5 && v.x < 61.5 && v.y > -9.5 && v.y < 9.5 && v.h < 5;
+        CHECK(inside);
+    }
+
+    // Chaque phare a sa lampe dans la tour, et un faisceau qui fait un tour complet en un nombre entier de groupes.
+    CHECK(knownBeacons().size() == lighthouseSites().size() && knownBeacons().size() >= 30);
+    for (const TowerKind kind : {TowerKind::Round, TowerKind::Octagon, TowerKind::Rock, TowerKind::Spiral, TowerKind::Bands, TowerKind::Square, TowerKind::Cordouan}) {
+        TowerPlan p;
+        p.kind = kind;
+        p.height = 40;
+        QList<ModelVertex> out;
+        buildLighthouse(out, p);
+        double top = 0;
+        for (const ModelVertex& v : out) top = qMax(top, double(v.h));
+        CHECK(out.size() % 3 == 0 && qAbs(top - 40) < 1.5 && lampHeight(p) > 28 && lampHeight(p) < 40);
+    }
+    for (const Beacon& b : knownBeacons()) {
+        float angles[8];
+        const int n = beamAngles(b, angles);
+        CHECK(n >= 1 && n <= 8 && b.period > 0 && b.lamp > 3 && b.lamp < 90 && qAbs(b.lat) < 90 && qAbs(b.lon) <= 180);
+        const double turn = qAbs(beamTurn(b, b.period * 0.13) - beamTurn(b, 0));   // une fraction de tour : un tour entier redonnerait le même angle
+        CHECK(turn > 0.01);   // le faisceau tourne
+    }
+}
+
 /**
  * @brief Lance les tests.
  *
@@ -665,6 +715,7 @@ int main(int argc, char** argv) {
     osmLandmarks();
     monuments();
     openModels();
+    harbours();
     roofs();
     facades();
     if (args.size() < 2) return 2;
