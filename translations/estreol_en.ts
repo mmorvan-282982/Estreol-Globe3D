@@ -1530,6 +1530,38 @@ Space: top-down view</translation>
 <context>
     <name>SettingsPanel</name>
     <message>
+        <source>Rendu avancé (NVIDIA RTX)</source>
+        <translation>Advanced rendering (NVIDIA RTX)</translation>
+    </message>
+    <message>
+        <source>Éclairage par lancer de rayons</source>
+        <translation>Ray-traced lighting</translation>
+    </message>
+    <message>
+        <source>Ombres exactes au pied des murs, lumière renvoyée d&apos;une façade à l&apos;autre, reflets de ce qui est hors de l&apos;écran. Les arbres gardent leurs ombres habituelles.</source>
+        <translation>Exact shadows at the base of walls, light bounced from one facade to another, reflections of off-screen objects. Trees keep their usual shadows.</translation>
+    </message>
+    <message>
+        <source>Cette carte ou son pilote ne sait pas lancer de rayons : il faut une GeForce RTX, une Radeon RX 6000 ou une Arc, avec un pilote récent.</source>
+        <translation>This GPU or its driver cannot trace rays: a GeForce RTX, Radeon RX 6000 or Arc with a recent driver is required.</translation>
+    </message>
+    <message>
+        <source>Textures affinées par IA</source>
+        <translation>AI-refined textures</translation>
+    </message>
+    <message>
+        <source>De près, un petit réseau de neurones redresse les contours des photos du sol. C&apos;est une estimation : à décocher pour analyser une image.</source>
+        <translation>Up close, a small neural network sharpens edges in ground imagery. This is an estimate: turn it off when analyzing an image.</translation>
+    </message>
+    <message>
+        <source>Faisceaux des phares</source>
+        <translation>Lighthouse beams</translation>
+    </message>
+    <message>
+        <source>La nuit, les phares s&apos;allument et leurs faisceaux tournent. Rythmes approchés : ne pas s&apos;en servir pour naviguer.</source>
+        <translation>At night, lighthouses turn on and their beams rotate. Rhythms are approximate: not for navigation.</translation>
+    </message>
+    <message>
         <source>Cache disque</source>
         <translation>Disk cache</translation>
     </message>

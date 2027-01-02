@@ -6,6 +6,10 @@
 // Utilise vRel, déclaré avant l'inclusion, et les réglages de common.glsl.
 BIND(0, 2) uniform sampler2DArrayShadow uShadowTex; // les trois cartes ; la lecture rend directement 0 (ombre) à 1 (lumière)
 
+#ifdef GF_RAYS
+#include "rays.glsl"
+#endif
+
 // Lumière reçue en p selon la carte i, moyennée sur huit lectures pour adoucir le bord de l'ombre.
 float cascade(int i, vec3 p, float angle) {
     vec3 c = (uShadowMat[i] * vec4(p, 1.0)).xyz;
@@ -36,5 +40,8 @@ float sunVisibility(vec3 n) {
         lit -= w * (1.0 - cascade(i, p, angle));
         left -= w;
     }
+#ifdef GF_RAYS
+    if (lit > 0.02) lit = min(lit, raySun(vRel, n));   // bâtiments : ombre exacte, sans décollement au pied des murs
+#endif
     return mix(1.0, lit, uShadowStrength);
 }

@@ -194,13 +194,14 @@ QList<Tuft> sowTufts(const FieldMap& map, double x0, double y0, double size, dou
         const Parcel& p = map.parcels[number - 1];
         if (p.look < 0) continue;
         const Species& e = species(p.look);
-        const bool rows = e.form == TreeForm::Furrows;
+        const bool rows = e.form == TreeForm::Furrows || p.look == CerealPlant || p.look == YoungCereal || p.look == StubbleField;   // semés en ligne : le bord du champ est droit
+        const bool lawn = p.look == LawnGrass;
         const double c = qCos(double(p.angle)), s = qSin(double(p.angle)), cx = (x0 + size / 2) * meters, cy = (y0 + size / 2) * meters, reach = size * meters * 0.7072;
         const double u0 = cx * c + cy * s, v0 = cy * c - cx * s;
         for (int j = int(std::floor((v0 - reach) / kTuftStep)); j <= int(std::ceil((v0 + reach) / kTuftStep)); ++j)
             for (int i = int(std::floor((u0 - reach) / kTuftStep)); i <= int(std::ceil((u0 + reach) / kTuftStep)); ++i) {
                 const quint32 seed = scramble(quint32(number) * 7919u ^ quint32(i + 100000) * 83492791u) ^ quint32(j + 100000) * 2654435761u;
-                const double loose = rows ? 0.0 : 0.5, u = (i + 0.5 + (chance(seed) - 0.5) * loose) * kTuftStep, v = (j + 0.5 + (chance(seed + 1) - 0.5) * loose) * kTuftStep;
+                const double loose = rows ? 0.0 : 0.15, u = (i + 0.5 + (chance(seed) - 0.5) * loose) * kTuftStep, v = (j + 0.5 + (chance(seed + 1) - 0.5) * loose) * kTuftStep;
                 const double x = (u * c - v * s) / meters, y = (u * s + v * c) / meters;
                 if (x < x0 || y < y0 || x >= x0 + size || y >= y0 + size || x >= 1 || y >= 1) continue;
                 const qsizetype at = qsizetype(y * map.side) * map.side + qsizetype(x * map.side);
@@ -209,13 +210,18 @@ QList<Tuft> sowTufts(const FieldMap& map, double x0, double y0, double size, dou
                 t.x = float(x);
                 t.y = float(y);
                 t.height = p.height * float(0.90 + 0.20 * chance(seed + 2));
-                t.width = float(kTuftStep * 1.06);
+                t.width = float(kTuftStep * (rows ? 1.06 : 1.30));   // un carré tourné au hasard doit déborder sur ses voisins, sinon le sol se voit aux coins
                 t.turn = float(rows ? -double(p.angle) : chance(seed + 3) * 2 * kPi);   // y va vers le sud dans la tuile, vers le nord au sol
                 t.species = quint8(p.look);
                 t.variant = quint8(scramble(seed + 4) & 1u);
                 t.random = quint8(scramble(seed + 5));
                 t.sparse = (i & 1) == 0 && (j & 1) == 0;
                 const bool bloom = e.leaf == LeafKind::Blossom || e.leaf == LeafKind::Sunflower || e.leaf == LeafKind::Spikes || e.leaf == LeafKind::Bolls;
+                // Une tondeuse couche l'herbe dans un sens, puis dans l'autre : bandes claires et sombres de deux passages.
+                const double mown = lawn ? ((int(std::floor(v / (2 * kTuftStep))) & 1) ? 1.07 : 0.93) : 1;
+                // L'herbe n'est jamais uniforme : grandes taches plus ou moins grasses, et quelques zones un peu sèches.
+                const bool grass = lawn || p.look == MeadowGrass;
+                const double wave = qSin(u * 0.31 + 1.7 * qSin(v * 0.13 + number)) * qSin(v * 0.27 + 1.3 * qSin(u * 0.17)), patch = grass ? 1 + 0.07 * wave : 1, dry = grass ? 0.16 * qMax(0.0, qSin(u * 0.11 + 2.1) * qSin(v * 0.09 + number) - 0.25) : 0;
                 const double share = map.color.isEmpty() ? 0 : bloom ? 0.2 : 0.85, speck = 0.93 + 0.14 * chance(seed + 6);
                 for (int k = 0; k < 3; ++k) {
                     double tint = double(e.leafColor[k]);
@@ -223,7 +229,7 @@ QList<Tuft> sowTufts(const FieldMap& map, double x0, double y0, double size, dou
                         const double q = uchar(map.color.constData()[at * 3 + k]) / 255.0, linear = q <= 0.04045 ? q / 12.92 : qPow((q + 0.055) / 1.055, 2.4);
                         tint = tint * (1 - share) + linear * 1.30 * share;   // l'herbe se fait de l'ombre à elle-même : sans ce gain, elle serait plus sombre que la photo
                     }
-                    t.tint[k] = packTint(tint * speck);
+                    t.tint[k] = packTint(tint * speck * mown * patch * (k == 2 ? 1 : 1 + dry * (k == 0 ? 1.0 : 0.35)));
                 }
                 out.append(t);
             }

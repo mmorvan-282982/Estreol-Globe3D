@@ -1,7 +1,7 @@
 // TERRAIN, données d'une tuile, communes à terrain.vert et terrain.frag
 // Données propres à la tuile dessinée. Même ordre que TerrainDraw et LayerDraw dans GlobeRenderer.h.
 struct Layer {
-    vec4 tile;                          // réserve, place
+    vec4 tile;                          // réserve, place, 1 pour une photo du sol
     vec4 uv;                            // part utile de l'image : échelle, décalage
     vec4 info;                          // opacité, mode, altitude min, altitude max
 };

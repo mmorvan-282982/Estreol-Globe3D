@@ -54,6 +54,8 @@ public:
      * @return vrai s'il est disponible
      */
     bool hasNeural() const { return m_upscaler.hasNeural(); }
+    /** @brief Lancer de rayons possible sur cette carte. */
+    bool canTraceRays() const { return m_renderer.canTraceRays(); }
     /**
      * @brief Photo du sol montrée au point visé, et sa finesse.
      * @return un texte vide si aucune image n'est chargée

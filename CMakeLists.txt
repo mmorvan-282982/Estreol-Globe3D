@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(EstreolGlobe3D VERSION 2.0.0 LANGUAGES C CXX)
+project(EstreolGlobe3D VERSION 2.1.0 LANGUAGES C CXX)
 
 option(GF_ENABLE_CUDA "Calcul du relief sur GPU NVIDIA si CUDA est installé" ON)
 option(GF_ENABLE_GDAL "Lire d'autres formats et projections si GDAL est installé" ON)
@@ -28,10 +28,10 @@ add_library(gf_engine STATIC
   src/core/Flora.cpp src/core/Crops.cpp src/core/Facades.cpp src/core/Quadtree.cpp
   src/capture/AviWriter.cpp
   src/data/Codecs.cpp src/data/Tiff.cpp src/data/HeightReply.cpp src/data/Raster.cpp src/data/LocalLayer.cpp src/data/WorldWindConfig.cpp
-  src/data/Mvt.cpp src/data/VectorTile.cpp src/data/OpenModels.cpp src/data/HeritageModels.cpp src/data/Rivers.cpp src/data/Greenery.cpp src/data/Fields.cpp src/data/Vegetation.cpp
+  src/data/Mvt.cpp src/data/VectorTile.cpp src/data/OpenModels.cpp src/data/HeritageModels.cpp src/data/HarbourModels.cpp src/data/Rivers.cpp src/data/Greenery.cpp src/data/Fields.cpp src/data/Vegetation.cpp
   src/data/LidarRoof.cpp src/data/StreetPhoto.cpp
   src/compute/relief_cpu.c src/compute/ReliefProcessor.cpp
-  src/render/Vk.cpp src/render/Upscaler.cpp src/render/TreeModels.cpp src/render/VegetationLod.cpp src/render/FacadeModels.cpp src/render/GlobeRenderer.cpp)
+  src/render/Vk.cpp src/render/Upscaler.cpp src/render/TreeModels.cpp src/render/VegetationLod.cpp src/render/FacadeModels.cpp src/render/GlobeRenderer.cpp src/render/GlobeRays.cpp)
 target_include_directories(gf_engine PUBLIC src)
 target_link_libraries(gf_engine PUBLIC Qt6::Core Vulkan::Headers)
 target_compile_definitions(gf_engine PUBLIC VK_NO_PROTOTYPES GF_VERSION=\"${PROJECT_VERSION}\")
@@ -87,9 +87,19 @@ foreach(shader ${GF_SHADERS})
     DEPENDS "${shader}" ${GF_SHADER_PARTS} VERBATIM)
   list(APPEND GF_SPIRV_FILES "${GF_SPIRV}/${name}.spv")
 endforeach()
+# Variantes qui lancent des rayons (VK_KHR_ray_query) ; le moteur ne les lit que si la carte sait le faire.
+foreach(name terrain building tree light reflect)
+  add_custom_command(OUTPUT "${GF_SPIRV}/${name}.rays.frag.spv"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${GF_SPIRV}"
+    COMMAND Vulkan::glslc --target-env=vulkan1.3 -O -DGF_RAYS=1 "${CMAKE_SOURCE_DIR}/shaders/${name}.frag" -o "${GF_SPIRV}/${name}.rays.frag.spv"
+    DEPENDS "${CMAKE_SOURCE_DIR}/shaders/${name}.frag" ${GF_SHADER_PARTS} VERBATIM)
+  list(APPEND GF_SPIRV_FILES "${GF_SPIRV}/${name}.rays.frag.spv")
+endforeach()
 # Le programme lit les shaders dans ce dossier. La copie est faite ici, et non après l'édition de liens : sinon, modifier un shader sans toucher au
 # C++ laisserait l'ancien en place. GF_SPIRV passe en dernier : un .spv oublié dans les sources donnerait une Terre toute bleue.
 set(GF_SHADER_RUNTIME "${CMAKE_BINARY_DIR}/shaders")
+file(MAKE_DIRECTORY "${GF_SHADER_RUNTIME}")
+file(GENERATE OUTPUT "${GF_SHADER_RUNTIME}/version.txt" CONTENT "${PROJECT_VERSION}\n")   # lu au démarrage, par le programme et par les tests
 add_custom_target(gf_shaders ALL
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/shaders" "${GF_SHADER_RUNTIME}"
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${GF_SPIRV}" "${GF_SHADER_RUNTIME}"
@@ -172,8 +182,6 @@ if(GF_BUILD_APP)
   if(GF_OLD_UI)
     message(STATUS "Anciens fichiers d'interface, à supprimer : ${GF_OLD_UI}")
   endif()
-  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/shaders")
-  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/shaders/version.txt" CONTENT "${PROJECT_VERSION}\n")
   # Copie intégrée du catalogue, utilisée si le dossier data manque ou est illisible.
   qt_add_resources(EstreolGlobe3D defaults PREFIX "/" FILES data/worldwind.json)
   # Met à jour les .ts après un changement de texte. Les sources sont en français ; catalog_names.h n'est lu qu'ici, pour les noms venus des fichiers de données.
@@ -226,11 +234,11 @@ if(GF_BUILD_TESTS)
     add_test(NAME street_photos COMMAND street_photo_tests)
   endif()
   # Rendu sans fenêtre, sur toute carte ou pilote logiciel offrant Vulkan 1.3 ; ignoré sinon.
-  foreach(name layer building vegetation vulkan)
+  foreach(name layer building vegetation vulkan light)
     add_executable(${name}_tests tests/${name}_tests.cpp tests/Synthetic.cpp)
     target_link_libraries(${name}_tests PRIVATE gf_engine)
     add_dependencies(${name}_tests gf_shaders)
-    add_test(NAME ${name}s COMMAND ${name}_tests "${GF_SPIRV}")
+    add_test(NAME ${name}s COMMAND ${name}_tests "${GF_SHADER_RUNTIME}")
     set_tests_properties(${name}s PROPERTIES SKIP_RETURN_CODE 77)
   endforeach()
   add_executable(film tests/film.cpp tests/Synthetic.cpp)

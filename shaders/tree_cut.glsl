@@ -9,12 +9,14 @@ float grain(vec3 at) {
     return fract((at.x + at.y) * at.z);
 }
 
+const float WATER = 26.0;              // couche de l'eau des rizières, comme LeafKind::Water
+
 // Clarté, transparence, part de bois, et présence : à garder si elle est positive.
 vec4 leaves(vec3 at) {
     vec2 a = dFdx(at.xy) * 256.0, b = dFdy(at.xy) * 256.0;
     float level = max(0.0, 0.5 * log2(max(max(dot(a, a), dot(b, b)), 1e-8)));
     vec4 t = texture(uLeaves, at, uMipBias);
-    if (at.z < 0.5) return vec4(t.rgb, 1.0);
+    if (at.z < 0.5 || at.z > WATER - 0.5) return vec4(t.rgb, 1.0);
     float cell = exp2(min(floor(level + 0.5), 6.0));
     float draw = grain(vec3(floor(at.xy * 256.0 / cell), at.z * 7.0 + cell));
     float remote = smoothstep(0.6, 2.2, level);

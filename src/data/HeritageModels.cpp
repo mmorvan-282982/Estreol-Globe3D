@@ -517,32 +517,147 @@ void petraTreasury(QList<ModelVertex>& out) {
 
 // ---- Grande Muraille ----
 
-void mutianyuWall(QList<ModelVertex>& out) {
-    // Tronçon courbe d'environ 500 m ; chemin, créneaux et tours sont une restitution simplifiée.
-    Shaper m{out};
-    const Skin stone = masonry({184, 171, 148}, FacadeStyle::Ruin), cap = masonry({201, 188, 163}, FacadeStyle::Ruin);
-    const P path[] = {{-38, -240, 3.2}, {-16, -176, 3.2}, {18, -108, 3.2}, {43, -38, 3.2}, {30, 34, 3.2}, {5, 105, 3.2}, {-28, 174, 3.2}, {-45, 240, 3.2}};
-    for (qsizetype i = 0; i + 1 < qsizetype(std::size(path)); ++i) {
-        m.beam(path[i], path[i + 1], 6.4, 6.4, stone);
-        P a = path[i], b = path[i + 1];
-        a.h = b.h = 6.8;
-        m.beam(a, b, 7.1, 0.8, cap);
-        const double length = norm(b - a);
-        for (double d = 8; d < length - 4; d += 11) {
-            const P p = mix(a, b, d / length);
-            m.block(p.x - 0.55, p.x + 0.55, p.y - 0.55, p.y + 0.55, 7.2, 8.1, cap);
+/** @brief Tracé de la Muraille, puis ses points d'appui, calculés une fois. */
+struct WallTrace {
+    QList<RingPoint> nodes;   ///< Points donnés (m, est et nord)
+    QList<RingPoint> line;   ///< Axe, un point tous les kWallStep mètres
+    QList<QList<double>> posts;   ///< Appuis : un par point de l'axe, puis un par tour
+    QList<int> towers;   ///< Rang de chaque tour sur l'axe
+};
+constexpr double kWallStep = 5.0;
+constexpr int kWallTowers = 23;   ///< Vingt-trois tours sur 2 250 m
+/** @brief Échantillonne la courbe qui passe par les points donnés. */
+void layWall(WallTrace& w) {
+    w.line.clear(); w.posts.clear(); w.towers.clear();
+    QList<RingPoint> fine;
+    const qsizetype last = w.nodes.size() - 1;
+    for (qsizetype k = 0; k < last; ++k)
+        for (int i = 0; i < 40; ++i) {
+            const double t = i / 40.0;
+            const RingPoint a = w.nodes[qMax(qsizetype(0), k - 1)], b = w.nodes[k], c = w.nodes[k + 1], d = w.nodes[qMin(last, k + 2)];
+            const auto at = [t](double p, double q, double r, double v) { return 0.5 * (2 * q + (r - p) * t + (2 * p - 5 * q + 4 * r - v) * t * t + (3 * q - p - 3 * r + v) * t * t * t); };
+            fine.append({at(a.x, b.x, c.x, d.x), at(a.y, b.y, c.y, d.y)});
+        }
+    fine.append(w.nodes.last());
+    w.line.append(fine.first());
+    double owed = kWallStep;
+    for (qsizetype i = 1; i < fine.size(); ++i) {
+        RingPoint a = fine[i - 1];
+        const RingPoint b = fine[i];
+        for (double l = qHypot(b.x - a.x, b.y - a.y); l >= owed; l = qHypot(b.x - a.x, b.y - a.y)) { a = {a.x + (b.x - a.x) * owed / l, a.y + (b.y - a.y) * owed / l}; w.line.append(a); owed = kWallStep; }
+        owed -= qHypot(b.x - a.x, b.y - a.y);
+    }
+    const int n = int(w.line.size()), count = qBound(2, qRound(n * kWallStep / 2250 * kWallTowers), 60);
+    for (int k = 0; k < count; ++k) {   // espacement un peu irrégulier, jamais deux tours au même endroit
+        const double shift = k == 0 || k + 1 == count ? 0 : 0.28 * qSin(k * 2.4 + 0.7);
+        w.towers.append(qBound(1, qRound((k + shift) / (count - 1) * (n - 1)), n - 2));
+    }
+    for (const RingPoint& p : w.line) w.posts.append({p.x, p.y});
+    for (int t : w.towers) w.posts.append({w.line[t].x, w.line[t].y});
+}
+WallTrace& wallTrace() {
+    // De la tour 1, au sud-est, à la tour 23, au nord-ouest. Les deux bouts viennent de positions publiées du site ; les détours entre eux sont une ESTIMATION, à remplacer par un relevé : clé « trace » de
+    // data/monuments.json.
+    static WallTrace w = [] {
+        WallTrace o;
+        o.nodes = {{620, -890}, {520, -800}, {455, -660}, {330, -590}, {215, -470}, {190, -320}, {70, -215}, {-60, -130}, {-85, 15}, {-205, 120}, {-250, 265}, {-380, 355}, {-420, 500}, {-510, 640}, {-500, 760}, {-620, 890}};
+        layWall(o);
+        return o;
+    }();
+    return w;
+}
+const QList<QList<double>>& wallPosts() { return wallTrace().posts; }
+
+/** @brief Tour de guet : soubassement plein, étage voûté à trois fenêtres par face, terrasse crénelée, parfois un pavillon. */
+void watchtower(Shaper& m, const P& c, double along, double half, bool lodge, const Skin& stone, const Skin& brick, const Skin& cap, const Skin& dark, const Skin& tile) {
+    const double base = 3.4, body = 9.4, deck = 10.0;
+    for (int side = 0; side < 4; ++side) {
+        const double a = along + side * kPi / 2;
+        const Front f{c.x + qSin(a) * half, c.y - qCos(a) * half, a};
+        m.quad(f(-half - 0.5, 0.5, -7), f(half + 0.5, 0.5, -7), f(half, 0, base), f(-half, 0, base), f.out(), stone);   // granit, en fruit
+        QList<Opening> windows;
+        for (int k = -1; k <= 1; ++k) windows.append({Opening::Round, k * half * 0.56, k == 0 && side % 2 == 1 ? 0.75 : 0.52, k == 0 && side % 2 == 1 ? base + 0.9 : base + 2.0, base + 3.4});   // une porte vers le chemin de ronde
+        niches(m, -half, half, base, body, windows, 1.0, brick, dark, f);
+        for (const Opening& o : windows) m.archivolt(o, 0.28, 0, 0.07, cap, [&](double u, double v, double h) { return f(u, v, h); });
+        m.quad(f(-half - 0.25, 0.25, body), f(half + 0.25, 0.25, body), f(half + 0.25, 0.25, body + 0.35), f(-half - 0.25, 0.25, body + 0.35), f.out(), cap);   // trois rangs de briques en saillie
+        m.quad(f(-half - 0.25, 0.25, body + 0.35), f(half + 0.25, 0.25, body + 0.35), f(half, -0.45, body + 0.35), f(-half, -0.45, body + 0.35), {0, 0, 1}, cap);
+        // Parapet et merlons, percés d'une meurtrière.
+        m.quad(f(-half, 0.05, body + 0.35), f(half, 0.05, body + 0.35), f(half, 0.05, deck + 0.8), f(-half, 0.05, deck + 0.8), f.out(), brick);
+        m.quad(f(-half, -0.40, deck), f(half, -0.40, deck), f(half, -0.40, deck + 0.8), f(-half, -0.40, deck + 0.8), f.out() * -1.0, brick);
+        m.quad(f(-half, 0.05, deck + 0.8), f(half, 0.05, deck + 0.8), f(half, -0.40, deck + 0.8), f(-half, -0.40, deck + 0.8), {0, 0, 1}, cap);
+        const int merlons = qMax(3, qRound(half * 2 / 1.9));
+        for (int k = 0; k < merlons; ++k) {
+            const double u = -half + (k + 0.5) * 2 * half / merlons, w = half * 0.62 / merlons;
+            m.beam(f(u - w, -0.175, deck + 1.25), f(u + w, -0.175, deck + 1.25), 0.45, 0.9, brick, true);
+            m.quad(f(u - 0.11, 0.07, deck + 1.0), f(u + 0.11, 0.07, deck + 1.0), f(u + 0.11, 0.07, deck + 1.35), f(u - 0.11, 0.07, deck + 1.35), f.out(), dark);
         }
     }
-    for (int i : {0, 2, 4, 6, 7}) {
-        const P& p = path[i];
-        m.block(p.x - 7.5, p.x + 7.5, p.y - 8.5, p.y + 8.5, -0.5, 9.2, stone, 0.6);
-        m.block(p.x - 8.0, p.x + 8.0, p.y - 9.0, p.y + 9.0, 9.2, 10.0, cap);
-        for (double x : {-5.6, -2.8, 0.0, 2.8, 5.6})
-            for (double y : {-6.3, 6.3})
-                m.block(p.x + x - 0.55, p.x + x + 0.55, p.y + y - 0.6, p.y + y + 0.6, 10.0, 11.5, cap);
-        for (double y : {-3.2, 0.0, 3.2})
-            for (double x : {-6.3, 6.3})
-                m.block(p.x + x - 0.6, p.x + x + 0.6, p.y + y - 0.55, p.y + y + 0.55, 10.0, 11.5, cap);
+    const Front f{c.x, c.y, along};
+    m.quad(f(-half, -half, deck), f(half, -half, deck), f(half, half, deck), f(-half, half, deck), {0, 0, 1}, cap);
+    if (!lodge) return;
+    // Pavillon de la sentinelle : murs de brique et toit à deux pans relevés.
+    const double w = half * 0.62, d = half * 0.42, h = deck + 2.5, ridge = deck + 4.5;
+    for (int side = 0; side < 4; ++side) {
+        const double a = along + side * kPi / 2, hw = side % 2 ? d : w, out_ = side % 2 ? w : d;
+        const Front g{c.x + qSin(a) * out_, c.y - qCos(a) * out_, a};
+        m.quad(g(-hw, 0, deck), g(hw, 0, deck), g(hw, 0, h), g(-hw, 0, h), g.out(), brick);
+        if (side % 2 == 0) m.quad(g(-0.5, 0.03, deck), g(0.5, 0.03, deck), g(0.5, 0.03, deck + 1.9), g(-0.5, 0.03, deck + 1.9), g.out(), dark);
+        else m.quad(g(-hw, 0, h), g(hw, 0, h), g(0, 0, ridge - 0.1), g(0, 0, ridge - 0.1), g.out(), brick);
+    }
+    for (double s : {-1.0, 1.0})
+        for (int k = 0; k < 3; ++k) {   // pente creusée
+            const double t0 = k / 3.0, t1 = (k + 1) / 3.0;
+            const auto slope = [&](double u, double t) { return f(u, s * (d + 0.55) * (1 - t), ridge - (ridge - h + 0.25) * (1 - t) * (0.72 + 0.28 * (1 - t))); };
+            m.quad(slope(-w - 0.45, t0), slope(w + 0.45, t0), slope(w + 0.45, t1), slope(-w - 0.45, t1), f(0, s, 0) - f(0, 0, 0) + P{0, 0, 1.2}, tile);
+        }
+    m.beam(f(-w - 0.5, 0, ridge + 0.08), f(w + 0.5, 0, ridge + 0.08), 0.28, 0.34, tile, true);
+}
+
+void mutianyuWall(QList<ModelVertex>& out) {
+    // Mutianyu : murs de granit de 7 à 8,5 m, chemin de ronde de 4 à 5 m, créneaux des deux côtés, 23 tours sur 2 250 m. Tout le reste est estimé : tracé entre les deux bouts, place des tours, leurs cotes.
+    // Chaque tranche suit le sol de son propre point d'appui : la Muraille monte et descend avec la montagne.
+    Shaper m{out};
+    const Skin stone = masonry({176, 168, 152}, FacadeStyle::Fortress), brick = masonry({168, 156, 136}, FacadeStyle::Fortress), cap = plain({186, 176, 156}), walk = plain({180, 170, 151}), dark = plain({44, 42, 40}), tile = plain({92, 92, 90});
+    const WallTrace& w = wallTrace();
+    const int n = int(w.line.size());
+    constexpr double top = 7.4, foot = 3.5, crown = 2.9;   // hauteur du chemin ; demi-largeurs en bas et en haut
+    QList<P> side(n);
+    for (int i = 0; i < n; ++i) {
+        const RingPoint a = w.line[qMax(0, i - 1)], b = w.line[qMin(n - 1, i + 1)];
+        side[i] = unitOf(P{b.y - a.y, a.x - b.x, 0});
+    }
+    for (int i = 0; i + 1 < n; ++i) {
+        const qsizetype from = out.size();
+        const P a{w.line[i].x, w.line[i].y, 0}, b{w.line[i + 1].x, w.line[i + 1].y, 0}, middle = (a + b) * 0.5;
+        const auto at = [&](double t, double away, double h) { return mix(a, b, t) + unitOf(mix(side[i], side[i + 1], t)) * away + P{0, 0, h}; };
+        for (double s : {-1.0, 1.0}) {
+            const P o = side[i] * s;
+            m.quad(at(0, s * (foot + 0.6), -7), at(1, s * (foot + 0.6), -7), at(1, s * crown, top - 0.5), at(0, s * crown, top - 0.5), o, stone);   // parement, en fruit
+            m.quad(at(0, s * (crown + 0.16), top - 0.5), at(1, s * (crown + 0.16), top - 0.5), at(1, s * (crown + 0.16), top - 0.2), at(0, s * (crown + 0.16), top - 0.2), o, cap);   // cordon
+            m.quad(at(0, s * crown, top - 0.2), at(1, s * crown, top - 0.2), at(1, s * crown, top + 0.75), at(0, s * crown, top + 0.75), o, brick);
+            m.quad(at(0, s * (crown - 0.45), top), at(1, s * (crown - 0.45), top), at(1, s * (crown - 0.45), top + 0.75), at(0, s * (crown - 0.45), top + 0.75), o * -1.0, brick);
+            m.quad(at(0, s * crown, top + 0.75), at(1, s * crown, top + 0.75), at(1, s * (crown - 0.45), top + 0.75), at(0, s * (crown - 0.45), top + 0.75), {0, 0, 1}, cap);
+            for (int k = 0; k < 2; ++k) {   // un merlon tous les 2,5 m, percé d'une meurtrière
+                const double t0 = k * 0.5 + 0.06, t1 = k * 0.5 + 0.38, c = (t0 + t1) / 2;
+                m.beam(at(t0, s * (crown - 0.225), top + 1.3), at(t1, s * (crown - 0.225), top + 1.3), 0.45, 1.1, brick, true);
+                m.quad(at(c - 0.025, s * (crown + 0.02), top + 1.05), at(c + 0.025, s * (crown + 0.02), top + 1.05), at(c + 0.025, s * (crown + 0.02), top + 1.4), at(c - 0.025, s * (crown + 0.02), top + 1.4), o, dark);
+            }
+            if (i % 4 == 2 && s > 0) m.beam(at(0.5, crown, top - 0.35), at(0.5, crown + 0.95, top - 0.45), 0.26, 0.2, cap, true);   // gargouille
+        }
+        for (int k = 0; k < 4; ++k) m.quad(at(k / 4.0, -crown + 0.45, top), at((k + 1) / 4.0, -crown + 0.45, top), at((k + 1) / 4.0, crown - 0.45, top), at(k / 4.0, crown - 0.45, top), {0, 0, 1}, k % 2 ? walk : cap);   // dallage
+        // Chaque sommet suit le bout de tranche le plus proche.
+        const P along = b - a;
+        for (qsizetype v = from; v < out.size(); ++v) out[v].post = dot(P{out[v].x, out[v].y, 0} - middle, along) < 0 ? i : i + 1;
+    }
+    for (qsizetype k = 0; k < w.towers.size(); ++k) {
+        const int t = w.towers[k];
+        const P c{w.line[t].x, w.line[t].y, 0}, way{-side[t].y, side[t].x, 0};
+        const double along = std::atan2(way.y, way.x);
+        const qsizetype from = out.size();
+        if (k == 3)   // Zhengguantai : trois tours sur un même socle
+            for (int q = -1; q <= 1; ++q) watchtower(m, c + way * (q * 11.0), along, q ? 3.9 : 5.0, true, stone, brick, cap, dark, tile);
+        else watchtower(m, c, along, k == 0 ? 6.4 : 4.7 + 0.5 * qSin(k * 1.9), k % 3 == 1 || k == 0, stone, brick, cap, dark, tile);
+        for (qsizetype v = from; v < out.size(); ++v) out[v].post = n + int(k);
     }
 }
 
@@ -1634,6 +1749,20 @@ void potala(QList<ModelVertex>& out) {
  * @details Positions : Wikipédia, Structurae et Waymarking, relevées le 1er janvier 2027, sauf Ahu Tongariki, de mémoire. Caps : celui de Kukulkan vient d'une mesure publiée (111,72° pour l'axe perpendiculaire), celui du pont du Forth
  * des deux extrémités données par Structurae, celui du torii de la ligne vers le sanctuaire, celui de Tongariki du coucher du Soleil au solstice d'hiver austral. Les autres sont estimés : à recaler dans data/monuments.json.
  */
+bool setWallTrace(const QList<double>& east, const QList<double>& north) {
+    if (east.size() < 2 || east.size() != north.size() || east.size() > 400) return false;
+    WallTrace w;
+    for (qsizetype i = 0; i < east.size(); ++i) {
+        if (!(qHypot(east[i], north[i]) < 4000)) return false;
+        if (w.nodes.isEmpty() || qHypot(east[i] - w.nodes.last().x, north[i] - w.nodes.last().y) > 1) w.nodes.append({east[i], north[i]});
+    }
+    if (w.nodes.size() < 2) return false;
+    layWall(w);
+    if (w.line.size() < 8 || w.line.size() > 1600) return false;
+    wallTrace() = w;
+    return true;
+}
+
 QList<ModelSite> heritageSites() {
     return {
         {"Taj Mahal", 27.175000, 78.042110, 0, 96, 96, 73, 0, {{-44, -44}, {44, -44}, {44, 44}, {-44, 44}}, tajMahal},
@@ -1655,7 +1784,7 @@ QList<ModelSite> heritageSites() {
         {"Potala", 29.657780, 91.116940, 0, 430, 224, 117, 0, {{-150, -110}, {-50, -110}, {50, -110}, {150, -110}}, potala},
         {"Grande pyramide de Gizeh", 29.979200, 31.134200, 0, 231, 231, 138.8, 0, {{-115.5, -115.5}, {115.5, -115.5}, {115.5, 115.5}, {-115.5, 115.5}}, greatPyramid},
         {"Trésor de Pétra", 30.322000, 35.451700, 0, 34, 24, 39.5, 0, {{-17, -12}, {17, -12}, {17, 12}, {-17, 12}}, petraTreasury},
-        {"Grande Muraille de Mutianyu", 40.431900, 116.570400, 0, 140, 520, 11.5, 0, {{-65, -250}, {65, -250}, {65, 250}, {-65, 250}}, mutianyuWall}};
+        {"Grande Muraille de Mutianyu", 40.439850, 116.563100, 0, 1260, 1800, 14.7, 0, {{-60, -130}, {-85, 15}, {70, -215}, {-205, 120}}, mutianyuWall, wallPosts}};
 }
 
 } // namespace gf

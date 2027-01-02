@@ -69,6 +69,16 @@ struct RoofShape {
     QList<QList<Span>> walls;   ///< Haut de chaque mur, dans l'ordre des contours
 };
 
+/** @brief Feu tournant d'un phare. */
+struct Beacon {
+    double lat = 0, lon = 0;   ///< Position (degrés)
+    float lamp = 20;   ///< Hauteur de la lampe au-dessus du sol (m)
+    float period = 10;   ///< Durée du rythme (s)
+    quint8 flashes = 1, panels = 2;   ///< Éclats par groupe, et groupes autour de l'optique
+    float color[3] = {1.f, 0.93f, 0.74f};   ///< Couleur du feu, en lumière linéaire
+    float reach = 35;   ///< Portée (km)
+};
+
 /** @brief Bâtiment tel que le serveur le décrit, gardé pour pouvoir refaire son volume. */
 struct BuildingOutline {
     QList<QList<RingPoint>> rings;   ///< Contour extérieur, puis cours intérieures, en unités de la tuile
@@ -76,6 +86,7 @@ struct BuildingOutline {
     double uncertainty = 10;   ///< Écart type de la hauteur (m) : 1 si la source la donne, 2 d'après les étages, 10 si elle est inconnue
     QSharedPointer<RoofShape> roof;   ///< Toit mesuré par LiDAR, nul s'il est inconnu
     BuildingTraits traits;   ///< Usage, matériaux et date, pour l'aspect des façades
+    Beacon beacon;   ///< Rythme du feu, pour un phare
 };
 
 /** @brief Amélioration d'un bâtiment, tirée de photos de rue. */
@@ -101,6 +112,8 @@ struct BuildingMesh {
     QList<BuildingVertex> vertices;   ///< Triangles, rangés par cellule
     QList<int> first;   ///< Premier sommet de chaque cellule, plus la fin : cellules + 1 valeurs
     QList<BuildingFoot> feet;   ///< Un élément par bâtiment
+    QList<BuildingFoot> anchors;   ///< Points d'appui des ouvrages qui épousent le relief ; un sommet d'indice négatif -1 - k suit le point k
+    QList<Beacon> beacons;   ///< Feux des phares signalés par la carte
     TileId id;   ///< Tuile d'origine
     double extent = 4096;   ///< Côté de la tuile, dans les unités des contours
     QList<BuildingOutline> outlines;   ///< Contours et hauteurs, dans le même ordre que @ref feet

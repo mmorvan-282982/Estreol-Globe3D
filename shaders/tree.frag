@@ -1,5 +1,10 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifdef GF_RAYS                           // variante compilée avec -DGF_RAYS, pour les cartes qui lancent des rayons
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#endif
 #include "common.glsl"
 // ARBRES, couleur des pixels
 //
@@ -29,6 +34,18 @@ void main() {
     // 1. Découpe des feuilles.
     vec4 t = leaves(vUv);
     if (t.a <= 0.0) discard;
+
+    if (vUv.z > WATER - 0.5) {          // rizière inondée : eau peu profonde, qui montre la boue de face et le ciel en vue rasante ; reflect.frag y ajoute la scène
+        vec3 ray = normalize(vRel);
+        float mu = dot(uUp, uSunDir), level = smoothstep(-0.12, 0.35, mu), fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(-ray, uUp), 0.0), 5.0);
+        vec3 light = mix(vec3(0.05, 0.07, 0.14), vec3(0.16, 0.26, 0.45), level) * level * 0.55, mud = vec3(0.085, 0.072, 0.045);
+        vec3 sunny = sunTransmittance(uTransmittance, length(uCamKm), mu) * sunVisibility(uUp);
+        vec3 r = reflect(ray, uUp);
+        oMatter = vec4(sqrt(mud * 0.5), fresnel);
+        oNormal = packNormal(uUp);
+        oColor = vec4(mix(mud * (sunny * max(mu, 0.0) + light) / PI, light * mix(2.2, 1.2, max(dot(r, uUp), 0.0)) / PI, fresnel) + sunny * pow(max(dot(r, uSunDir), 0.0), 700.0) * 4.0 * fresnel, 1.0);
+        return;
+    }
 
     // 2. Matière : feuille ou bois.
     float bright = t.r * 1.275;

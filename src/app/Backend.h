@@ -38,6 +38,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString device READ device NOTIFY deviceChanged)   ///< Carte graphique, vide avant le démarrage du rendu
     Q_PROPERTY(QString upscaler READ upscaler NOTIFY deviceChanged)   ///< État de DLSS
     Q_PROPERTY(bool neural READ neural NOTIFY deviceChanged)   ///< Rendu neuronal utilisable
+    Q_PROPERTY(bool rays READ rays NOTIFY deviceChanged)   ///< Lancer de rayons possible sur cette carte
     Q_PROPERTY(bool hasCuda READ hasCuda CONSTANT)   ///< Carte compatible CUDA
     Q_PROPERTY(bool cuda READ cuda WRITE setCuda NOTIFY cudaChanged)   ///< Relief calculé par CUDA
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)   ///< Position, distance et cadence
@@ -95,6 +96,7 @@ public:
     QString version() const;   ///< @return la version
     QString device() const { return m_device; }   ///< @return la carte graphique
     QString upscaler() const { return m_globe ? m_globe->upscalerStatus() : QString(); }   ///< @return l'état de DLSS
+    bool rays() const { return m_globe && m_globe->canTraceRays(); }   ///< @return vrai si la carte sait lancer des rayons
     bool neural() const { return m_globe && m_globe->hasNeural(); }   ///< @return vrai si le rendu neuronal est utilisable
     bool hasCuda() const { return m_globe && m_globe->relief().hasCuda(); }   ///< @return vrai si CUDA est utilisable
     bool cuda() const { return m_cuda; }   ///< @return vrai si CUDA est utilisé

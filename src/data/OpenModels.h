@@ -21,6 +21,7 @@ struct ModelVertex {
     double nx, ny, nh;   ///< Orientation, dans le même repère
     float cell[2];   ///< Place dans la texture ou dans le treillis
     quint8 look[4], tint[3];   ///< Comme BuildingVertex
+    int post = -1;   ///< Point d'appui dont il suit l'altitude, pour un ouvrage qui épouse le relief
 };
 
 /** @brief Ouvrage de la liste intégrée. */
@@ -33,6 +34,7 @@ struct ModelSite {
     double deck;   ///< Hauteur du tablier d'un pont (m), 0 pour un monument
     double feet[4][2];   ///< Points au sol dont le plus bas donne l'altitude de la base
     void (*build)(QList<ModelVertex>&);   ///< Triangles, trois sommets par trois
+    const QList<QList<double>>& (*posts)() = nullptr;   ///< Ouvrage qui épouse le relief : ses points d'appui {x, y} (m) ; chaque sommet suit le sol du point ModelVertex::post. Nul si tout l'ouvrage est posé d'un bloc
 };
 /** @brief Ouvrages connus. */
 const QList<ModelSite>& modelSites();

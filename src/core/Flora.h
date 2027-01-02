@@ -16,7 +16,8 @@ namespace gf {
 /** @brief Silhouette d'une plante ; les deux dernières sont un carré d'herbe ou de culture. */
 enum class TreeForm { Round, Oval, Cone, Column, Umbrella, Tuft, Weeping, Palm, Banana, Bush, Row, Patch, Furrows };
 /** @brief Dessin du feuillage ; les valeurs sont les couches de la texture, la couche 0 étant l'écorce. */
-enum class LeafKind { Bark = 0, Lobed, Oval, Small, Compound, ShortNeedle, LongNeedle, Scale, Frond, Broad, Vine, Grass, Ears, Corn, Blossom, Sunflower, Spikes, Bolls, Count };
+enum class LeafKind { Bark = 0, Lobed, Oval, Small, Compound, ShortNeedle, LongNeedle, Scale, Frond, Broad, Vine, Grass, Ears, Corn, Blossom, Sunflower, Spikes, Bolls,
+    Blade, Ear, Panicle, Rice, Paddy, Turf, TurfTop, Daisy, Water, Count };   ///< Feuille seule, épi barbu, panicule ; touffe de riz mûr, puis en herbe ; gazon de côté, puis vu d'en haut ; fleur des prés ; eau d'une rizière, que tree.frag reconnaît à son rang
 /** @brief Type de végétation d'une zone. */
 enum class Habitat : quint8 { None, Wood, Broadleaf, Needleleaf, Mixed, Open, Hedge, Scrub, Orchard, Vineyard, Poplar, Mangrove, Banana, Lone };
 
@@ -36,7 +37,7 @@ enum SpeciesId {
     ScotsPine, MaritimePine, AleppoPine, StonePine, BlackPine, MountainPine, SilverFir, Spruce, Larch, Douglas, Cypress, Olive, Hazel, Gorse, Garrigue, Apple, GrapeVine,
     DatePalm, CoconutPalm, UmbrellaThorn, Baobab, Eucalyptus, RainforestTree, Mangrove, BananaPlant, SugarMaple, PonderosaPine, BlackSpruce, Sequoia, JapaneseCedar,
     Bamboo, Teak, Araucaria, SouthernBeech, Casuarina, DesertShrub, DwarfWillow,
-    LawnGrass, MeadowGrass, CerealPlant, StubbleField, MaizePlant, RapeseedPlant, SunflowerPlant, RicePlant, LeafyPlant, LavenderPlant, CottonPlant, CanePlant, YoungCereal,
+    LawnGrass, MeadowGrass, CerealPlant, StubbleField, MaizePlant, RapeseedPlant, SunflowerPlant, RicePlant, LeafyPlant, LavenderPlant, CottonPlant, CanePlant, YoungCereal, PaddyPlant,
     kSpecies, kFirstCrop = LawnGrass
 };
 /**

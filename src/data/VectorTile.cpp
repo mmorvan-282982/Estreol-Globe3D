@@ -3,6 +3,7 @@
  * @brief Implémentation du décodage des bâtiments.
  */
 #include "VectorTile.h"
+#include "HarbourModels.h"
 #include "Mvt.h"
 #include "OpenModels.h"
 #include <QHash>
@@ -1141,7 +1142,38 @@ struct Builder {
         if (site) {
             QList<ModelVertex> body;
             site->build(body);
+            const qsizetype from = cell.size();
             pose(cell, body, origin, side_, 1 / metre, vertex);
+            if (site->posts) {   // l'ouvrage épouse le relief : chaque sommet suit le sol de son propre point d'appui
+                const int first = int(out.anchors.size());
+                for (const QList<double>& p : site->posts()) {
+                    BuildingFoot f;
+                    for (int k = 0; k < BuildingFoot::kPoints; ++k) { const double x = p[0] * metre, y = p[1] * metre; geo({origin.x + x * side_.x + y * side_.y, origin.y + x * side_.y - y * side_.x}, f.lat[k], f.lon[k]); }
+                    out.anchors.append(f);
+                }
+                for (qsizetype i = 0; i < body.size(); ++i) if (body[i].post >= 0) cell[from + i].index = float(-1 - first - body[i].post);
+            }
+            return;
+        }
+        if (shape.traits.quay || shape.traits.lighthouse) {   // port : construit en mètres autour de son centre
+            const RingPoint middle{(x0 + x1) / 2, (y0 + y1) / 2};
+            QList<ModelVertex> body;
+            if (shape.traits.lighthouse) {
+                TowerPlan plan;
+                plan.height = top;
+                buildLighthouse(body, plan);
+                Beacon b = shape.beacon;
+                double la = 0, lo = 0;
+                geo(middle, la, lo);
+                b.lat = la / kDeg; b.lon = lo / kDeg;
+                b.lamp = float(lampHeight(plan));
+                out.beacons.append(b);
+            } else {
+                QList<RingPoint> metres;
+                for (const RingPoint& p : outer) metres.append({(p.x - middle.x) * unit, (middle.y - p.y) * unit});
+                buildQuay(metres, Quay(shape.traits.quay), body);
+            }
+            pose(cell, body, middle, {1, 0}, unit, vertex);
             return;
         }
         const double base = bottom > 0 ? bottom : -kFoundation;
@@ -1710,6 +1742,12 @@ bool decodeBuildings(const QByteArray& bytes, const TileId& id, const BuildingSc
         Builder builder{id, out.extent, out, cells};
         for (const BuildingOutline& o : std::as_const(list)) builder.add(o, nullptr);
     }
+    {   // Ports : mêmes tuiles, autres couches
+        QList<BuildingOutline> quays;
+        readQuays(tile, id, out.extent, quays);
+        Builder builder{id, out.extent, out, cells};
+        for (const BuildingOutline& o : std::as_const(quays)) builder.add(o, nullptr);
+    }
     out.onlyModels = onlyModels(out.outlines);
     out.first.append(0);
     for (const Cell& c : std::as_const(cells)) {
@@ -1731,7 +1769,7 @@ bool decodeOsmLandmarkParts(const QByteArray& bytes, const TileId& id, BuildingM
     for (const QJsonValue& value : elements) {
         const QJsonObject element = value.toObject();
         const QJsonObject tags = tagsOf(element);
-        landmark = landmark || namedLandmark(tags);
+        landmark = landmark || namedLandmark(tags) || tag(tags, "man_made") == QLatin1String("lighthouse");
         hasParts = hasParts || !tags.value(QStringLiteral("building:part")).toString().isEmpty();
     }
     const double lat = tileLat(id.y + 0.5, id.z), lon = tileLon(id.x + 0.5, id.z);
@@ -1777,6 +1815,33 @@ bool decodeOsmLandmarkParts(const QByteArray& bytes, const TileId& id, BuildingM
         if (!ok) result = value.toDouble();
         return ok || value.isDouble() ? result : 0.0;
     };
+    for (const QJsonValue& value : elements) {   // phares : un point, ou le centre de leur contour
+        const QJsonObject element = value.toObject();
+        const QJsonObject tags = tagsOf(element);
+        if (tag(tags, "man_made") != QLatin1String("lighthouse")) continue;
+        QList<RingPoint> line = element.contains(QStringLiteral("lat")) ? QList<RingPoint>{local(element)} : lineOf(element.value(QStringLiteral("geometry")).toArray());
+        if (line.isEmpty()) continue;
+        if (line.size() > 1) line.removeLast();   // un chemin fermé répète son premier point
+        RingPoint c;
+        for (const RingPoint& q : std::as_const(line)) { c.x += q.x / double(line.size()); c.y += q.y / double(line.size()); }
+        bool known = false;   // déjà construit d'après ses propres cotes
+        for (const ModelSite& s : modelSites()) known = known || qHypot((lonToTile(s.lon * kDeg, id.z) - id.x) * out.extent - c.x, (latToTile(s.lat * kDeg, id.z) - id.y) * out.extent - c.y) * metersPerPixel(id.z, lat, 1) / out.extent < 150;
+        if (known) continue;
+        BuildingOutline o;
+        const double height = numeric(tags.value(QStringLiteral("height"))), r = 3 / (metersPerPixel(id.z, lat, 1) / out.extent);
+        for (int k = 0; k < 8; ++k) o.rings.isEmpty() ? o.rings.append(QList<RingPoint>{{c.x + r, c.y}}) : o.rings[0].append({c.x + r * qCos(k * kPi / 4), c.y + r * qSin(k * kPi / 4)});
+        o.top = height > 5 ? qMin(height, 120.0) : 20.0;
+        o.uncertainty = height > 5 ? 1 : 10;
+        o.traits.lighthouse = true;
+        const double period = numeric(tags.value(QStringLiteral("seamark:light:period"))), group = numeric(tags.value(QStringLiteral("seamark:light:group"))), range = numeric(tags.value(QStringLiteral("seamark:light:range")));
+        const QString color = tag(tags, "seamark:light:colour");
+        if (period >= 2 && period <= 120) o.beacon.period = float(period);
+        if (group >= 1) o.beacon.flashes = quint8(qMin(group, 4.0));
+        if (range > 0) o.beacon.reach = float(qBound(3.0, range * 1.852, 65.0));
+        if (color == QLatin1String("red")) { o.beacon.color[1] = 0.16f; o.beacon.color[2] = 0.10f; }
+        if (color == QLatin1String("green")) { o.beacon.color[0] = 0.16f; o.beacon.color[1] = 1.f; o.beacon.color[2] = 0.45f; }
+        shapes.append(o);
+    }
     for (const QJsonValue& value : elements) {
         const QJsonObject element = value.toObject();
         if (element.value(QStringLiteral("type")).toString() != QLatin1String("way")) continue;

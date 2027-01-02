@@ -1,5 +1,10 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifdef GF_RAYS                           // variante compilée avec -DGF_RAYS, pour les cartes qui lancent des rayons
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#endif
 #include "common.glsl"
 // TERRAIN, couleur des pixels
 //
@@ -27,6 +32,7 @@ BIND(0, 1) uniform sampler2D uTransmittance;       // lumière du Soleil restant
 #include "road.glsl"
 #include "ground.glsl"
 #include "screen.glsl"
+#include "finetexture.glsl"
 
 // Teinte selon l'altitude : bleus sous la mer, puis vert, jaune, brun, gris et blanc.
 vec3 viridis(float t) {
@@ -92,9 +98,15 @@ void main() {
     vec3 bare = albedo;                 // sol sous les eaux intérieures
     vec2 roadPlace = uWaveOrigin[7].xy + vUv * uWaveOrigin[7].z;
     float roadPixel = max(length(dFdx(roadPlace)), length(dFdy(roadPlace))) * RIPPLE_PATCH * max(length(up.xy), 0.05);
+    vec2 across = dFdx(vUv), along = dFdy(vUv);
     for (int i = 0; i < uLayerCount; ++i) {
         vec4 c = texture(uPool[int(uLayers[i].tile.x)], vec3(vUv * uLayers[i].uv.xy + uLayers[i].uv.zw, uLayers[i].tile.y), uMipBias);
         vec4 info = uLayers[i].info;
+        if (uFineTexture == 1 && uLayers[i].tile.z > 0.5 && c.a > 0.99) {   // photo du sol, agrandie par la vue proche
+            int pool = int(uLayers[i].tile.x);
+            vec2 texels = vec2(textureSize(uPool[pool], 0).xy) * uLayers[i].uv.xy;
+            c.rgb = fineTexture(uPool[pool], vec3(vUv * uLayers[i].uv.xy + uLayers[i].uv.zw, uLayers[i].tile.y), c.rgb, max(length(across * texels), length(along * texels)));
+        }
         float w = info.x * c.a;
         int mode = int(info.y + 0.5);
         if (mode == 5) { fresh = c; freshRange = info.z; freshShare = info.x; freshMap = i; continue; }   // fleuves et lacs : une carte, pas une image
